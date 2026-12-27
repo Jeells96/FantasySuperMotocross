@@ -266,7 +266,7 @@ window.addEventListener("popstate", e => {
 // ─── Navigation + rendering ─────────────────────────────────────────────────
 let tab = "home";
 let renderQueued = false, renderDeferred = false;
-const ui = { team: null, round: null, draftQuery: "", draftFilter: "avail", draftView: "riders", draftAll: false, poolQuery: "", openDetails: new Set(), adminRound: null };
+const ui = { team: null, round: null, draftQuery: "", draftView: "riders", draftAll: false, poolQuery: "", openDetails: new Set(), adminRound: null };
 
 // Text size (per device): scales the page content and sheets, not the bars.
 function textZoom() { try { return localStorage.getItem("fsmx_zoom") || "1"; } catch (e) { return "1"; } }
@@ -658,24 +658,37 @@ function availText(rid) {
 }
 function pickList(ds, mine) {
   const next = ds.next;
-  return `<div class="card flush"><div class="card-head"><div class="card-title">${next.round === 3 ? "Reverse Pick" : "Riders"}</div>
-      <div class="seg" style="width:180px"><button class="${ui.draftFilter === "avail" ? "on" : ""}" data-act="dfilter" data-f="avail">Available</button><button class="${ui.draftFilter === "all" ? "on" : ""}" data-act="dfilter" data-f="all">All</button></div></div>
+  return `<div class="card flush"><div class="card-head"><div class="card-title">${next.round === 3 ? "Reverse Pick" : "Riders"}</div>${next.round === 3 ? `<span class="muted small">worst expected first</span>` : ""}</div>
     <div style="padding:4px 16px 8px"><input class="search" id="draftSearch" placeholder="Search riders" value="${esc(ui.draftQuery)}" autocomplete="off"></div>
     <div id="draftList">${pickRows(next, mine)}</div></div>`;
 }
+// One list: riders you can take on top, everyone who's gone grayed out at the bottom.
 function pickRows(next, mine) {
   const q = L.normName(ui.draftQuery);
   const list = L.rankedRiders(state).filter(r => !q || L.normName(r.name).includes(q));
-  const rows = list.map(r => ({ r, err: L.validatePick(state, next.teamId, next.round, r.id) }))
-    .filter(x => ui.draftFilter === "all" || !x.err);
-  if (next.round === 3 && ui.draftFilter !== "all") rows.reverse();
+  const rows = list.map(r => ({ r, err: L.validatePick(state, next.teamId, next.round, r.id) }));
+  const open = rows.filter(x => !x.err), gone = rows.filter(x => x.err);
+  if (next.round === 3) open.reverse();
   if (!rows.length) return `<div class="empty small">No riders match.</div>`;
-  const cap = ui.draftAll || q ? 80 : 12;
-  const more = rows.length > cap ? `<button class="btn sm more-btn" data-act="dall">Show all ${rows.length} riders</button>` : "";
-  return rows.slice(0, cap).map(({ r, err }) => `<div class="row tap" data-act="rider" data-rider="${r.id}">
+  const cap = ui.draftAll || q ? 999 : 12;
+  const shown = open.slice(0, cap);
+  const goneWhy = (r, err) => {
+    const a = L.riderAvailability(state, r.id);
+    if (/already have/i.test(err)) return "Already on your team";
+    if (/reverse pick/i.test(err) && a.reverseTeam) return `${L.teamName(state, a.reverseTeam)}'s Reverse Pick`;
+    if (/come from riders already drafted/i.test(err)) return "Not drafted — Reverse Picks come from drafted riders";
+    const owners = [...(a.r1Team ? [a.r1Team] : []), ...a.r2Teams].map(id => L.teamName(state, id));
+    return owners.length ? `Taken by ${owners.join(" & ")}` : err.replace(/\.$/, "");
+  };
+  return (open.length ? shown.map(({ r }) => `<div class="row tap" data-act="rider" data-rider="${r.id}">
       <span class="rank">${r.rank || "–"}</span>
-      <div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span></div><div class="row-sub">${esc(availText(r.id) || (err ? err : "Available"))}</div></div>
-      ${mine && !err ? `<button class="btn sm primary" data-act="pick" data-rider="${r.id}">Pick</button>` : err ? `<span class="pill">${esc(err.replace(/\.$/, "").slice(0, 22))}</span>` : ""}</div>`).join("") + more;
+      <div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span></div><div class="row-sub">${esc(availText(r.id) || "Available")}</div></div>
+      ${mine ? `<button class="btn sm primary" data-act="pick" data-rider="${r.id}">Pick</button>` : ""}</div>`).join("") : `<div class="empty small">Nobody${q ? " matching" : ""} is available for this pick.</div>`)
+    + (open.length > cap ? `<button class="btn sm more-btn" data-act="dall">Show all ${open.length} available</button>` : "")
+    + (gone.length ? `<div class="gone-head">Not available · ${gone.length}</div>` + gone.map(({ r, err }) => `<div class="row tap gone" data-act="rider" data-rider="${r.id}">
+      <span class="rank">${r.rank || "–"}</span>
+      <div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span></div><div class="row-sub">${esc(goneWhy(r, err))}</div></div>
+      <span class="pill">${/come from riders/i.test(err) ? "Not drafted" : /already have/i.test(err) ? "Yours" : "Taken"}</span></div>`).join("") : "");
 }
 function boardCard(ds) {
   const order = (state.draftOrder || []).filter(id => teamById(id));
@@ -999,7 +1012,6 @@ const ACTIONS = {
   rider: el => showRiderSheet(Number(el.dataset.rider)),
   sheetback: () => sheetBack(),
   round: el => { ui.round = Number(el.dataset.round); renderAll(true); },
-  dfilter: el => { ui.draftFilter = el.dataset.f; renderAll(true); },
   dview: el => { ui.draftView = el.dataset.v; renderAll(true); },
   dall: () => { ui.draftAll = true; renderAll(true); },
   breakdown: el => showBreakdown(Number(el.dataset.round), Number(el.dataset.team)),
@@ -2607,7 +2619,7 @@ function routeTo(r, tries){
   if(document.querySelector(".sheet.show")) document.querySelectorAll(".sheet.show").forEach(sh => closeSheet(sh.id));
   const after = fn => setTimeout(fn, 120);
   if(go === "pick" || go === "draft"){
-    ui.draftQuery = ""; ui.draftFilter = "avail";
+    ui.draftQuery = "";
     ui.draftView = go === "pick" && onClockMine() ? "riders" : (go === "pick" ? "board" : ui.draftView);
     goTab("draft");
     if(go === "pick" && !onClockMine() && L.draftStatus(state).open) after(() => showToast("Someone already picked — here's the board.", ""));
