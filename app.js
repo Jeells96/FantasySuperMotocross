@@ -152,8 +152,10 @@ function tickCountdowns() {
 function ordinal(n) { const s = ["th", "st", "nd", "rd"], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); }
 function showToast(msg, type) {
   const host = document.getElementById("toastContainer");
+  // A newer message replaces any "…in progress" one.
+  host.querySelectorAll(".toast.progress").forEach(t => t.remove());
   const el = document.createElement("div");
-  el.className = `toast ${type || ""}`;
+  el.className = `toast ${type || ""}${/…$/.test(msg) ? " progress" : ""}`;
   el.textContent = msg;
   host.appendChild(el);
   setTimeout(() => { el.style.opacity = "0"; el.style.transition = "opacity .3s"; }, 3200);
@@ -578,7 +580,7 @@ function standingsCard() {
   return `<div class="card flush board"><div class="card-head"><div class="card-title">Standings</div><span class="muted small">${last ? `after ${esc(L.roundName(state, last.round))}` : ""}</span></div>
     ${rows.map(r => `<div class="row tap ${isMe(r.teamId) ? "me" : ""}" data-act="team" data-team="${r.teamId}">
       <span class="rank ${last && r.rank === 1 ? "r1" : ""}">${last ? r.rank : "–"}</span>
-      <div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span>${needSub.has(r.teamId) ? `<span class="pill red">🤕 needs a sub</span>` : ""}${r.move ? `<span class="move ${r.move > 0 ? "up" : "down"}">${r.move > 0 ? "▲" : "▼"}${Math.abs(r.move)}</span>` : ""}</div>
+      <div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span>${teamLabel(r.teamId) ? `<span class="tlabel">${esc(teamLabel(r.teamId))}</span>` : ""}${needSub.has(r.teamId) ? `<span class="pill red">🤕 needs a sub</span>` : ""}${r.move ? `<span class="move ${r.move > 0 ? "up" : "down"}">${r.move > 0 ? "▲" : "▼"}${Math.abs(r.move)}</span>` : ""}</div>
       <div class="row-sub clamp2">${last ? `+${r.last} last round · ` : ""}${esc(riders(r.teamId))}</div></div>
       <div class="row-end"><div class="num">${r.total}</div></div></div>`).join("")}</div>`;
 }
@@ -663,7 +665,7 @@ function teamCard(teamId, opts) {
       <div class="row-main tap" data-act="rider" data-rider="${rev.riderId}"><div class="row-title"><span class="t">${esc(L.riderName(state, rev.riderId))}</span></div><div class="chain">Reverse Pick</div></div>
       ${last ? `<span class="fin">${fin(rev.riderId) ? "P" + fin(rev.riderId) : `<span class="muted">—</span>`}</span>` : ""}</div>` : "";
   return `<div class="card"><div class="card-head">
-      <div class="inline" style="gap:10px">${opts.inSheet ? "" : avatar(teamId, null, "lg")}<div>${opts.inSheet ? "" : `<div class="card-title" style="font-size:22px">${esc(t.name)}</div>`}
+      <div class="inline" style="gap:10px">${opts.inSheet ? "" : avatar(teamId, null, "lg")}<div>${opts.inSheet ? "" : `<div class="card-title" style="font-size:22px">${esc(t.name)}</div>${t.label && !t.wall ? `<div class="team-label-sm">${esc(t.label)}</div>` : ""}`}
       <div class="row-sub${opts.inSheet ? " wrap" : ""}" ${opts.inSheet ? 'style="font-size:14px"' : ""}>${own ? "Your team" : mine ? "You run this team" : managers.length ? `Run by ${esc(managers.join(" & "))}` : "&nbsp;"}</div></div></div>
       ${row && scored.length ? `<div class="row-end"><div class="num">${row.total}</div><div class="delta">${ordinal(row.rank)} place</div></div>` : ""}</div>
     ${slotHtml || `<div class="muted small">No riders yet.</div>`}${revHtml}
@@ -1047,15 +1049,86 @@ function poolCard() {
 // else's teams are a tap away in the standings.
 function renderMyTeam() {
   const mine = myTeams();
-  const out = [pageBanner("team", mine.length > 1 ? "My teams" : "My team")];
-  if (!mine.length) return out.concat(`<div class="card empty">${myTeamIds().some(id => (state.sittingOut || []).some(t => t.id === id)) ? "You're sitting this season out." : "You don't run a team."}</div>`).join("");
-  if (!mine.includes(ui.team)) ui.team = mine[0];
-  if (mine.length > 1) out.push(`<div class="team-tabs">${mine.map(id => `<button class="chip ${id === ui.team ? "accent" : ""}" data-act="myteam" data-team="${id}">${avatar(id, null, "sm")} ${esc(L.teamName(state, id))}${riderOutTodos().some(t => t.teamId === id) ? " 🤕" : ""}</button>`).join("")}</div>`);
-  const outs = riderOutTodos().filter(t => t.teamId === ui.team);
+  const all = ui.teamView === "all" || !mine.length;
+  const out = [pageBanner("team", all ? "Teams" : mine.length > 1 ? "My teams" : "My team")];
+  if (state.teams.length > mine.length && mine.length) out.push(`<div class="seg" style="margin:0 0 10px"><button class="${all ? "" : "on"}" data-act="teamview" data-v="mine">${mine.length > 1 ? "My teams" : "My team"}</button><button class="${all ? "on" : ""}" data-act="teamview" data-v="all">All teams</button></div>`);
+  if (!state.teams.length) return out.concat(`<div class="card empty">No teams yet.</div>`).join("");
+  const list = all ? L.standings(state).map(r => r.teamId) : mine;
+  if (!list.includes(ui.team)) ui.team = list[0];
+  if (list.length > 1) out.push(`<div class="team-tabs">${list.map(id => `<button class="chip ${id === ui.team ? "accent" : ""}" data-act="myteam" data-team="${id}">${avatar(id, null, "sm")} ${esc(L.teamName(state, id))}${mine.includes(id) && riderOutTodos().some(t => t.teamId === id) ? " 🤕" : ""}</button>`).join("")}</div>`);
+  const outs = mine.includes(ui.team) ? riderOutTodos().filter(t => t.teamId === ui.team) : [];
   if (outs.length) out.push(subAlertCard(outs));
+  out.push(teamWall(ui.team));
   out.push(teamCard(ui.team));
   out.push(teamRoundsCard(ui.team));
+  if (mine.includes(ui.team)) out.push(teamCustomize(ui.team));
   return out.join("");
+}
+// ─── Team name + team photo (set by the team, seen by everyone) ─────────────
+function teamLabel(id) { const t = teamById(id); return t && t.label ? t.label : ""; }
+function teamWall(id, inSheet) {
+  const t = teamById(id);
+  if (!t || !t.wall) return "";
+  return `<div class="team-wall${inSheet ? " in-sheet" : ""}" style="background-image:url('${esc(t.wall)}');background-position:${esc(t.wallPos || "50% 50%")}">${t.label ? `<div class="team-wall-label">${esc(t.label)}</div>` : ""}</div>`;
+}
+function teamCustomize(id) {
+  const t = teamById(id);
+  return `<div class="card"><div class="card-title" style="font-size:16px">Customize ${myAccount() && Number(myAccount().teamId) === id ? "your team" : esc(t.name) + "'s team"}</div>
+    <div class="row-sub wrap" style="margin:2px 0 10px">Everyone sees these.</div>
+    <div class="inline" style="flex-wrap:wrap;gap:8px">
+      <button class="btn sm" data-act="teamlabel" data-team="${id}">✎ ${t.label ? "Change team name" : "Team name"}</button>
+      <button class="btn sm" data-act="teamwall" data-team="${id}">📷 ${t.wall ? "Change photo" : "Team photo"}</button>
+      ${t.wall ? `<button class="btn sm" data-act="wallpos" data-team="${id}">Reposition</button><button class="btn sm" data-act="walldel" data-team="${id}">Remove photo</button>` : ""}
+    </div>
+    <div class="tiny muted" style="margin-top:8px">Photo: wide (landscape) works best, 1200 × 675 px or bigger. Any size is fine. You choose what stays in frame.</div></div>`;
+}
+// Any photo, any size: shrink to ≤1200 px on the long side and keep it under
+// the server's 400 KB limit. Nothing is cropped; the frame position is saved.
+function shrinkImage(file, maxSide) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, maxSide / Math.max(img.width, img.height));
+      const c = document.createElement("canvas");
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(img.src);
+      let q = 0.85, data = c.toDataURL("image/jpeg", q);
+      while (data.length * 0.75 > 380000 && q > 0.4) { q -= 0.1; data = c.toDataURL("image/jpeg", q); }
+      resolve({ data, w: c.width, h: c.height });
+    };
+    img.onerror = () => reject(new Error("read"));
+    img.src = URL.createObjectURL(file);
+  });
+}
+function pickTeamWall(teamId) {
+  const inp = document.createElement("input");
+  inp.type = "file"; inp.accept = "image/*";
+  inp.onchange = async () => {
+    const f = inp.files && inp.files[0];
+    if (!f) return;
+    let img;
+    try { img = await shrinkImage(f, 1200); } catch (e) { return showToast("Couldn't read that image.", "error"); }
+    showToast("Uploading…");
+    const r = await workerCall("/photo", { riderId: `team-${teamId}`, data: img.data }).catch(() => null);
+    if (!r || !r.ok) return showToast((r && r.error) || "Upload failed.", "error");
+    const res = await commit("team-wall", cur => { const t = cur.teams.find(x => x.id === teamId); if (t) { t.wall = r.url; t.wallPos = "50% 40%"; } });
+    if (res && res.ok) openWallPos(teamId, r.url);
+  };
+  inp.click();
+}
+// Tap the whole photo where the important part is; the banner keeps it in frame.
+function openWallPos(teamId, justUploaded) {
+  const t0 = teamById(teamId);
+  if (!t0 || !(t0.wall || justUploaded)) return;
+  const t = Object.assign({}, t0, justUploaded ? { wall: justUploaded, wallPos: "50% 40%" } : {});
+  ui.wallPos = t.wallPos || "50% 40%";
+  showSheet("Choose what stays in frame", () => `
+    <div class="row-sub wrap" style="margin-bottom:8px">Tap the part of the photo that matters most.</div>
+    <div class="wall-full" data-act="wallpick"><img src="${esc(t.wall)}" alt=""><i class="wall-dot" style="left:${ui.wallPos.split(" ")[0]};top:${ui.wallPos.split(" ")[1]}"></i></div>
+    <div class="sheet-label">How it looks</div>
+    <div class="team-wall in-sheet" id="wallPreview" style="background-image:url('${esc(t.wall)}');background-position:${ui.wallPos}">${t.label ? `<div class="team-wall-label">${esc(t.label)}</div>` : ""}</div>
+    <button class="btn primary" style="width:100%;margin-top:12px" data-act="wallsave" data-team="${teamId}">Save</button>`);
 }
 function teamRoundsCard(teamId) {
   const scored = L.scoredRounds(state);
@@ -1523,6 +1596,33 @@ const ACTIONS = {
     if (n) { const ms = n.mentions || [n.mention]; showStorySheet(n, name, ms[((ui.newsIdx || {})[n.url] || 0) % ms.length]); }
   },
   storynext: el => { ui.storyIdx = (ui.storyIdx + Number(el.dataset.d) + ui.storyCount) % ui.storyCount; paintSheet(); },
+  teamview: el => { ui.teamView = el.dataset.v; renderAll(true); },
+  teamlabel: el => {
+    const id = Number(el.dataset.team), t = teamById(id);
+    openDialog({ title: "Team name", message: "Everyone sees it. Leave blank to remove.", okText: "Save", input: { placeholder: "e.g. Holeshot Hunters", value: t.label || "" },
+      onOk: v => { const label = String(v || "").trim().slice(0, 28); commit("team-label", cur => { const x = cur.teams.find(y => y.id === id); if (x) { if (label) x.label = label; else delete x.label; } }).then(r => r.ok && showToast(label ? "Team name saved." : "Team name removed.", "success")); } });
+  },
+  teamwall: el => pickTeamWall(Number(el.dataset.team)),
+  wallpos: el => openWallPos(Number(el.dataset.team)),
+  walldel: el => {
+    const id = Number(el.dataset.team);
+    customConfirm("Remove your team photo?", () => {
+      workerCall("/photo", { riderId: `team-${id}`, remove: true }).catch(() => {});
+      commit("team-wall", cur => { const x = cur.teams.find(y => y.id === id); if (x) { delete x.wall; delete x.wallPos; } });
+    }, { title: "Team photo", okText: "Remove" });
+  },
+  wallpick: (el, e) => {
+    const box = el.getBoundingClientRect();
+    const x = Math.round(Math.min(100, Math.max(0, (e.clientX - box.left) / box.width * 100)));
+    const y = Math.round(Math.min(100, Math.max(0, (e.clientY - box.top) / box.height * 100)));
+    ui.wallPos = `${x}% ${y}%`;
+    const dot = el.querySelector(".wall-dot"); dot.style.left = x + "%"; dot.style.top = y + "%";
+    document.getElementById("wallPreview").style.backgroundPosition = ui.wallPos;
+  },
+  wallsave: el => {
+    const id = Number(el.dataset.team), pos = ui.wallPos;
+    commit("team-wall", cur => { const x = cur.teams.find(y => y.id === id); if (x) x.wallPos = pos; }).then(r => { if (r.ok) { closeSheet("sheet"); showToast("Team photo saved.", "success"); } });
+  },
   nnext: el => {
     const url = el.dataset.url, h = document.querySelector("#sheetBody [data-rinfo]");
     const info = h && riderInfoCache[h.dataset.rinfo] && riderInfoCache[h.dataset.rinfo].data;
@@ -1727,7 +1827,7 @@ async function joinLeague(name, addedBy, pending) {
 // ─── Team / rider details (tap any team or rider anywhere) ──────────────────
 function showTeamSheet(teamId) {
   if (!teamById(teamId)) return;
-  showSheet(`${avatar(teamId)} ${esc(L.teamName(state, teamId))}`, () => `<div class="sheet-cards">${teamCard(teamId, { inSheet: true })}${teamRoundsCard(teamId)}</div>`);
+  showSheet(`${avatar(teamId)} ${esc(L.teamName(state, teamId))}`, () => `<div class="sheet-cards">${teamWall(teamId, true) || (teamLabel(teamId) ? `<div class="team-label-line">${esc(teamLabel(teamId))}</div>` : "")}${teamCard(teamId, { inSheet: true })}${teamRoundsCard(teamId)}</div>`);
 }
 function showRiderSheet(riderId, opts) {
   const r = L.riderById ? L.riderById(state, riderId) : (state.riders || []).find(x => Number(x.id) === riderId);
