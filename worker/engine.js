@@ -241,7 +241,7 @@ async function runEngine(env, state, now, opts = {}) {
   // shows it full-screen; notify-core sends the push).
   if (L.rollcallDue(state, now)) {
     L.openRollcall(state, now);
-    note("📅", `Who's in for ${L.seasonTitle(state)}? Everyone's been asked — you stay in unless you say no thanks.`, { kind: "rollcall", notify: "none" });
+    note("📅", `Who's in for ${L.seasonTitle(state)}? Open the app and tap "I'm in" — only teams that say they're in make the draft.`, { kind: "rollcall", notify: "none" });
   }
   // The draft is started by hand (Admin → Draft). A week before round 1, if it
   // hasn't been, Jaren gets one reminder.

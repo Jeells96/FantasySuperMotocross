@@ -363,6 +363,7 @@ function renderHeader() {
   dot.title = synced && !offline ? "Live — updates instantly" : "Offline — showing the last copy";
   document.getElementById("adminBtn").classList.toggle("hidden", !isAdmin());
 }
+function isMe(id) { const a = typeof myAccount === "function" ? myAccount() : null; return !!a && a.teamId != null && Number(a.teamId) === Number(id); }
 function myTeams() { return (typeof myTeamIds === "function" ? myTeamIds() : []).filter(id => teamById(id)); }
 function onClockMine() {
   const ds = L.draftStatus(state);
@@ -410,7 +411,7 @@ function heroHtml(ph) {
       <div class="hero-title">${esc(first ? first.name : title)}</div>
       <div class="hero-sub">${esc(title)} · round 1 of ${L.totalRounds(state)} · ${esc(fmtWhen(gate))}. Jaren starts the draft before then — the order is drawn at random and everyone gets a notification.</div>
       ${gate > now ? cdBoxes(gate) : ""}
-      <div class="hero-row"><span class="chip">${state.teams.length} teams</span><span class="chip">3-round draft</span>${champ ? `<span class="chip gold">🏆 Last: ${esc(champ)}</span>` : ""}</div></div>`;
+      <div class="hero-row"><span class="chip">${inTeams().length} in</span><span class="chip">3-round draft</span>${champ ? `<span class="chip gold">🏆 Last: ${esc(champ)}</span>` : ""}</div></div>`;
   }
   if (ph.phase === "draft") {
     const ds = ph.draft, next = ds.next;
@@ -475,7 +476,7 @@ function liveCard(lv) {
   if (!ls) return "";
   const mine = new Set(myTeams());
   return `<div class="card flush board"><div class="card-head"><div class="card-title">Live points</div><span class="pill red">● ${esc(L.roundName(state, lv.round))}</span></div>
-    ${ls.rows.map((r, i) => `<div class="row tap ${mine.has(r.teamId) ? "me" : ""}" data-act="team" data-team="${r.teamId}">
+    ${ls.rows.map((r, i) => `<div class="row tap ${isMe(r.teamId) ? "me" : ""}" data-act="team" data-team="${r.teamId}">
       <span class="rank ${i < 3 ? "r" + (i + 1) : ""}">${i + 1}</span>${avatar(r.teamId)}
       <div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span></div>
       <div class="row-sub clamp2">${esc(liveLine(r.lines))}</div></div>
@@ -503,7 +504,7 @@ function draftPulseCard(ph) {
   const recent = state.draftPicks.slice().sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 3);
   const mine = new Set(myTeams());
   return `<div class="card"><div class="card-head"><div class="card-title">Up next</div><button class="card-link" data-act="go" data-tab="draft">Board →</button></div>
-    <div class="order-strip">${upcoming.map((s, i) => `<div class="order-chip ${i === 0 ? "now" : ""} ${mine.has(s.teamId) ? "mine" : ""}">${avatar(s.teamId, null, "sm")}<b>${esc(L.teamName(state, s.teamId))}</b>${s.round === 3 ? "Rev " + s.pickInRound : s.round + "." + String(s.pickInRound).padStart(2, "0")}</div>`).join("")}</div>
+    <div class="order-strip">${upcoming.map((s, i) => `<div class="order-chip ${i === 0 ? "now" : ""} ${isMe(s.teamId) ? "mine" : ""}">${avatar(s.teamId, null, "sm")}<b>${esc(L.teamName(state, s.teamId))}</b>${s.round === 3 ? "Rev " + s.pickInRound : s.round + "." + String(s.pickInRound).padStart(2, "0")}</div>`).join("")}</div>
     ${recent.length ? `<div class="divider" style="margin:10px 0"></div>${recent.map(p => `<div class="row-sub wrap" style="padding:3px 0"><b style="color:var(--soft)">${esc(L.teamName(state, p.teamId))}</b> took ${esc(L.riderName(state, p.riderId))}${p.round === 3 ? " (Reverse)" : ""} · ${esc(timeAgo(p.at || Date.now()))}</div>`).join("")}` : ""}</div>`;
 }
 
@@ -542,9 +543,9 @@ function standingsCard() {
     return parts.join(" · ");
   };
   return `<div class="card flush board"><div class="card-head"><div class="card-title">Standings</div><span class="muted small">${last ? `after ${esc(L.roundName(state, last.round))}` : "tap a team to see its riders"}</span></div>
-    ${rows.map(r => `<div class="row tap ${mine.has(r.teamId) ? "me" : ""}" data-act="team" data-team="${r.teamId}">
+    ${rows.map(r => `<div class="row tap ${isMe(r.teamId) ? "me" : ""}" data-act="team" data-team="${r.teamId}">
       <span class="rank ${last && r.rank === 1 ? "r1" : ""}">${last ? r.rank : "–"}</span>
-      <div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span>${mine.has(r.teamId) ? `<span class="pill ${acct && Number(acct.teamId) === r.teamId ? "accent" : ""}">${acct && Number(acct.teamId) === r.teamId ? "you" : "kid"}</span>` : ""}${needSub.has(r.teamId) ? `<span class="pill red">🤕 needs a sub</span>` : ""}${r.move ? `<span class="move ${r.move > 0 ? "up" : "down"}">${r.move > 0 ? "▲" : "▼"}${Math.abs(r.move)}</span>` : ""}</div>
+      <div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span>${needSub.has(r.teamId) ? `<span class="pill red">🤕 needs a sub</span>` : ""}${r.move ? `<span class="move ${r.move > 0 ? "up" : "down"}">${r.move > 0 ? "▲" : "▼"}${Math.abs(r.move)}</span>` : ""}</div>
       <div class="row-sub clamp2">${last ? `+${r.last} last round · ` : ""}${esc(riders(r.teamId))}</div></div>
       <div class="row-end"><div class="num">${r.total}</div></div></div>`).join("")}</div>`;
 }
@@ -557,17 +558,21 @@ function subAlertCard(outs) {
       <button class="btn primary" data-act="standby" data-team="${o.teamId}" data-rider="${o.riderId}">Pick a sub</button></div>`).join("")}</div>`;
 }
 
+// "In" = signed in on the app and said "I'm in" for this season (Jaren's always in).
+function inTeams() { return state.teams.filter(t => L.isIn(state, t.id)); }
 function whosInCard(ph) {
-  const joinTxt = ph.joinOpen ? "Anyone not listed can join from the sign-in screen until the draft starts — just send them the app link." : "";
-  const rc = L.rollcallOpen(state) ? (state.rollcall.answers || {}) : null;
+  const st = Object.assign({}, state, { accounts: accountsMap() });
+  const ins = inTeams(), waiting = state.teams.filter(t => !L.isIn(state, t.id));
   const out = (state.sittingOut || []);
   const mineOut = out.filter(t => myTeamIds().includes(t.id));
-  return `<div class="card"><div class="card-head"><div class="card-title">Who's in</div><span class="pill green">Joining open</span></div>
-    <div class="chips">${state.teams.map(t => `<button class="chip" data-act="team" data-team="${t.id}">${avatar(t.id, null, "sm")} ${esc(t.name)}${rc && rc[t.id] === "in" ? " ✓" : ""}</button>`).join("")}</div>
-    ${rc ? `<div class="tiny muted" style="margin-top:8px">✓ = said they're in. Everyone else stays in unless they say no thanks.</div>` : ""}
+  const mineWaiting = waiting.filter(t => myTeamIds().includes(t.id));
+  const why = t => FSMXCore.managersOfTeam(st, t.id).length ? "hasn't answered" : "hasn't signed in";
+  return `<div class="card"><div class="card-head"><div class="card-title">Who's in</div><span class="muted small">${ins.length} in${waiting.length ? ` · ${waiting.length} waiting` : ""}</span></div>
+    <div class="chips">${ins.map(t => `<button class="chip in" data-act="team" data-team="${t.id}">✓ ${esc(t.name)}</button>`).join("") || `<span class="muted small">Nobody yet.</span>`}</div>
+    ${waiting.length ? `<div class="sub-head">Waiting on</div><div class="wait-list">${waiting.map(t => `<div class="wait-row"><b>${esc(t.name)}</b><span class="muted small">${why(t)}</span></div>`).join("")}</div>` : ""}
     ${out.length ? `<div class="row-sub wrap" style="margin-top:10px">Sitting out: ${out.map(t => esc(t.name)).join(", ")}</div>` : ""}
-    ${mineOut.length && ph.joinOpen ? `<div class="hero-row">${mineOut.map(t => `<button class="btn sm green" data-act="backin" data-team="${t.id}">${myAccount() && Number(myAccount().teamId) === t.id ? "Count me in" : `Put ${esc(t.name)} back in`}</button>`).join("")}</div>` : ""}
-    <div class="row-sub wrap" style="margin-top:12px">${esc(joinTxt)}</div>
+    ${(mineOut.length || mineWaiting.length) && ph.joinOpen ? `<div class="hero-row">${mineWaiting.concat(mineOut).map(t => `<button class="btn sm primary" data-act="backin" data-team="${t.id}">${isMe(t.id) ? "I'm in" : `${esc(t.name)}'s in`}</button>`).join("")}</div>` : ""}
+    <div class="row-sub wrap" style="margin-top:12px">Only teams that say they're in make the draft. ${ph.joinOpen ? "New people can join from the sign-in screen — just send them the app link." : ""}</div>
     <div class="hero-row"><button class="btn sm" data-act="share">Share the app link</button></div></div>`;
 }
 
@@ -652,7 +657,7 @@ function orderStrip(ds) {
   const mine = new Set(myTeams());
   return `<div class="order-strip" id="orderStrip">${seq.map(s => {
     const done = picks.some(p => Number(p.teamId) === s.teamId && Number(p.round) === s.round);
-    return `<div class="order-chip ${s.index === ds.next.index ? "now" : ""} ${done ? "done" : ""} ${mine.has(s.teamId) ? "mine" : ""}">${avatar(s.teamId, null, "sm")}<b>${esc(L.teamName(state, s.teamId))}</b>${s.round === 3 ? "Rev" : "Rd " + s.round} · ${s.pickInRound}</div>`;
+    return `<div class="order-chip ${s.index === ds.next.index ? "now" : ""} ${done ? "done" : ""} ${isMe(s.teamId) ? "mine" : ""}">${avatar(s.teamId, null, "sm")}<b>${esc(L.teamName(state, s.teamId))}</b>${s.round === 3 ? "Rev" : "Rd " + s.round} · ${s.pickInRound}</div>`;
   }).join("")}</div>`;
 }
 function availText(rid) {
@@ -729,7 +734,7 @@ function boardCard(ds) {
   };
   return `<div class="card flush"><div class="card-head"><div class="card-title">Board</div><span class="muted small">${ds.made}/${ds.total} picks</span></div>
     <div class="board-wrap"><table class="board"><thead><tr><th>#</th><th>Team</th><th>Round 1</th><th>Round 2</th><th>Reverse</th></tr></thead><tbody>
-    ${order.map((tid, i) => `<tr class="${mine.has(tid) ? "me" : ""}"><td class="muted">${i + 1}</td><td class="tm"><a href="#" class="cell-link" data-act="team" data-team="${tid}">${esc(L.teamName(state, tid))}</a></td><td>${cell(tid, 1)}</td><td>${cell(tid, 2)}</td><td>${cell(tid, 3)}</td></tr>`).join("")}
+    ${order.map((tid, i) => `<tr class="${isMe(tid) ? "me" : ""}"><td class="muted">${i + 1}</td><td class="tm"><a href="#" class="cell-link" data-act="team" data-team="${tid}">${esc(L.teamName(state, tid))}</a></td><td>${cell(tid, 1)}</td><td>${cell(tid, 2)}</td><td>${cell(tid, 3)}</td></tr>`).join("")}
     </tbody></table></div></div>`;
 }
 function rulesCard() {
@@ -823,7 +828,7 @@ function roundDetail(info, rr) {
         <div class="stat"><span>Top team</span><b>${esc(rows[0] ? rows[0].name : "–")}</b></div>
       </div></div>`,
     `<div class="card flush board"><div class="card-head"><div class="card-title">Points</div><span class="muted small">tap a team for details</span></div>
-      ${rows.map((r, i) => `<div class="row tap ${mine.has(r.id) ? "me" : ""}" data-act="breakdown" data-round="${info.round}" data-team="${r.id}"><span class="rank ${i === 0 ? "r1" : ""}">${i + 1}</span>
+      ${rows.map((r, i) => `<div class="row tap ${isMe(r.id) ? "me" : ""}" data-act="breakdown" data-round="${info.round}" data-team="${r.id}"><span class="rank ${i === 0 ? "r1" : ""}">${i + 1}</span>
         <div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span></div><div class="row-sub clamp2">${esc(liveLine(sc.lines[r.id]))}</div></div>
         <div class="row-end"><div class="num">${r.pts}</div><div class="tiny">${r.f.wc ? '<span class="tag">WC</span>' : ""}${r.f.hs ? '<span class="tag">HS</span>' : ""}</div></div></div>`).join("")}</div>`,
     finishingOrder(rr.positions, "Finishing order", rr)];
@@ -964,7 +969,7 @@ function needsYouCard(ph, ds, es) {
     });
   }
   if (ph.phase === "signup" && ph.firstRaceAt && ph.firstRaceAt - now < (Number(L.settings(state).draftLeadDays) || 6) * 86400000) {
-    items.push({ icon: "🎲", text: `<b>${esc(L.schedule(state)[0].name)}</b> is ${esc(fmtWhen(ph.firstRaceAt))} — time to start the draft (${state.teams.length} teams in${L.rollcallOpen(state) ? (n => n ? `; ${n} haven't answered if they're in — they stay in` : "; everyone has answered") (state.teams.filter(t => t.id !== 1 && !(state.rollcall.answers || {})[t.id]).length) : ""}).`, btn: "Start the draft", act: `data-act="opennow"` });
+    items.push({ icon: "🎲", text: `<b>${esc(L.schedule(state)[0].name)}</b> is ${esc(fmtWhen(ph.firstRaceAt))} — time to start the draft (${inTeams().length} in${state.teams.length > inTeams().length ? `, ${state.teams.length - inTeams().length} still haven't said` : ""}).`, btn: "Start the draft", act: `data-act="opennow"` });
   }
   if (ds.open && ds.next && ph.turnSince && now - ph.turnSince > 12 * 3600000) {
     items.push({ icon: "🎲", text: `<b>${esc(L.teamName(state, ds.next.teamId))}</b> has been up for ${esc(timeAgo(ph.turnSince).replace(/ ago$/, ""))}.`, btn: "Pick for them", act: `data-act="adfocus" data-key="draft"` });
@@ -1075,7 +1080,7 @@ const ACTIONS = {
     const r = await workerCall("/run", { rebuildPool: true }).catch(() => null);
     showToast(r && r.ok ? "Rider pool rebuilt." : "Couldn't reach the league bot.", r && r.ok ? "success" : "error");
   }, { title: "Rebuild rider pool", okText: "Rebuild" }),
-  opennow: () => customConfirm(`Start the draft now with ${state.teams.length} teams? The order is drawn at random, everyone gets notified, and joining closes.`, () =>
+  opennow: () => customConfirm(`Start the draft with the ${inTeams().length} teams that are in?${state.teams.length > inTeams().length ? ` ${state.teams.length - inTeams().length} haven't said they're in and will sit this season out.` : ""} The order is drawn at random, everyone gets notified, and joining closes.`, () =>
     commit("open-draft", cur => {
       const ds = L.draftStatus(cur);
       if (ds.open || ds.started) fail("The draft is already open.");
@@ -1158,7 +1163,7 @@ const ACTIONS = {
         });
       } });
   },
-  addteam: () => promptText("Add a team", "Their name as it shows in the league.", "Name", v => { joinLeague(v, "Jaren"); }),
+  addteam: () => promptText("Add a team", "Their name as it shows in the league. They'll show as waiting until they sign in and say they're in.", "Name", v => { joinLeague(v, "Jaren", true); }),
   renameteam: el => { const id = Number(el.dataset.team); promptText("Rename team", "", "Name", v => { commit("rename-team", cur => { const t = L.team(cur, id); if (t) t.name = v; }); }, L.teamName(state, id)); },
   removeteam: el => {
     const id = Number(el.dataset.team);
@@ -1338,7 +1343,7 @@ function removeStandbyFor(teamId, repId) {
 }
 
 // ─── Joining the league (open until the draft, reopens after the season) ───
-async function joinLeague(name, addedBy) {
+async function joinLeague(name, addedBy, pending) {
   name = String(name || "").trim().replace(/\s+/g, " ").slice(0, 24);
   if (name.length < 2) { showToast("Type a name.", "error"); return null; }
   const admin = isAdmin();
@@ -1350,6 +1355,7 @@ async function joinLeague(name, addedBy) {
     const id = cur.teams.reduce((m, t) => Math.max(m, Number(t.id) || 0), 0) + 1;
     cur.teams.push({ id, name });
     if (!cur.draftOrder.map(Number).includes(id)) cur.draftOrder.push(id);
+    if (!pending) L.setInOut(cur, id, "in");
     pushFeed(cur, "", addedBy ? `${addedBy} added ${name} to the league.` : `${name} joined the league!`);
     return id;
   });

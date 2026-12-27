@@ -410,3 +410,7 @@ body { background-image: radial-gradient(ellipse 100% 40% at 50% -5%, rgba(255,9
 .card-link { color: var(--accent); }
 .avatar-btn { justify-content: center; min-width: 38px; padding-left: 9px; }
 @media (max-width: 420px) { .avatar-btn { padding: 0; width: 38px; } }
+.chip.in { color: var(--text); }
+.sub-head { margin: 14px 0 6px; font-size: 11px; font-weight: 800; letter-spacing: .8px; text-transform: uppercase; color: var(--muted); }
+.wait-list { display: flex; flex-direction: column; }
+.wait-row { display: flex; justify-content: space-between; align-items: center; padding: 7px 0; border-top: 1px solid var(--border-2); font-size: 14px; }

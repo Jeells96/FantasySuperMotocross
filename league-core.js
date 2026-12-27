@@ -558,20 +558,29 @@
   // moves their team to state.sittingOut (name and colour kept for later).
   function rollcallOpen(state, now) {
     const rc = state.rollcall;
-    return !!(rc && state.season && rc.season === state.season.key && phase(state, now || Date.now()).phase === "signup");
+    return !!(rc && rc.asked && state.season && rc.season === state.season.key && phase(state, now || Date.now()).phase === "signup");
   }
   function rollcallDue(state, now) {
     const ended = Number(state.meta && state.meta.seasonEndedAt) || 0;
     const first = firstRaceAt(state);
-    if (!ended || !state.season || !state.season.key) return false;
-    if (state.rollcall && state.rollcall.season === state.season.key) return false;
+    if (!state.season || !state.season.key) return false;
+    if (state.rollcall && state.rollcall.season === state.season.key && state.rollcall.asked) return false;
     if (phase(state, now).phase !== "signup") return false;
+    if (!ended) return true;   // first season on this app → ask right away
     return now >= Math.min(ended + 2 * DAY, first ? first - 5 * DAY : Infinity);
   }
-  function openRollcall(state, now) { state.rollcall = { season: state.season.key, openedAt: now, answers: {} }; }
+  // A team is "in" for the season once someone has said so in the app
+  // (Jaren's own team is always in). Only "in" teams make the draft.
+  function rollcallAnswers(state) {
+    const rc = state.rollcall;
+    return rc && state.season && rc.season === state.season.key ? (rc.answers || {}) : {};
+  }
+  function isIn(state, teamId) { return Number(teamId) === 1 || rollcallAnswers(state)[Number(teamId)] === "in"; }
+  function openRollcall(state, now) { state.rollcall = { season: state.season.key, openedAt: now, asked: true, answers: rollcallAnswers(state) }; }
   function setInOut(state, teamId, answer) {
     teamId = Number(teamId);
-    if (!state.rollcall) state.rollcall = { season: state.season && state.season.key, openedAt: Date.now(), answers: {} };
+    const key = state.season && state.season.key;
+    if (!state.rollcall || state.rollcall.season !== key) state.rollcall = { season: key, openedAt: Date.now(), answers: {} };
     if (!state.rollcall.answers) state.rollcall.answers = {};
     state.rollcall.answers[teamId] = answer;
     if (!Array.isArray(state.sittingOut)) state.sittingOut = [];
@@ -633,6 +642,14 @@
   // Open the draft: random order, clock starts.
   function openDraft(state, now, rng) {
     if (!state.meta) state.meta = {};
+    // Anyone who never said they're in sits this season out.
+    if (state.rollcall && state.season && state.rollcall.season === state.season.key) {
+      const out = (state.teams || []).filter(t => !isIn(state, t.id));
+      if (out.length) {
+        state.sittingOut = (state.sittingOut || []).filter(x => !out.some(o => o.id === x.id)).concat(out);
+        state.teams = state.teams.filter(t => isIn(state, t.id));
+      }
+    }
     const ids = (state.teams || []).map(t => t.id);
     state.draftOrder = shuffle(ids, rng);
     state.meta.draftOpenedAt = now;
@@ -1027,7 +1044,7 @@
     pickNumbers, slotFor, standbyPool, addStandby, removeStandby, standbyUsed,
     announceFirstWildcard, draftSequence, draftStatus, pickLabel, validatePick, riderAvailability, rankedRiders, autoPickRider,
     daytimeDeadline, schedule, roundInfo, roundName, totalRounds, firstRaceAt, lastRaceAt, seasonOver,
-    rollcallOpen, rollcallDue, openRollcall, setInOut,
+    rollcallOpen, rollcallDue, rollcallAnswers, isIn, openRollcall, setInOut,
     autoDraftOpensAt, draftOpensAt, turnSince, phase, nextRound, seriesLabel, seasonTitle,
     archiveSeason, startSeason, applyPool, shuffle, openDraft, addPick,
     applyResults, announcedWildcard, liveScores,

@@ -204,7 +204,7 @@
   function rollcallFor(state, acct) {
     const LC = root.LeagueCore;
     if (!acct || !LC || !LC.rollcallOpen(state)) return [];
-    const ans = (state.rollcall && state.rollcall.answers) || {};
+    const ans = LC.rollcallAnswers(state);
     const inLeague = id => (state.teams || []).some(t => t.id === id);
     const sitting = id => (state.sittingOut || []).some(t => t.id === id);
     return teamsForAccount(acct).filter(id => {
