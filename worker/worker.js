@@ -52,6 +52,7 @@ export default {
       }
       if (path === "/vapid") return json(req, { publicKey: env.VAPID_PUBLIC_KEY });
       if (path === "/live") return liveRelay(req, url.searchParams.get("series"), ctx);
+      if (path === "/calendar.ics") return calendarFeed(ctx);
 
       if (req.method !== "POST") return json(req, { error: "POST only" }, 405);
       const body = await req.json().catch(() => ({}));
@@ -389,6 +390,31 @@ async function addToInbox(env, accountId, messages) {
 }
 
 // ─── Firestore (public read via REST) ───────────────────────────────────────
+// Subscribable race calendar: always the league's current season, so a phone
+// that subscribes once keeps getting every season's races.
+async function calendarFeed(ctx) {
+  const cache = caches.default, key = new Request("https://fsmx.cache/calendar.ics");
+  const hit = await cache.match(key);
+  if (hit) return hit;
+  const loaded = await loadLeague().catch(() => null);
+  const st = loaded && loaded.state;
+  const esc = t => String(t || "").replace(/[\\;,]/g, m => "\\" + m).replace(/\n/g, " ");
+  const stamp = ms => new Date(ms).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+  const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Fantasy SMX//Races//EN", "CALSCALE:GREGORIAN", "X-WR-CALNAME:Fantasy SMX races", "REFRESH-INTERVAL;VALUE=DURATION:PT12H", "X-PUBLISHED-TTL:PT12H"];
+  if (st && st.season && st.season.key) {
+    const LC = globalThis.LeagueCore, label = LC.seasonTitle(st);
+    LC.schedule(st).forEach(r => {
+      const start = Number(r.startsAt);
+      if (!start) return;
+      lines.push("BEGIN:VEVENT", `UID:${st.season.key}-${r.round}@fantasy-smx`, `DTSTAMP:${stamp(Date.now())}`, `DTSTART:${stamp(start)}`, `DTEND:${stamp(start + 3 * 3600000)}`,
+        `SUMMARY:${esc(`${r.name} · ${label} Rd ${r.round}`)}`, `LOCATION:${esc([r.venue, r.city].filter(Boolean).join(", "))}`, "URL:https://jeells96.github.io/FantasySuperMotocross/", "END:VEVENT");
+    });
+  }
+  lines.push("END:VCALENDAR");
+  const res = new Response(lines.join("\r\n"), { headers: { "Content-Type": "text/calendar; charset=utf-8", "Cache-Control": "public, max-age=3600", "Access-Control-Allow-Origin": "*" } });
+  ctx.waitUntil(cache.put(key, res.clone()));
+  return res;
+}
 async function loadLeague() {
   const r = await fetch(FIRESTORE_DOC, { cf: { cacheTtl: 0 } });
   if (!r.ok) return null;

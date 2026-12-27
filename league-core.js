@@ -517,6 +517,30 @@
 
   // ─── Season changeover ────────────────────────────────────────────────────
   // Archive the season into League History and clear the board for a new draft.
+  // A few end-of-season honours (shown in History).
+  function seasonAwards(state, rounds) {
+    const best = {}, add = (k, teamId, v, extra) => { if (v > 0 && (!best[k] || v > best[k].v)) best[k] = Object.assign({ teamId, v }, extra || {}); };
+    const totals = {};
+    rounds.forEach(rr => {
+      const sc = scoreRound(state, rr);
+      Object.entries(sc.lines).forEach(([tid, l]) => {
+        tid = Number(tid);
+        add("race", tid, l.total, { round: Number(rr.round) });
+        const t = totals[tid] || (totals[tid] = { rev: 0, wc: 0, hs: 0, sub: 0 });
+        if (l.reverse) t.rev += l.reverse.pts;
+        l.slots.forEach(s => { if (s.wc) t.wc++; if (s.hs) t.hs++; if (s.usedStandby) t.sub += s.pts; });
+      });
+    });
+    Object.entries(totals).forEach(([tid, t]) => { tid = Number(tid); add("rev", tid, t.rev); add("wc", tid, t.wc); add("hs", tid, t.hs); add("sub", tid, t.sub); });
+    const name = id => teamName(state, id);
+    const out = [];
+    if (best.race) out.push({ k: "Best night", who: name(best.race.teamId), what: `${best.race.v} pts at ${roundName(state, best.race.round)}` });
+    if (best.rev) out.push({ k: "Reverse Pick of the year", who: name(best.rev.teamId), what: `${best.rev.v} pts` });
+    if (best.wc) out.push({ k: "Most wildcards", who: name(best.wc.teamId), what: `${best.wc.v}` });
+    if (best.hs) out.push({ k: "Most holeshots", who: name(best.hs.teamId), what: `${best.hs.v}` });
+    if (best.sub) out.push({ k: "Best sub work", who: name(best.sub.teamId), what: `${best.sub.v} pts` });
+    return out;
+  }
   function archiveSeason(state, now) {
     recalcAll(state);
     const rounds = scoredRounds(state);
@@ -525,6 +549,7 @@
       const s = settings(state);
       const season = state.season || {};
       if (!Array.isArray(state.seasonHistory)) state.seasonHistory = [];
+      const awards = seasonAwards(state, rounds);
       state.seasonHistory.push({
         id: `${season.key || (state.meta && state.meta.season)}-${now}`,
         year: season.year || (state.meta && state.meta.season),
@@ -533,7 +558,8 @@
         teams: table.map(r => ({ id: r.teamId, name: r.name, totalPoints: r.total })),
         rosters: (state.teams || []).map(t => ({ id: t.id, picks: (state.draftPicks || []).filter(p => Number(p.teamId) === t.id).map(p => ({ round: p.round, name: riderName(state, p.riderId) })) })),
         roundNames: Object.fromEntries(schedule(state).map(r => [r.round, r.name])),
-        rounds: rounds.length
+        rounds: rounds.length,
+        awards
       });
       // Older entries from before history was compact.
       state.seasonHistory.forEach(h => { delete h.roundResults; delete h.riderStats; });

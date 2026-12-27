@@ -1,10 +1,10 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   Fantasy SMX — shared alert logic
+   Fantasy SMX. Shared alert logic
    ---------------------------------------------------------------------------
    Pure functions over the league state. Loaded by the app (to show the to-do
    list and the bell badge) AND by the Cloudflare push worker (to decide which
    notifications to send), so both always agree on what needs doing.
-   No DOM, no network — just state in, alerts out.
+   No DOM, no network. Just state in, alerts out.
    ═══════════════════════════════════════════════════════════════════════════ */
 (function (root) {
   "use strict";
@@ -233,7 +233,7 @@
     if (t.kind === "draft-turn") {
       return {
         title: t.kid ? `🏁 ${t.teamName} is on the clock` : "🏁 You're on the clock!",
-        body: `${t.label} — ${t.round === 3 ? "make the Reverse Pick from the drafted riders" : "make your pick"}${t.kid ? ` for ${t.teamName}` : ""}. Everyone's waiting on you — no rush, no timer.`,
+        body: `${t.label}. ${t.round === 3 ? "make the Reverse Pick from the drafted riders" : "make your pick"}${t.kid ? ` for ${t.teamName}` : ""}. Everyone's waiting on you. No rush, no timer.`,
         action: "Make pick"
       };
     }
@@ -245,7 +245,7 @@
       const mine = t.teams.some(x => !x.kid);
       return {
         title: `🏁 Are you in for ${title}?`,
-        body: `${first ? `${first.name} is the first race. ` : ""}Tap to answer${mine && kids.length ? ` for you and ${kids.join(" & ")}` : kids.length ? ` for ${kids.join(" & ")}` : ""} — I'm in, or no thanks.`,
+        body: `${first ? `${first.name} is the first race. ` : ""}Tap to answer${mine && kids.length ? ` for you and ${kids.join(" & ")}` : kids.length ? ` for ${kids.join(" & ")}` : ""}. I'm in, or no thanks.`,
         action: "Answer"
       };
     }

@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   Fantasy SMX — the app
+   Fantasy SMX: the app
    ---------------------------------------------------------------------------
    The league runs itself on the server (worker/engine.js): seasons, opening
    the draft, scoring and notifications. Live race points are worked out here
@@ -96,7 +96,7 @@ async function commit(reason, mutate, opts) {
   } catch (e) {
     if (e instanceof UserError) { showToast(e.message, "error"); return { ok: false, error: e.message }; }
     console.error("Save failed", e);
-    showToast("Couldn't save — check your connection and try again.", "error");
+    showToast("Couldn't save. Check your connection and try again.", "error");
     return { ok: false };
   }
 }
@@ -268,6 +268,29 @@ let tab = "home";
 let renderQueued = false, renderDeferred = false;
 const ui = { team: null, round: null, draftQuery: "", draftView: "riders", draftAll: false, poolQuery: "", openDetails: new Set(), adminRound: null };
 
+// Results shield (per device): for people who watch races later. Fresh results
+// stay hidden behind one button until you're ready.
+function shieldPref() { try { return localStorage.getItem("fsmx_shield") !== "off"; } catch (e) { return true; } }
+function seenKey() { return `fsmx_seen_${(state.season && state.season.key) || ""}`; }
+function shieldRound() {
+  const last = L.scoredRounds(state).slice(-1)[0];
+  if (!last || !shieldPref() || liveNow()) return null;
+  if (Date.now() - Number(last.submittedAt || 0) > 4 * 86400000) return null;
+  let seen = 0; try { seen = Number(localStorage.getItem(seenKey()) || 0); } catch (e) {}
+  return Number(last.round) > seen ? last : null;
+}
+function shieldOn() { return !!shieldRound(); }
+function markResultsSeen() { const l = L.scoredRounds(state).slice(-1)[0]; if (l) try { localStorage.setItem(seenKey(), String(l.round)); } catch (e) {} }
+function shieldCard() {
+  const r = shieldRound(), nr = L.nextRound(state, Date.now());
+  return `<div class="hero shield"><div class="eyebrow">Results are in</div>
+    <div class="hero-title">${esc(L.roundName(state, r.round))}</div>
+    <div class="hero-sub">Haven't watched it yet? Standings and points stay hidden until you're ready.</div>
+    <button class="btn primary" style="width:100%;margin-top:14px" data-act="unshield">Show results</button></div>
+    ${riderOutTodos().length ? `<div class="card sub-alert"><span style="font-size:22px">🤕</span><div class="grow"><b>You need a sub</b><div class="row-sub wrap">Picking one shows who missed the race.</div></div><button class="btn primary" data-act="unshield">Show me</button></div>` : ""}
+    ${nr ? `<div class="card"><div class="card-head"><div class="card-title">Next up</div><span class="muted small">${esc(fmtDay(nr.startsAt))}</span></div><div class="row-sub wrap" style="font-size:15px;color:var(--text)">${esc(nr.name)}</div></div>` : ""}
+    <div class="tiny muted" style="text-align:center">You can turn this off under your account (top right).</div>`;
+}
 // Text size (per device): scales the page content and sheets, not the bars.
 function textZoom() { try { return localStorage.getItem("fsmx_zoom") || "1"; } catch (e) { return "1"; } }
 function applyZoom() { document.documentElement.style.setProperty("--zoom", textZoom()); }
@@ -305,7 +328,7 @@ function renderAll(force) {
   const page = document.getElementById(`page-${tab}`);
   const fn = { home: renderHome, draft: renderDraft, team: renderMyTeam, results: renderResults, league: renderLeague, admin: renderAdmin }[tab];
   if (page && fn) {
-    page.innerHTML = fn();
+    page.innerHTML = shieldOn() && ["home", "results", "team"].includes(tab) ? shieldCard() : fn();
     page.querySelectorAll("details[data-key]").forEach(d => {
       if (ui.openDetails.has(d.dataset.key)) d.open = true;
       d.addEventListener("toggle", () => { d.open ? ui.openDetails.add(d.dataset.key) : ui.openDetails.delete(d.dataset.key); });
@@ -338,7 +361,7 @@ async function pollLive() {
     if (board) { if (was === JSON.stringify([board.session, board.positions]) && liveBoard) board.at = liveBoard.at; liveBoard = board; }
     else if (liveBoard && Date.now() - liveBoard.at > 15 * 60000) liveBoard = null;
     if ((liveBoard ? JSON.stringify([liveBoard.session, liveBoard.positions]) : "") !== was) scheduleRender();
-  } catch (e) { /* feed down — try again next tick */ }
+  } catch (e) { /* feed down. Try again next tick */ }
   livePolling = false;
 }
 function liveNow() {
@@ -360,7 +383,7 @@ function renderHeader() {
   document.getElementById("seasonLabel").textContent = synced || state.teams.length ? (short && season.year ? `${season.year} · ${label}` : label) : "Connecting…";
   const dot = document.getElementById("connDot");
   dot.className = `conn ${synced && !offline ? "live" : offline && synced ? "offline" : ""}`;
-  dot.title = synced && !offline ? "Live — updates instantly" : "Offline — showing the last copy";
+  dot.title = synced && !offline ? "Live, updates instantly" : "Offline. Showing the last copy";
   document.getElementById("adminBtn").classList.toggle("hidden", !isAdmin());
 }
 function isMe(id) { const a = typeof myAccount === "function" ? myAccount() : null; return !!a && a.teamId != null && Number(a.teamId) === Number(id); }
@@ -383,7 +406,7 @@ function renderTabDots() {
 function renderHome() {
   if (!synced && !state.teams.length) return `<div class="card empty"><div class="gate-spinner"></div>Loading the league…</div>`;
   const ph = phaseNow();
-  const out = [heroHtml(ph)];
+  const out = [heroHtml(ph), sponsorBoard()];
   const lv = liveNow();
   if (lv) out.push(liveCard(lv));
   const outs = riderOutTodos();
@@ -401,7 +424,7 @@ function heroHtml(ph) {
   const now = Date.now();
   if (ph.phase === "setup") {
     return `<div class="hero"><div class="eyebrow">Off-season</div><div class="hero-title">Next season is on its way</div>
-      <div class="hero-sub">The league sets itself up the moment the official schedule is out — rounds and rider pool. Nothing to do until then.</div></div>`;
+      <div class="hero-sub">The league sets itself up the moment the official schedule is out. Rounds and rider pool. Nothing to do until then.</div></div>`;
   }
   if (ph.phase === "signup") {
     const first = L.schedule(state)[0];
@@ -409,7 +432,7 @@ function heroHtml(ph) {
     const champ = lastChampion();
     return `<div class="hero"><div class="eyebrow">${gate > now ? "Gate drop in" : "Racing has started"}</div>
       <div class="hero-title">${esc(first ? first.name : title)}</div>
-      <div class="hero-sub">${esc(title)} · round 1 of ${L.totalRounds(state)} · ${esc(fmtWhen(gate))}. Jaren starts the draft before then — the order is drawn at random and everyone gets a notification.</div>
+      <div class="hero-sub">${esc(title)} · round 1 of ${L.totalRounds(state)} · ${esc(fmtWhen(gate))}. Jaren starts the draft before then. The order is drawn at random and everyone gets a notification.</div>
       ${gate > now ? cdBoxes(gate) : ""}
       <div class="hero-row"><span class="chip">${inTeams().length} in</span><span class="chip">3-round draft</span>${champ ? `<span class="chip gold">🏆 Last: ${esc(champ)}</span>` : ""}</div></div>`;
   }
@@ -420,7 +443,7 @@ function heroHtml(ph) {
       const own = myAccount() && Number(myAccount().teamId) === next.teamId;
       return `<div class="hero"><div class="eyebrow"><span class="pulse-dot"></span> ${own ? "You're on the clock" : `${esc(L.teamName(state, next.teamId))} is on the clock`}</div>
         <div class="hero-title">${esc(L.pickLabel(next))}</div>
-        <div class="hero-sub">${next.round === 3 ? "Reverse Pick: choose a drafted rider you think will finish worst — the further back, the more points." : "Pick your rider."} Everyone gets a buzz when you're done.</div>
+        <div class="hero-sub">${next.round === 3 ? "Reverse Pick: choose a drafted rider you think will finish worst. The further back, the more points." : "Pick your rider."} Everyone gets a buzz when you're done.</div>
         <div class="hero-row"><button class="btn primary" data-act="go" data-tab="draft">Make your pick →</button></div></div>`;
     }
     const myNext = myNextPickIn(ds);
@@ -525,7 +548,7 @@ function lastRaceCard() {
   const hs = [rr.holeshotRiderId, rr.holeshotRiderId2].filter(Boolean).map(id => shortName(L.riderName(state, id)));
   return `<div class="card tap" data-act="lastrace" data-round="${rr.round}"><div class="card-head"><div class="card-title">Last race</div><span class="card-link">${esc(L.roundName(state, rr.round))} →</span></div>
     <div class="last-race">
-      <div class="lr-row"><span class="lr-k">Wildcard</span><div class="grow"><b>P${wcs[wcs.length - 1] || "–"}</b><span class="lr-s">${wcs.length > 1 ? `Drew P${wcs[0]}, nobody had it — reshuffled. ` : ""}${hit.length ? `${esc(hit.join(" & "))} +${s.wildcardBonus}` : "Nobody hit it"}</span></div></div>
+      <div class="lr-row"><span class="lr-k">Wildcard</span><div class="grow"><b>P${wcs[wcs.length - 1] || "–"}</b><span class="lr-s">${wcs.length > 1 ? `Drew P${wcs[0]}, nobody had it. Reshuffled. ` : ""}${hit.length ? `${esc(hit.join(" & "))} +${s.wildcardBonus}` : "Nobody hit it"}</span></div></div>
       <div class="lr-row"><span class="lr-k">Holeshot</span><div class="grow"><b>${esc(hs.join(" / ") || "–")}</b></div></div>
       <div class="lr-row"><span class="lr-k">🏆 Top team</span><div class="grow"><b>${esc(top ? top.name : "–")}</b><span class="lr-s">${top ? top.pts + " pts" : ""}</span></div></div>
     </div></div>`;
@@ -572,10 +595,16 @@ function whosInCard(ph) {
     ${waiting.length ? `<div class="sub-head">Waiting on</div><div class="wait-list">${waiting.map(t => `<div class="wait-row"><b>${esc(t.name)}</b><span class="muted small">${why(t)}</span></div>`).join("")}</div>` : ""}
     ${out.length ? `<div class="row-sub wrap" style="margin-top:10px">Sitting out: ${out.map(t => esc(t.name)).join(", ")}</div>` : ""}
     ${(mineOut.length || mineWaiting.length) && ph.joinOpen ? `<div class="hero-row">${mineWaiting.concat(mineOut).map(t => `<button class="btn sm primary" data-act="backin" data-team="${t.id}">${isMe(t.id) ? "I'm in" : `${esc(t.name)}'s in`}</button>`).join("")}</div>` : ""}
-    <div class="row-sub wrap" style="margin-top:12px">Only teams that say they're in make the draft. ${ph.joinOpen ? "New people can join from the sign-in screen — just send them the app link." : ""}</div>
+    <div class="row-sub wrap" style="margin-top:12px">Only teams that say they're in make the draft. ${ph.joinOpen ? "New people can join from the sign-in screen. Just send them the app link." : ""}</div>
     <div class="hero-row"><button class="btn sm" data-act="share">Share the app link</button></div></div>`;
 }
 
+// Arena-style perimeter board (decoration only).
+const BOARD_NAMES = ["HONDA", "YAMAHA", "KAWASAKI", "KTM", "HUSQVARNA", "GASGAS", "SUZUKI", "DUCATI", "TRIUMPH", "BETA", "FOX", "ALPINESTARS", "FLY RACING", "THOR", "TROY LEE DESIGNS", "DUNLOP", "MAXXIS", "PRO CIRCUIT"];
+function sponsorBoard() {
+  const run = BOARD_NAMES.map(n => `<span>${n}</span>`).join("");
+  return `<div class="sponsor-board" aria-hidden="true"><div class="sb-track">${run}${run}</div></div>`;
+}
 function feedCard(limit) {
   const items = (state.feed || []).slice().sort((a, b) => b.at - a.at);
   const shown = limit ? items.slice(0, limit) : items;
@@ -613,13 +642,13 @@ function teamCard(teamId, opts) {
       ${mine && !opts.readonly ? `<button class="btn sm" data-act="standby" data-team="${teamId}" data-rider="${tail}">${subs.length ? "+ Sub" : "Sub"}</button>` : ""}</div>`;
   }).join("");
   const revHtml = rev ? `<div class="slot"><span class="slot-tag rev">REV</span>
-      <div class="row-main tap" data-act="rider" data-rider="${rev.riderId}"><div class="row-title"><span class="t">${esc(L.riderName(state, rev.riderId))}</span></div><div class="chain">Reverse Pick — scores more the further back they finish</div></div>
+      <div class="row-main tap" data-act="rider" data-rider="${rev.riderId}"><div class="row-title"><span class="t">${esc(L.riderName(state, rev.riderId))}</span></div><div class="chain">Reverse Pick. Scores more the further back they finish</div></div>
       ${last ? `<span class="fin">${fin(rev.riderId) ? "P" + fin(rev.riderId) : `<span class="muted">—</span>`}</span>` : ""}</div>` : "";
   return `<div class="card"><div class="card-head">
       <div class="inline" style="gap:10px">${opts.inSheet ? "" : avatar(teamId, null, "lg")}<div>${opts.inSheet ? "" : `<div class="card-title" style="font-size:22px">${esc(t.name)}</div>`}
       <div class="row-sub${opts.inSheet ? " wrap" : ""}" ${opts.inSheet ? 'style="font-size:14px"' : ""}>${own ? "Your team" : mine ? "You run this team" : managers.length ? `Run by ${esc(managers.join(" & "))}` : "&nbsp;"}</div></div></div>
       ${row && scored.length ? `<div class="row-end"><div class="num">${row.total}</div><div class="delta">${ordinal(row.rank)} place</div></div>` : ""}</div>
-    ${slotHtml || `<div class="muted small">No riders yet — they'll show up here after the draft.</div>`}${revHtml}
+    ${slotHtml || `<div class="muted small">No riders yet. They'll show up here after the draft.</div>`}${revHtml}
     ${opts.compact ? `<div class="hero-row" style="margin-top:10px"><button class="btn sm" data-act="team" data-team="${teamId}">Round by round →</button></div>` : ""}
     ${slots.length ? `<div class="tiny muted" style="margin-top:10px">Tap a rider to see their races and who else has them.</div>` : ""}</div>`;
 }
@@ -632,7 +661,7 @@ function renderDraft() {
   if (ph.phase === "setup" || ph.phase === "signup" || (!ds.open && !ds.started && !ds.complete)) {
     out.push(`<div class="hero"><div class="eyebrow">Draft</div>
       <div class="hero-title">Starts soon</div>
-      <div class="hero-sub">Jaren starts the draft before the first race. The order is drawn at random and everyone gets a notification — then another when it's your pick.</div></div>`);
+      <div class="hero-sub">Jaren starts the draft before the first race. The order is drawn at random and everyone gets a notification. Then another when it's your pick.</div></div>`);
     out.push(rulesCard());
     out.push(poolCard());
     return out.join("");
@@ -698,9 +727,9 @@ function reverseExplainer() {
   return `<div class="card rev-explain"><div class="eyebrow">Round 3 · Reverse Pick</div>
     <div class="hero-title" style="margin:6px 0 8px">You want this rider to do badly</div>
     <div class="kv">
-      <dt>↩</dt><dd>The <b>worse</b> he finishes, the <b>more</b> points you get — ${s.reversePointsTable[22]} for P22, 0 for a win.</dd>
+      <dt>↩</dt><dd>The <b>worse</b> he finishes, the <b>more</b> points you get. ${s.reversePointsTable[22]} for P22, 0 for a win.</dd>
       <dt>!</dt><dd>He still has to <b>make the main event</b>. If he doesn't race the main, you get 0.</dd>
-      <dt>✓</dt><dd>Pick from riders who were already drafted — even one of your own. Each rider can be only one team's Reverse Pick.</dd>
+      <dt>✓</dt><dd>Pick from riders who were already drafted. Even one of your own. Each rider can be only one team's Reverse Pick.</dd>
     </div>
     ${revGrid(s)}
     <button class="btn primary" style="width:100%;margin-top:14px" data-act="revack">Got it</button></div>`;
@@ -726,7 +755,7 @@ function pickRows(next, mine) {
     const a = L.riderAvailability(state, r.id);
     if (/already have/i.test(err)) return "Already on your team";
     if (/reverse pick/i.test(err) && a.reverseTeams.length) return `${a.reverseTeams.map(id => L.teamName(state, id)).join(" & ")}'s Reverse Pick`;
-    if (/come from riders already drafted/i.test(err)) return "Not drafted — Reverse Picks come from drafted riders";
+    if (/come from riders already drafted/i.test(err)) return "Not drafted. Reverse Picks come from drafted riders";
     const owners = [...a.r1Teams, ...a.r2Teams].map(id => L.teamName(state, id));
     return owners.length ? `Taken by ${owners.join(" & ")}` : err.replace(/\.$/, "");
   };
@@ -761,10 +790,10 @@ function rulesCard() {
   return `<div class="card"><div class="card-head"><div class="card-title">How the draft works</div></div>
     <div class="rules">
       <div class="rule"><b>Round 1</b><span>Snake order. ${k > 1 ? `Each rider can go to ${k} teams.` : "Each rider goes to one team only."}</span></div>
-      <div class="rule"><b>Round 2</b><span>Order reverses. A rider can be shared by ${2 * k} teams — but not a Round 1 rider.</span></div>
+      <div class="rule"><b>Round 2</b><span>Order reverses. A rider can be shared by ${2 * k} teams. But not a Round 1 rider.</span></div>
       <div class="rule"><b>Reverse Pick</b><span>Pick any drafted rider (even your own). Scores more the worse they finish.</span></div>
     </div>
-    <div class="row-sub wrap" style="margin-top:12px">No pick timer — take the time you need. You'll get a notification when it's your turn (and a daytime reminder if it sits a while).</div></div>`;
+    <div class="row-sub wrap" style="margin-top:12px">No pick timer. Take the time you need. You'll get a notification when it's your turn (and a daytime reminder if it sits a while).</div></div>`;
 }
 function poolCard() {
   const q = L.normName(ui.poolQuery);
@@ -787,7 +816,7 @@ function renderMyTeam() {
   const outs = riderOutTodos().filter(t => t.teamId === ui.team);
   if (outs.length) out.push(subAlertCard(outs));
   out.push(teamCard(ui.team));
-  if (state.draftPicks.length) out.push(`<div class="card"><div class="card-title" style="margin-bottom:6px">How subs work</div><div class="row-sub wrap" style="font-size:14px">If one of your riders misses a race, you'll get a notification. Tap it, pick a sub, done. The sub scores ${L.settings(state).standbyPercent}% of their points whenever your rider misses — your rider stays on your team. Once a sub has scored they're locked in 🔒, but you can always add a sub for your sub.</div></div>`);
+  if (state.draftPicks.length) out.push(`<div class="card"><div class="card-title" style="margin-bottom:6px">How subs work</div><div class="row-sub wrap" style="font-size:14px">If one of your riders misses a race, you'll get a notification. Tap it, pick a sub, done. The sub scores ${L.settings(state).standbyPercent}% of their points whenever your rider misses. Your rider stays on your team. Once a sub has scored they're locked in 🔒, but you can always add a sub for your sub.</div></div>`);
   out.push(teamRoundsCard(ui.team));
   return out.join("");
 }
@@ -826,7 +855,7 @@ function renderResults() {
     const future = Number(info.startsAt) > Date.now();
     out.push(`<div class="hero"><div class="eyebrow">Round ${info.round}</div><div class="hero-title">${esc(info.name)}</div>
       <div class="hero-sub">${esc([info.venue, info.city].filter((x, i, a) => x && a.indexOf(x) === i).join(" · "))}${info.venue || info.city ? " · " : ""}${esc(fmtWhen(info.startsAt))}</div>
-      ${future ? cdBoxes(Number(info.startsAt)) : `<div class="hero-sub" style="margin-top:10px">${(((state.autoResults || {}).ingested || {})[ui.round] || {}).preDraft ? "This race didn't count — the draft wasn't finished before the gate dropped." : "Waiting on official results — they post automatically."}</div>`}
+      ${future ? cdBoxes(Number(info.startsAt)) : `<div class="hero-sub" style="margin-top:10px">${(((state.autoResults || {}).ingested || {})[ui.round] || {}).preDraft ? "This race didn't count. The draft wasn't finished before the gate dropped." : "Waiting on official results. They post automatically."}</div>`}
       <div class="hero-row">${wc ? `<span class="chip gold">Wildcard P${wc}</span>` : `<span class="chip">Wildcard ${esc(wildcardPending(ui.round))}</span>`}</div></div>`);
   }
   return out.join("");
@@ -876,19 +905,20 @@ function renderLeague() {
       <dt>🤕 Standby</dt><dd>${s.standbyPercent}% of the points when they fill in.</dd>
     </div></div>`);
   out.push(`<div class="card"><div class="card-head"><div class="card-title">Reverse Pick scoring</div></div>
-    <div class="row-sub wrap" style="font-size:14px;margin-bottom:12px">The further back your Reverse Pick finishes, the more points you get — but he has to <b>make the main event</b>. Didn't make the main = 0.</div>
+    <div class="row-sub wrap" style="font-size:14px;margin-bottom:12px">The further back your Reverse Pick finishes, the more points you get. But he has to <b>make the main event</b>. Didn't make the main = 0.</div>
     ${revGrid(s)}</div>`);
   out.push(rulesCard());
   out.push(`<div class="card"><div class="card-head"><div class="card-title">Runs itself</div></div><div class="kv">
-    <dt>📅</dt><dd>Supercross, Pro Motocross and the SMX Playoffs are three separate seasons, each with its own draft and champion. Each one sets itself up from the official schedule — rounds and rider pool.</dd>
+    <dt>📅</dt><dd>Supercross, Pro Motocross and the SMX Playoffs are three separate seasons, each with its own draft and champion. Each one sets itself up from the official schedule. Rounds and rider pool.</dd>
     <dt>🎲</dt><dd>Jaren starts the draft before round 1; the order is drawn at random.</dd>
     <dt><span style="color:var(--accent)">●</span></dt><dd>Open the app during the main event (or motos) to watch live points.</dd>
     <dt>🏁</dt><dd>Official results are scored automatically once they're posted, usually within a couple of hours of the race.</dd>
-    <dt>➕</dt><dd>Everyone stays in from season to season — a couple of days after a season ends, you're asked if you're in for the next one. New people can join until the draft starts.</dd></div></div>`);
+    <dt>➕</dt><dd>Everyone stays in from season to season. A couple of days after a season ends, you're asked if you're in for the next one. New people can join until the draft starts.</dd></div></div>`);
   const sched = L.schedule(state);
   if (sched.length) {
     const scored = new Set(L.scoredRounds(state).map(r => Number(r.round)));
     out.push(`<details class="admin" data-key="schedule"><summary>${esc(L.seasonTitle(state))} schedule</summary><div class="body">
+      <a class="btn sm" style="margin:2px 0 8px" href="${PUSH_API.replace(/^https:/, "webcal:")}/calendar.ics">Add races to my calendar</a>
       ${sched.map(r => `<div class="row" style="padding:8px 0;min-height:0"><span class="rank">${r.round}</span><div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span>${scored.has(r.round) ? `<span class="pill green">✓</span>` : ""}</div><div class="row-sub">${esc(fmtWhen(r.startsAt))}</div></div></div>`).join("")}</div></details>`);
   }
   const hist = (state.seasonHistory || []).slice().reverse();
@@ -926,9 +956,9 @@ function renderAdmin() {
     <dt>Season</dt><dd>${esc(L.seasonTitle(state) || "not set up")} (${esc(ph.phase)})</dd>
     <dt>First race</dt><dd>${esc(fmtWhen(ph.firstRaceAt) || "—")}</dd>
     <dt>Next results check</dt><dd>${esc(nextResultsText())}</dd></dl>
-    <div class="hero-row"><button class="btn sm primary" data-act="runbot">Run the league bot now</button></div>
+    <div class="hero-row"><button class="btn sm primary" data-act="runbot">Check for results now</button></div>
     <details class="admin" data-key="handseason" style="margin-top:12px"><summary>Set up a season by hand</summary><div class="body">
-      <div class="row-sub wrap" style="margin-bottom:10px">Only needed if the bot can't find a schedule on supermotocross.com (you'll get a notification if so). One race per line — date then name, like <b>Jan 9 Anaheim</b>. If the official schedule shows up later, its exact times are used.</div>
+      <div class="row-sub wrap" style="margin-bottom:10px">Only needed if the app can't find a schedule on supermotocross.com (you'll get a notification if so). One race per line. Date then name, like <b>Jan 9 Anaheim</b>. If the official schedule shows up later, its exact times are used.</div>
       <div class="inline"><select class="input" id="hsSeries"><option value="sx">Supercross</option><option value="mx">Pro Motocross</option><option value="smx">SMX Playoffs</option></select><input class="input" id="hsYear" type="number" style="width:100px" value="${new Date().getFullYear() + (new Date().getMonth() > 8 ? 1 : 0)}"></div>
       <textarea class="input" id="hsLines" style="margin-top:8px" placeholder="Jan 9 Anaheim&#10;Jan 16 San Diego&#10;Jan 23 Anaheim 2&#10;…"></textarea>
       <div class="hero-row"><button class="btn sm" data-act="handseason">Set up this season</button></div></div></details>
@@ -977,7 +1007,7 @@ function renderAdmin() {
       <button class="btn sm" data-act="resetpin" data-acct="${a.id}">Reset PIN</button>${FSMXCore.isAdminAccount(a) ? "" : `<button class="btn sm red" data-act="removeacct" data-acct="${a.id}">✕</button>`}</div>`).join("") || `<div class="muted small">No one has signed in yet.</div>`}</div></details>`);
 
   out.push(`<details class="admin" data-key="backups"><summary>Backups</summary><div class="body">
-    <div class="row-sub wrap" style="margin-bottom:10px">The league bot saves a copy every day and right before each new season.</div>
+    <div class="row-sub wrap" style="margin-bottom:10px">A copy is saved every day and right before each new season.</div>
     ${backups ? (backups.length ? backups.map(b => `<div class="row" style="padding:8px 0"><div class="row-main"><div class="row-title"><span class="t">${esc(fmtWhen(b.at))}</span>${b.label !== "daily" ? `<span class="pill">${esc(b.label)}</span>` : ""}</div><div class="row-sub">${b.picks} picks · ${b.rounds} rounds scored</div></div><button class="btn sm" data-act="restore" data-key="${esc(b.key)}">Restore</button></div>`).join("") : `<div class="muted small">None yet.</div>`) : `<button class="btn sm" data-act="loadbackups">Show backups</button>`}
     <div class="hero-row"><button class="btn sm" data-act="export">⬇️ Download a copy</button></div></div></details>`);
   return out.join("");
@@ -993,16 +1023,16 @@ function needsYouCard(ph, ds, es) {
     });
   }
   if (ph.phase === "signup" && ph.firstRaceAt && ph.firstRaceAt - now < (Number(L.settings(state).draftLeadDays) || 6) * 86400000) {
-    items.push({ icon: "🎲", text: `<b>${esc(L.schedule(state)[0].name)}</b> is ${esc(fmtWhen(ph.firstRaceAt))} — time to start the draft (${inTeams().length} in${state.teams.length > inTeams().length ? `, ${state.teams.length - inTeams().length} still haven't said` : ""}).`, btn: "Start the draft", act: `data-act="opennow"` });
+    items.push({ icon: "🎲", text: `<b>${esc(L.schedule(state)[0].name)}</b> is ${esc(fmtWhen(ph.firstRaceAt))}. Time to start the draft (${inTeams().length} in${state.teams.length > inTeams().length ? `, ${state.teams.length - inTeams().length} still haven't said` : ""}).`, btn: "Start the draft", act: `data-act="opennow"` });
   }
   if (ds.open && ds.next && ph.turnSince && now - ph.turnSince > 12 * 3600000) {
     items.push({ icon: "🎲", text: `<b>${esc(L.teamName(state, ds.next.teamId))}</b> has been up for ${esc(timeAgo(ph.turnSince).replace(/ ago$/, ""))}.`, btn: "Pick for them", act: `data-act="adfocus" data-key="draft"` });
   }
   if (es && es.status && es.status.engine && es.status.engine.error && now - Number(es.status.at) < 6 * 3600000) {
-    items.push({ icon: "⚠️", text: `The league bot hit a problem on its last run: ${esc(String(es.status.engine.error).slice(0, 140))}. It retries on its own every hour.`, btn: "Run now", act: `data-act="runbot"` });
+    items.push({ icon: "⚠️", text: `The last automatic check hit a problem: ${esc(String(es.status.engine.error).slice(0, 140))}. It tries again every hour.`, btn: "Run now", act: `data-act="runbot"` });
   }
   if (es && es.status && now - Number(es.status.at) > 3 * 3600000) {
-    items.push({ icon: "⚙", text: `The league bot last ran ${esc(timeAgo(es.status.at))}.`, btn: "Run now", act: `data-act="runbot"` });
+    items.push({ icon: "⚙", text: `The last automatic check was ${esc(timeAgo(es.status.at))}.`, btn: "Run now", act: `data-act="runbot"` });
   }
   if (es && es.status && es.status.engine && es.status.engine.error) {
     items.push({ icon: "⚠️", text: `Last bot run hit a problem: ${esc(es.status.engine.error)}`, btn: "Try again", act: `data-act="runbot"` });
@@ -1063,10 +1093,11 @@ const ACTIONS = {
   share: async () => {
     const url = APP_URL;
     try { if (navigator.share) { await navigator.share({ title: "Fantasy SMX", text: "Join our family Fantasy SMX league:", url }); return; } } catch (e) { return; }
-    try { await navigator.clipboard.writeText(url); showToast("Link copied — send it to whoever's joining.", "success"); } catch (e) { prompt("Copy this link:", url); }
+    try { await navigator.clipboard.writeText(url); showToast("Link copied. Send it to whoever's joining.", "success"); } catch (e) { prompt("Copy this link:", url); }
   },
   feed: () => showSheet("League activity", `<div class="card flush" style="border:0;background:none">${(state.feed || []).slice().sort((a, b) => b.at - a.at).map(feedItem).join("")}</div>`),
   team: el => { const id = Number(el.dataset.team); if (myTeams().includes(id) && !el.closest(".sheet")) { ui.team = id; goTab("team"); } else showTeamSheet(id); },
+  unshield: () => { markResultsSeen(); renderAll(true); },
   myteam: el => { ui.team = Number(el.dataset.team); renderAll(true); },
   revack: () => { try { localStorage.setItem(revAckKey(), "1"); } catch (e) {} renderAll(true); },
   backin: el => answerInOut(Number(el.dataset.team), "in").then(ok => ok && showToast("You're in! 🏁", "success")),
@@ -1096,10 +1127,10 @@ const ACTIONS = {
     if (d) { d.open = true; d.scrollIntoView({ behavior: "smooth", block: "start" }); }
   },
   runbot: async () => {
-    showToast("Running the league bot…");
+    showToast("Checking…");
     const r = await workerCall("/run").catch(() => null);
     const feed = r && r.engine && r.engine.feed;
-    showToast(r && r.ok ? (feed && feed.length ? feed[0] : "Done — nothing new to do.") : "Couldn't reach the league bot.", r && r.ok ? "success" : "error");
+    showToast(r && r.ok ? (feed && feed.length ? feed[0] : "Done. Nothing new to do.") : "Couldn't reach the server.", r && r.ok ? "success" : "error");
     refreshEngineStatus();
   },
   handseason: () => {
@@ -1111,7 +1142,7 @@ const ACTIONS = {
         if ((cur.draftPicks || []).length && !L.seasonOver(cur, Date.now())) fail("The current season is still going.");
         if (L.scoredRounds(cur).length) L.archiveSeason(cur, Date.now());
         L.startSeason(cur, plan);
-        pushFeed(cur, "📅", `${L.seasonTitle(cur)} is set up — ${plan.rounds.length} rounds starting with ${plan.rounds[0].name}.`);
+        pushFeed(cur, "📅", `${L.seasonTitle(cur)} is set up. ${plan.rounds.length} rounds starting with ${plan.rounds[0].name}.`);
       });
       if (r.ok) { showToast("Season set up. Rebuilding the rider pool…", "success"); workerCall("/run", { rebuildPool: true }).catch(() => {}); }
     }, { title: "Set up a season", okText: "Set it up" });
@@ -1119,7 +1150,7 @@ const ACTIONS = {
   rebuildpool: () => customConfirm("Rebuild the rider pool from last season's Supercross and Motocross 450 results? Riders you added by hand are dropped.", async () => {
     showToast("Rebuilding the rider pool…");
     const r = await workerCall("/run", { rebuildPool: true }).catch(() => null);
-    showToast(r && r.ok ? "Rider pool rebuilt." : "Couldn't reach the league bot.", r && r.ok ? "success" : "error");
+    showToast(r && r.ok ? "Rider pool rebuilt." : "Couldn't reach the server.", r && r.ok ? "success" : "error");
   }, { title: "Rebuild rider pool", okText: "Rebuild" }),
   opennow: () => customConfirm(`Start the draft with the ${inTeams().length} teams that are in?${state.teams.length > inTeams().length ? ` ${state.teams.length - inTeams().length} haven't said they're in and will sit this season out.` : ""} The order is drawn at random, everyone gets notified, and joining closes.`, () =>
     commit("open-draft", cur => {
@@ -1164,7 +1195,7 @@ const ACTIONS = {
       if (!rr) fail("That round isn't scored.");
       rr.holeshotRiderId = h1; rr.holeshotRiderId2 = h2;
       L.recalcAll(cur);
-    }).then(r => r.ok && showToast("Holeshot saved — points updated.", "success"));
+    }).then(r => r.ok && showToast("Holeshot saved. Points updated.", "success"));
   },
   setwc: () => {
     const v = Number(document.getElementById("adWc").value);
@@ -1180,7 +1211,7 @@ const ACTIONS = {
   manualresults: () => {
     const rows = parsePasted(document.getElementById("adPaste").value);
     const n = Number(ui.adminRound);
-    if (rows.length < 10) return showToast(`Found ${rows.length} riders — need at least 10.`, "error");
+    if (rows.length < 10) return showToast(`Found ${rows.length} riders. Need at least 10.`, "error");
     customConfirm(`Score ${L.roundName(state, n)} with ${rows.length} riders? Winner: ${rows[0].name}.`, () =>
       commit("manual-results", cur => {
         const story = L.applyResults(cur, n, rows, { manual: true, source: "entered by Jaren" });
@@ -1234,7 +1265,7 @@ const ACTIONS = {
   renamerider: el => { const id = Number(el.dataset.rider); promptText("Rename rider", "", "Name", v => { commit("rename-rider", cur => { const r = L.rider(cur, id); if (r) r.name = v; }); }, L.riderName(state, id)); },
   removerider: el => {
     const id = Number(el.dataset.rider);
-    if (state.draftPicks.some(p => Number(p.riderId) === id) || state.replacements.some(r => Number(r.replacementRiderId) === id)) return showToast("That rider is on a team — can't remove.", "error");
+    if (state.draftPicks.some(p => Number(p.riderId) === id) || state.replacements.some(r => Number(r.replacementRiderId) === id)) return showToast("That rider is on a team. Can't remove.", "error");
     customConfirm(`Remove ${L.riderName(state, id)} from the pool?`, () => commit("remove-rider", cur => { cur.riders = cur.riders.filter(r => r.id !== id); }), { okText: "Remove", okClass: "red" });
   },
   savesettings: () => {
@@ -1247,7 +1278,7 @@ const ACTIONS = {
     commit("settings", cur => {
       cur.settings = Object.assign({}, cur.settings, next);
       L.recalcAll(cur);
-    }).then(r => r.ok && showToast("Saved — all rounds rescored.", "success"));
+    }).then(r => r.ok && showToast("Saved. All rounds rescored.", "success"));
   },
   resetpin: el => {
     const a = allAccounts().find(x => x.id === el.dataset.acct);
@@ -1255,7 +1286,7 @@ const ACTIONS = {
   },
   removeacct: el => {
     const a = allAccounts().find(x => x.id === el.dataset.acct);
-    if (a) customConfirm(`Remove ${a.name}'s account? Their team stays — they can sign in again.`, async () => { a.deleted = true; await saveAccount(a); renderAll(true); }, { title: "Remove account", okText: "Remove", okClass: "red" });
+    if (a) customConfirm(`Remove ${a.name}'s account? Their team stays. They can sign in again.`, async () => { a.deleted = true; await saveAccount(a); renderAll(true); }, { title: "Remove account", okText: "Remove", okClass: "red" });
   },
   loadbackups: async () => { const r = await workerCall("/backups").catch(() => null); backups = (r && r.backups) || []; renderAll(true); },
   restore: el => {
@@ -1319,14 +1350,14 @@ function makePick(riderId, asAdmin) {
   customConfirm(`${L.riderName(state, riderId)} → ${L.teamName(state, next.teamId)}${next.round === 3 ? " as the Reverse Pick" : ""}.`, () =>
     commit("pick", cur => {
       const d = L.draftStatus(cur);
-      if (!d.open || !d.next || d.next.teamId !== next.teamId || d.next.round !== next.round) fail("The draft moved on — take another look.");
+      if (!d.open || !d.next || d.next.teamId !== next.teamId || d.next.round !== next.round) fail("The draft moved on. Take another look.");
       const e = L.validatePick(cur, next.teamId, next.round, riderId);
       if (e) fail(e);
       L.addPick(cur, next.teamId, next.round, riderId, Date.now(), { by: (myAccount() || {}).id || "" });
       pushFeed(cur, "", `${L.teamName(cur, next.teamId)} took ${L.riderName(cur, riderId)} (${L.pickLabel(next)}).`);
       if (L.draftStatus(cur).complete) {
         const wc1 = L.announceFirstWildcard(cur);
-        pushFeed(cur, "✅", `The draft is complete — good luck this season!${wc1 ? ` ${L.schedule(cur)[0].name} wildcard: P${wc1}.` : ""}`, { kind: "draft-done", notify: "all" });
+        pushFeed(cur, "✅", `The draft is complete. Good luck this season!${wc1 ? ` ${L.schedule(cur)[0].name} wildcard: P${wc1}.` : ""}`, { kind: "draft-done", notify: "all" });
       }
     }).then(r => { if (r.ok) { showToast("Pick is in! ✅", "success"); ui.draftQuery = ""; } }),
     { title: `Draft ${L.riderName(state, riderId)}?`, okText: "Draft him" });
@@ -1389,7 +1420,7 @@ async function joinLeague(name, addedBy, pending) {
   if (name.length < 2) { showToast("Type a name.", "error"); return null; }
   const admin = isAdmin();
   const res = await commit("join", cur => {
-    if (!L.phase(cur, Date.now()).joinOpen && !admin) fail("Joining is closed while the season is on — it reopens after the last race.");
+    if (!L.phase(cur, Date.now()).joinOpen && !admin) fail("Joining is closed while the season is on. It reopens after the last race.");
     if (cur.teams.some(t => L.normName(t.name) === L.normName(name))) fail(`${name} is already in the league.`);
     const back = (cur.sittingOut || []).find(t => L.normName(t.name) === L.normName(name));
     if (back) { L.setInOut(cur, back.id, "in"); pushFeed(cur, "", `${back.name} is back in!`); return back.id; }
@@ -1432,7 +1463,7 @@ function showRiderSheet(riderId) {
     </div>
     ${lv && lv.positions[riderId] ? `<div class="warn-row live-row"><span style="color:var(--accent)">●</span> <div class="grow">Running <b>P${lv.positions[riderId]}</b> right now in ${esc(lv.session)}</div></div>` : ""}
     <div class="sheet-label">On these teams</div>
-    ${own.length ? own.map(o => `<div class="row tap" data-act="team" data-team="${o.id}">${avatar(o.id)}<div class="row-main"><div class="row-title"><span class="t">${esc(L.teamName(state, o.id))}</span></div><div class="row-sub">${esc(o.how)}</div></div><span class="chev">›</span></div>`).join("") : `<div class="muted small" style="padding:6px 0 4px">Nobody has drafted him${L.draftStatus(state).complete ? " — he can still be used as a standby." : " yet."}</div>`}
+    ${own.length ? own.map(o => `<div class="row tap" data-act="team" data-team="${o.id}">${avatar(o.id)}<div class="row-main"><div class="row-title"><span class="t">${esc(L.teamName(state, o.id))}</span></div><div class="row-sub">${esc(o.how)}</div></div><span class="chev">›</span></div>`).join("") : `<div class="muted small" style="padding:6px 0 4px">Nobody has drafted him${L.draftStatus(state).complete ? ". He can still be used as a standby." : " yet."}</div>`}
     ${scored.length ? `<div class="sheet-label">Race by race</div>
       ${scored.slice().reverse().map(rr => { const f = Number((rr.positions || {})[riderId] || 0); const hs = rr.holeshotRiderId === riderId || rr.holeshotRiderId2 === riderId; return `<div class="row" style="min-height:0;padding:9px 0"><div class="row-main"><div class="row-title"><span class="t">${esc(L.roundName(state, rr.round))}</span>${hs ? `<span class="tag">HS</span>` : ""}${L.wildcardPositions(rr).includes(f) && f ? `<span class="tag">WC</span>` : ""}</div></div><div class="row-end"><div class="num sm">${f ? "P" + f : "—"}</div><div class="delta">${f ? L.pointsForFinish(state, f) + " pts" : "didn't race"}</div></div></div>`; }).join("")}` : ""}`);
 }
@@ -1453,8 +1484,9 @@ function showHistory(i) {
   const h = state.seasonHistory[i];
   if (!h) return;
   const teams = (h.teams || []).slice().sort((a, b) => b.totalPoints - a.totalPoints);
+  const awards = (h.awards || []).length ? `<div class="sheet-section-head" style="margin-top:0"><span>Awards</span></div>${h.awards.map(a => `<div class="row" style="min-height:0;padding:9px 2px"><div class="row-main"><div class="row-sub" style="text-transform:uppercase;letter-spacing:.6px;font-size:11px;font-weight:800">${esc(a.k)}</div><div class="row-title"><span class="t">${esc(a.who)}</span></div></div><span class="muted small">${esc(a.what)}</span></div>`).join("")}<div class="sheet-section-head"><span>Final standings</span></div>` : "";
   showSheet(`${esc(h.year)} ${h.type === "motocross" ? "Pro Motocross" : h.type === "smx" ? "SMX Playoffs" : "Supercross"}`,
-    teams.map((t, j) => {
+    awards + teams.map((t, j) => {
       const roster = (h.rosters || []).find(r => r.id === t.id);
       return `<div class="row"><span class="rank ${j < 3 ? "r" + (j + 1) : ""}">${j + 1}</span><div class="row-main"><div class="row-title"><span class="t">${esc(t.name)}</span></div><div class="row-sub">${roster ? esc(roster.picks.map(p => p.name).join(" · ")) : ""}</div></div><div class="num sm">${t.totalPoints}</div></div>`;
     }).join(""));
@@ -1571,7 +1603,7 @@ function saveAccount(acct){
     .then(() => { kickPushWorker(); return true; })
     .catch(err => {
       console.error("Account save failed:", err);
-      showToast("Couldn't save — check your connection and try again.", "error");
+      showToast("Couldn't save. Check your connection and try again.", "error");
       return false;
     });
 }
@@ -1632,7 +1664,7 @@ function currentGateStep(){
   if(!standalone){
     if(isAdmin()) return null;                       // admin in a browser tab: no install / push needed
     try { sessionStorage.removeItem(BROWSER_PASS_KEY); } catch(e){}
-    showToast(`Only ${adminName()} can use the league in a browser — install the app instead.`, "warn");
+    showToast(`Only ${adminName()} can use the league in a browser. Install the app instead.`, "warn");
     return "install";
   }
   if(!pushSupported()) return "nopush";
@@ -1709,11 +1741,11 @@ function installInstructions(p){
     if(p.iosVersion && p.iosVersion < 16.04){
       return {
         heading: "Update your iPhone first",
-        intro: `App notifications need iOS 16.4 or newer — this ${p.ipad ? "iPad" : "iPhone"} is on iOS ${p.iosVersionText}.`,
+        intro: `App notifications need iOS 16.4 or newer. This ${p.ipad ? "iPad" : "iPhone"} is on iOS ${p.iosVersionText}.`,
         steps: [
           `Open the <b>Settings</b> app → <b>General</b> → <b>Software Update</b>.`,
           `Install the update, then come back to this page in Safari.`,
-          `Can't update (iPhone 7 or older)? Ask a parent or Jaren to manage your team from their phone — they can add you as a kid's team.`
+          `Can't update (iPhone 7 or older)? Ask a parent or Jaren to manage your team from their phone. They can add you as a kid's team.`
         ]
       };
     }
@@ -1763,7 +1795,7 @@ function installInstructions(p){
         `Scroll down and tap <b>Add to Home Screen</b> ${k(ADD_ICON)}.<div class="gate-tip">Don't see it? Tap <b>View More</b> ${k(CHEVRON_ICON)} or <b>More</b> first.</div>`,
         `Keep <b>Open as Web App</b> on if you see it, then tap <b>Add</b>.`,
         openFromHome,
-        `Stuck? ${copyLink} — paste it into <b>Safari</b> and follow the Safari steps.`
+        `Stuck? ${copyLink}. Paste it into <b>Safari</b> and follow the Safari steps.`
       ]
     };
   }
@@ -1771,7 +1803,7 @@ function installInstructions(p){
   if(p.android){
     const menus = {
       chrome: [`Tap ${DOTS_V} at the top right.`, `Tap <b>Add to Home screen</b> (or <b>Install app</b>), then <b>Install</b>.`],
-      samsung: [`Tap the ${k("⤓")} install icon in the address bar — or ${MENU_ICON} at the bottom right.`, `Choose <b>Add page to</b> → <b>Home screen</b> (or <b>Install</b>).`],
+      samsung: [`Tap the ${k("⤓")} install icon in the address bar. Or ${MENU_ICON} at the bottom right.`, `Choose <b>Add page to</b> → <b>Home screen</b> (or <b>Install</b>).`],
       firefox: [`Tap ${DOTS_V} (top or bottom right).`, `Tap <b>Add app to Home screen</b> (or <b>Install</b>), then <b>Add</b>.`],
       edge: [`Tap ${DOTS_H} at the bottom.`, `Tap <b>Add to phone</b> (or <b>Install app</b>), then <b>Install</b>.`],
       opera: [`Tap ${DOTS_V} at the top right.`, `Tap <b>Add to…</b> → <b>Home screen</b>.`],
@@ -1793,7 +1825,7 @@ function installInstructions(p){
       return {
         heading: "Update Safari or use Chrome",
         intro: "Installing web apps on a Mac needs Safari 17 (macOS Sonoma) or newer.",
-        steps: [`Update macOS (Apple menu → <b>System Settings</b> → <b>General</b> → <b>Software Update</b>) — or open this page in <b>Chrome</b> or <b>Edge</b>. ${copyLink}`]
+        steps: [`Update macOS (Apple menu → <b>System Settings</b> → <b>General</b> → <b>Software Update</b>). Or open this page in <b>Chrome</b> or <b>Edge</b>. ${copyLink}`]
       };
     }
     return {
@@ -1852,7 +1884,7 @@ function renderInstallGate(){
     <div class="gate-sub">${info.intro}</div>
     ${oneTap}
     ${stepsHtml(info.steps)}
-    <div class="gate-note">✅ Already installed? Open <b>Fantasy SMX</b> from your ${p.mobile ? "Home Screen" : "apps"} — the league only runs in the app so everyone gets their alerts.</div>
+    <div class="gate-note">✅ Already installed? Open <b>Fantasy SMX</b> from your ${p.mobile ? "Home Screen" : "apps"}. The league only runs in the app so everyone gets their alerts.</div>
     <button class="gate-link" data-gate="browser-pass">Admin: sign in to use this browser</button>
     ${info.arrow ? `<div class="gate-arrow" aria-hidden="true">↓</div>` : ""}
   `, { progress: "install" });
@@ -1892,7 +1924,7 @@ function renderSigninGate(){
       <div class="gate-sub">You'll get your own team for ${escHtml(L.seasonTitle(state) || "the next season")}. Type your name the way the family knows you.</div>
       <input id="gateJoinName" class="gate-input" placeholder="e.g. Uncle Mike" maxlength="24" autocomplete="off" />
       <div class="pin-error">${escHtml(gateState.error || "")}</div>
-      <button class="gate-big-btn" data-gate="join-next">Next — choose a PIN</button>
+      <button class="gate-big-btn" data-gate="join-next">Next: choose a PIN</button>
     `, { progress: "signin" });
   }
   if(v === "helper"){
@@ -1908,11 +1940,11 @@ function renderSigninGate(){
   // Team picker
   return gateShell(`
     <div class="gate-title">Which one is <span style="color:var(--accent)">you</span>?</div>
-    <div class="gate-sub">Tap <b>your own name</b> — not your kids'. You'll add any kids you run on the next screen. This phone stays signed in as you, and you can only change your own team plus your kids' teams.</div>
+    <div class="gate-sub">Tap <b>your own name</b>. Not your kids'. You'll add any kids you run on the next screen. This phone stays signed in as you, and you can only change your own team plus your kids' teams.</div>
     <div class="gate-team-grid">
       ${teams.map(t => {
         const { owner, managers } = teamStatusFor(t.id);
-        const meta = owner ? "Sign in" : managers.length ? `Kid's team · run by ${managers.map(m => m.name).join(" & ")}` : "New — set up";
+        const meta = owner ? "Sign in" : managers.length ? `Kid's team · run by ${managers.map(m => m.name).join(" & ")}` : "New. Set up";
         return `<button class="gate-team-btn ${owner ? "claimed" : ""}" data-team="${t.id}">
           ${avatar(t.id, t.name)}
           <span class="gt-name">${escHtml(t.name)}</span>
@@ -1925,7 +1957,7 @@ function renderSigninGate(){
         <span class="gt-name">${escHtml(a.name)}</span><span class="gt-meta">Helper · Sign in</span>
       </button>`).join("")}
     ${joinBlock()}
-    <button class="gate-link" data-gate="helper">I don't have my own team — I only run a kid's team</button>
+    <button class="gate-link" data-gate="helper">I don't have my own team. I only run a kid's team</button>
   `, { progress: "signin" });
 }
 
@@ -1935,10 +1967,10 @@ function joinBlock(){
   if(!synced && !state.teams.length) return "";
   if(ph.joinOpen){
     return `<button class="gate-team-btn wide join" data-gate="join">
-      <span class="gt-name">➕ I'm new — add me to the league</span>
+      <span class="gt-name">➕ I'm new. Add me to the league</span>
       <span class="gt-meta">Not on the list? Join any time before the draft starts.</span></button>`;
   }
-  return `<div class="gate-note warn">🔒 New players can't join right now — the ${escHtml(L.seasonTitle(state))} ${ph.phase === "draft" ? "draft is underway" : "season is underway"}. Joining reopens after the last race. Ask ${escHtml(adminName())} if you need in.</div>`;
+  return `<div class="gate-note warn">🔒 New players can't join right now. The ${escHtml(L.seasonTitle(state))} ${ph.phase === "draft" ? "draft is underway" : "season is underway"}. Joining reopens after the last race. Ask ${escHtml(adminName())} if you need in.</div>`;
 }
 function kidTeamOptions(acct){
   // Any team without its own account (other than yours). A kid can have several
@@ -1962,7 +1994,7 @@ function renderKidsGate(){
     return gateShell(`
       <button class="gate-back" data-gate="kids-pick">‹ Back</button>
       <div class="gate-title">Add a kid to the league</div>
-      <div class="gate-sub">They'll get their own team and you'll run it — picks, standbys and their alerts come to you.</div>
+      <div class="gate-sub">They'll get their own team and you'll run it. Picks, standbys and their alerts come to you.</div>
       <input id="gateKidName" class="gate-input" placeholder="Kid's name" maxlength="24" autocomplete="off" />
       <div class="pin-error">${escHtml(gateState.error || "")}</div>
       <button class="gate-big-btn" data-gate="kid-new-save">Add to the league</button>
@@ -1974,7 +2006,7 @@ function renderKidsGate(){
   return gateShell(`
     ${acct.teamId != null ? `<button class="gate-back" data-gate="kids-back">‹ Back</button>` : ""}
     <div class="gate-title">Pick your kids' teams</div>
-    <div class="gate-sub">Tap every kid you run. If the other parent already added them, add them too — you'll <b>both</b> get their alerts and can both manage their team.</div>
+    <div class="gate-sub">Tap every kid you run. If the other parent already added them, add them too. You'll <b>both</b> get their alerts and can both manage their team.</div>
     <div class="gate-team-grid">
       ${options.map(t => {
         const others = FSMXCore.managersOfTeam({ accounts: accountsMap() }, t.id).filter(m => m.id !== acct.id);
@@ -1985,8 +2017,8 @@ function renderKidsGate(){
         </button>`;
       }).join("") || `<div class="gate-sub">Every team already has its own account.</div>`}
     </div>
-    ${L.phase(state, Date.now()).joinOpen ? `<button class="gate-team-btn wide join" data-gate="kid-new"><span class="gt-name">➕ Add a kid who isn't listed</span><span class="gt-meta">Creates their team — you'll run it.</span></button>` : ""}
-    <button class="gate-big-btn" data-gate="kids-done">${sel.size ? `Done — I run ${sel.size} kid${sel.size > 1 ? "s'" : "'s"} team${sel.size > 1 ? "s" : ""}` : "Done"}</button>
+    ${L.phase(state, Date.now()).joinOpen ? `<button class="gate-team-btn wide join" data-gate="kid-new"><span class="gt-name">➕ Add a kid who isn't listed</span><span class="gt-meta">Creates their team. You'll run it.</span></button>` : ""}
+    <button class="gate-big-btn" data-gate="kids-done">${sel.size ? `Done, I run ${sel.size} kid${sel.size > 1 ? "s'" : "'s"} team${sel.size > 1 ? "s" : ""}` : "Done"}</button>
   `);
 }
 
@@ -2016,11 +2048,11 @@ function renderNotifyGate(){
   const kids = (acct?.kidTeamIds || []).map(id => teamById(id)?.name).filter(Boolean);
   return gateShell(`
     <div class="gate-title">Last step: turn on alerts</div>
-    <div class="gate-sub">The league only buzzes you when it matters${kids.length ? ` — for you and ${escHtml(kids.join(" & "))}` : ""}:</div>
+    <div class="gate-sub">The league only buzzes you when it matters${kids.length ? `. For you and ${escHtml(kids.join(" & "))}` : ""}:</div>
     <div class="gate-perks">
       <div>🏁 <b>It's your pick</b> in the draft</div>
       <div>🤕 <b>A rider got hurt</b> or missed a race and needs a standby</div>
-      <div>🏁 <b>Results are in</b> — your points and where you rank</div>
+      <div>🏁 <b>Results are in</b>: your points and where you rank</div>
       <div>📅 <b>New season</b> and draft announcements</div>
     </div>
     <button class="gate-big-btn" data-gate="enable-push">🔔 Turn on notifications</button>
@@ -2071,7 +2103,7 @@ function onPickTeam(teamId, confirmed){
   const { owner, managers } = teamStatusFor(teamId);
   if(!owner && managers.length && !confirmed){
     const nm = gateTeams().find(t => t.id === teamId)?.name || "This team";
-    customConfirm(`${nm} is a kid's team run by ${managers.map(m => m.name).join(" & ")}. Kids don't need their own phone.\n\nIf you're a parent, tap Cancel and pick YOUR name — you can add ${nm} right after.\n\nOnly continue if you are ${nm}, on your own phone.`,
+    customConfirm(`${nm} is a kid's team run by ${managers.map(m => m.name).join(" & ")}. Kids don't need their own phone.\n\nIf you're a parent, tap Cancel and pick YOUR name. You can add ${nm} right after.\n\nOnly continue if you are ${nm}, on your own phone.`,
       () => onPickTeam(teamId, true), { title: `Are you ${nm}?`, okText: `Yes, I'm ${nm}` });
     return;
   }
@@ -2116,12 +2148,12 @@ async function onPinKey(key){
     // The league PIN doubles as a recovery key, but only for the admin account.
     const recovery = pin === RESULTS_PIN && FSMXCore.isAdminAccount(acct);
     const ok = (await hashPin(pin, acct.salt)) === acct.pinHash || recovery;
-    if(!ok){ gateState.pin = ""; gateState.error = "That's not it — try again."; renderGate(); shakePin(); return; }
+    if(!ok){ gateState.pin = ""; gateState.error = "That's not it. Try again."; renderGate(); shakePin(); return; }
     if(recovery && (await hashPin(pin, acct.salt)) !== acct.pinHash){
       // League PIN works as a recovery key → set a fresh personal PIN.
       gateState.creating = { existingId: acct.id, name: acct.name };
       gateState.view = "create"; gateState.pin = "";
-      showToast("League PIN accepted — choose a new personal PIN.", "info");
+      showToast("League PIN accepted. Choose a new personal PIN.", "info");
       renderGate();
       return;
     }
@@ -2134,7 +2166,7 @@ async function onPinKey(key){
     gateState.pin1 = pin; gateState.pin = ""; gateState.view = "confirm"; renderGate(); return;
   }
   if(gateState.view === "confirm"){
-    if(pin !== gateState.pin1){ gateState.pin = ""; gateState.pin1 = ""; gateState.view = "create"; gateState.error = "Those didn't match — start again."; renderGate(); shakePin(); return; }
+    if(pin !== gateState.pin1){ gateState.pin = ""; gateState.pin1 = ""; gateState.view = "create"; gateState.error = "Those didn't match. Start again."; renderGate(); shakePin(); return; }
     const c = gateState.creating || {};
     if(c.existingId){
       const acct = allAccounts().find(a => a.id === c.existingId);
@@ -2164,13 +2196,13 @@ async function finishCreateAccount(){
   if(!c.pin) return;
   if(c.newTeam && c.teamId == null){
     const id = await joinLeague(c.name);
-    if(!id){ gateState.view = "join"; gateState.error = "Couldn't add you — joining may have just closed."; renderGate(); return; }
+    if(!id){ gateState.view = "join"; gateState.error = "Couldn't add you. Joining may have just closed."; renderGate(); return; }
     c.teamId = id;
   }
   // Someone else may have claimed this team a moment ago.
   if(c.teamId != null && FSMXCore.ownerOfTeam({ accounts: accountsMap() }, c.teamId)){
     gateState.view = null; gateState.error = "";
-    showToast("Someone just set up that team — tap it to sign in.", "warn");
+    showToast("Someone just set up that team. Tap it to sign in.", "warn");
     renderGate();
     return;
   }
@@ -2209,7 +2241,7 @@ async function onGateAction(action){
   const p = detectPlatform();
   if(action === "copy"){
     const url = APP_URL;
-    try { await navigator.clipboard.writeText(url); showToast("Link copied — paste it into your browser.", "success"); }
+    try { await navigator.clipboard.writeText(url); showToast("Link copied. Paste it into your browser.", "success"); }
     catch(e){ prompt("Copy this link:", url); }
     return;
   }
@@ -2251,8 +2283,8 @@ async function onGateAction(action){
   if(action === "join-next"){
     const name = (document.getElementById("gateJoinName")?.value || "").trim().replace(/\s+/g, " ");
     if(name.length < 2){ gateState.error = "Type your name."; renderGate(); return; }
-    if(gateTeams().some(t => L.normName(t.name) === L.normName(name))){ gateState.error = `${name} is already on the list — go back and tap it to sign in.`; renderGate(); return; }
-    if(allAccounts().some(a => a.name.toLowerCase() === name.toLowerCase())){ gateState.error = "That name's taken — sign in from the list instead."; renderGate(); return; }
+    if(gateTeams().some(t => L.normName(t.name) === L.normName(name))){ gateState.error = `${name} is already on the list. Go back and tap it to sign in.`; renderGate(); return; }
+    if(allAccounts().some(a => a.name.toLowerCase() === name.toLowerCase())){ gateState.error = "That name's taken. Sign in from the list instead."; renderGate(); return; }
     gateState.creating = { newTeam: true, name, kidTeamIds: [] };
     gateState.view = "create"; gateState.pin = ""; gateState.error = "";
     renderGate();
@@ -2264,7 +2296,7 @@ async function onGateAction(action){
     const name = (document.getElementById("gateKidName")?.value || "").trim();
     if(name.length < 2){ gateState.error = "Type their name."; renderGate(); return; }
     const id = await joinLeague(name, myAccount()?.name);
-    if(!id){ gateState.error = "Couldn't add them — see the message above."; renderGate(); return; }
+    if(!id){ gateState.error = "Couldn't add them. See the message above."; renderGate(); return; }
     gateState.kidSel = [...new Set([...(gateState.kidSel || []), id])];
     gateState.kidsView = "pick"; gateState.error = "";
     renderGate();
@@ -2273,7 +2305,7 @@ async function onGateAction(action){
   if(action === "helper-next"){
     const name = (document.getElementById("gateHelperName")?.value || "").trim();
     if(name.length < 2){ gateState.error = "Type your name."; renderGate(); return; }
-    if(allAccounts().some(a => a.name.toLowerCase() === name.toLowerCase())){ gateState.error = "That name's taken — sign in from the list instead."; renderGate(); return; }
+    if(allAccounts().some(a => a.name.toLowerCase() === name.toLowerCase())){ gateState.error = "That name's taken. Sign in from the list instead."; renderGate(); return; }
     gateState.creating = { teamId: null, name, kidTeamIds: [] };
     gateState.view = "create"; gateState.pin = ""; gateState.error = "";
     renderGate();
@@ -2286,7 +2318,7 @@ async function onGateAction(action){
     acct.kidsAsked = true;
     await saveAccount(acct);
     gateState.kidsView = null; gateState.kidSel = null;
-    if(acct.kidTeamIds.length) showToast(`You run ${acct.kidTeamIds.map(id => teamById(id)?.name || "").join(" & ")} — their alerts come to you.`, "success");
+    if(acct.kidTeamIds.length) showToast(`You run ${acct.kidTeamIds.map(id => teamById(id)?.name || "").join(" & ")}. Their alerts come to you.`, "success");
     runGates();
     return;
   }
@@ -2403,7 +2435,7 @@ async function sendTestPush(quiet){
       body: JSON.stringify({ accountId: acct.id, endpoint: sub?.endpoint })
     });
     const out = await res.json().catch(() => ({}));
-    if(!quiet) showToast(out.ok ? "Test sent — watch for it! 🔔" : (out.error || "Test didn't go through."), out.ok ? "success" : "error");
+    if(!quiet) showToast(out.ok ? "Test sent. Watch for it! 🔔" : (out.error || "Test didn't go through."), out.ok ? "success" : "error");
   } catch(err){
     if(!quiet) showToast("Couldn't reach the notification service.", "error");
   }
@@ -2461,7 +2493,7 @@ function fetchInbox(delay){
       if(!out) return;
       inbox = { items: out.items || [], unread: out.unread || 0, loaded: true, accountId: acct.id };
       renderBell();
-    } catch(e){ /* offline — keep what we have */ }
+    } catch(e){ /* offline. Keep what we have */ }
   }, delay || 0);
 }
 async function closeDeliveredNotifications(){
@@ -2543,19 +2575,19 @@ function renderTodoSheet(){
   const last = FSMXCore.latestScoredRound(st);
   if(last) pulse.push(`🏁 Last scored: <b>${escHtml(FSMXCore.shortRoundName(st, last.round))}</b>`);
   const table = FSMXCore.standingsTable(st);
-  if(table[0] && last) pulse.push(`🏆 Leader: <b>${escHtml(table[0].name)}</b> (${table[0].total})`);
+  if(table[0] && last && !shieldOn()) pulse.push(`🏆 Leader: <b>${escHtml(table[0].name)}</b> (${table[0].total})`);
   if(pulse.length) html += `<div class="card" style="margin-top:6px;padding:12px 14px;font-size:13px;color:var(--soft);display:flex;flex-direction:column;gap:6px">${pulse.map(x => `<div>${x}</div>`).join("")}</div>`;
   // Personal notification log
   html += `<div class="sheet-section-head"><span>Recent notifications</span>${inbox.items.length ? `<button class="btn sm" id="clearInboxBtn">Clear all</button>` : ""}</div>`;
   if(!inbox.items.length){
-    html += `<div class="muted small" style="padding:6px 2px 10px;">${inbox.loaded ? "Nothing yet — alerts you get will show up here." : "Loading…"}</div>`;
+    html += `<div class="muted small" style="padding:6px 2px 10px;">${inbox.loaded ? "Nothing yet. Alerts you get will show up here." : "Loading…"}</div>`;
   } else {
     html += inbox.items.map((n, i) => `<div class="notif-item ${n.read ? "" : "unread"}" data-notif="${i}">
       <span class="notif-dot"></span>
       <div><div class="notif-title">${escHtml(n.title)}</div><div class="notif-body">${escHtml(n.body)}</div><div class="notif-time">${escHtml(timeAgo(n.at))}</div></div>
     </div>`).join("");
   }
-  if(acct && hasBrowserPass()) html += `<div class="muted small" style="margin-top:10px;">This browser tab doesn't get push alerts — your installed app does.</div>`;
+  if(acct && hasBrowserPass()) html += `<div class="muted small" style="margin-top:10px;">This browser tab doesn't get push alerts. Your installed app does.</div>`;
   body.innerHTML = html;
   const clr = document.getElementById("clearInboxBtn");
   if(clr) clr.onclick = () => clearInbox();
@@ -2599,9 +2631,15 @@ function renderAccountSheet(){
 
     <div class="acct-section">
       <div class="acct-label">Kids' teams I run</div>
-      ${(acct.kidTeamIds || []).map(id => `<div class="acct-row"><span>${escHtml(teamById(id)?.name || "Team " + id)}${coParents(id).length ? ` <span class="muted small">with ${escHtml(coParents(id).join(" & "))}</span>` : ""}</span><button class="btn sm" data-acct="remove-kid" data-id="${id}">Remove</button></div>`).join("") || `<div class="muted small">None yet. Kids don't need a phone — add their team and you'll handle their picks, standbys and alerts. Both parents can add the same kid.</div>`}
+      ${(acct.kidTeamIds || []).map(id => `<div class="acct-row"><span>${escHtml(teamById(id)?.name || "Team " + id)}${coParents(id).length ? ` <span class="muted small">with ${escHtml(coParents(id).join(" & "))}</span>` : ""}</span><button class="btn sm" data-acct="remove-kid" data-id="${id}">Remove</button></div>`).join("") || `<div class="muted small">None yet. Kids don't need a phone. Add their team and you'll handle their picks, standbys and alerts. Both parents can add the same kid.</div>`}
       ${kidOptions.length ? `<div class="acct-row" style="gap:8px;"><select id="addKidSelect" class="input" style="flex:1;">${kidOptions.map(t => `<option value="${t.id}">${escHtml(t.name)}${coParents(t.id).length ? ` (also run by ${escHtml(coParents(t.id).join(" & "))})` : ""}</option>`).join("")}</select><button class="btn green sm" data-acct="add-kid">+ Add</button></div>` : ""}
       ${L.phase(state, Date.now()).joinOpen ? `<button class="btn sm" style="margin-top:6px" data-acct="new-kid">➕ Add a kid who isn't in the league</button>` : ""}
+    </div>
+
+    <div class="acct-section">
+      <div class="acct-label">Hide new results until I tap</div>
+      <div class="seg"><button class="${shieldPref() ? "on" : ""}" data-acct="shield" data-v="on">On</button><button class="${shieldPref() ? "" : "on"}" data-acct="shield" data-v="off">Off</button></div>
+      <div class="muted small" style="margin-top:6px">For when you watch a race later. Notifications never give results away either way.</div>
     </div>
 
     <div class="acct-section">
@@ -2646,6 +2684,7 @@ function onAccountAction(action, el){
     }, { title: "Remove kid's team", okText: "Remove" });
     return;
   }
+  if(action === "shield"){ try { localStorage.setItem("fsmx_shield", el.dataset.v); } catch(e){} renderAccountSheet(); renderAll(true); return; }
   if(action === "zoom"){ try { localStorage.setItem("fsmx_zoom", el.dataset.z); } catch(e){} applyZoom(); renderAccountSheet(); renderAll(true); return; }
   if(action === "test"){ syncPushSubscription(true).then(() => sendTestPush(false)); return; }
   if(action === "admin"){ closeSheet("acctSheet"); goTab("admin"); return; }
@@ -2656,7 +2695,7 @@ function onAccountAction(action, el){
       acct.kidTeamIds = [...new Set([...(acct.kidTeamIds || []), id])];
       await saveAccount(acct);
       renderAccountSheet();
-      showToast(`${v} is in — you run their team.`, "success");
+      showToast(`${v} is in. You run their team.`, "success");
     });
     return;
   }
@@ -2722,7 +2761,7 @@ function paintInOut() {
     const t = st.team;
     host.innerHTML = `<div class="gate-wrap"><div class="io-av">${avatar(t.teamId, t.name, "lg")}</div>
       <div class="gate-title">${t.kid ? `Is ${esc(t.name)} in for ${esc(title)}?` : `Are you in for ${esc(title)}?`}</div>
-      <div class="gate-sub">${first ? `First gate drop: <b>${esc(first.name)}</b>, ${esc(fmtWhen(first.startsAt))}.` : ""} Same league, same rules — Jaren starts the draft before the first race.</div>
+      <div class="gate-sub">${first ? `First gate drop: <b>${esc(first.name)}</b>, ${esc(fmtWhen(first.startsAt))}.` : ""} Same league, same rules. Jaren starts the draft before the first race.</div>
       <button class="gate-big-btn in" data-io="in">${t.kid ? `Yes, ${esc(t.name)}'s in` : "I'm in"}</button>
       <button class="gate-big-btn gate-btn-secondary" data-io="out">No thanks</button></div>`;
   }
@@ -2748,7 +2787,7 @@ async function onInOut(what, btn) {
     acct.muted = true; acct.remindNext = what === "remind-yes";
     await saveAccount(acct);
     inOutStep = null; paintInOut();
-    showToast(what === "remind-yes" ? "Got it — we'll ask you next season." : "Got it. You can always rejoin from Home.", "success");
+    showToast(what === "remind-yes" ? "Got it. We'll ask you next season." : "Got it. You can always rejoin from Home.", "success");
     return;
   }
   const t = inOutStep.team;
@@ -2759,7 +2798,7 @@ async function onInOut(what, btn) {
   const stillIn = myTeamIds().some(id => teamById(id));
   if (!stillIn && !isAdmin()) { inOutStep = { view: "remind" }; paintInOut(); return; }
   inOutStep = null; paintInOut();
-  showToast(what === "in" ? "You're in! 🏁" : `Got it — ${t.name} is sitting this one out.`, "success");
+  showToast(what === "in" ? "You're in! 🏁" : `Got it. ${t.name} is sitting this one out.`, "success");
 }
 
 function routeTo(r, tries){
@@ -2773,7 +2812,7 @@ function routeTo(r, tries){
     ui.draftQuery = "";
     ui.draftView = go === "pick" && onClockMine() ? "riders" : (go === "pick" ? "board" : ui.draftView);
     goTab("draft");
-    if(go === "pick" && !onClockMine() && L.draftStatus(state).open) after(() => showToast("Someone already picked — here's the board.", ""));
+    if(go === "pick" && !onClockMine() && L.draftStatus(state).open) after(() => showToast("Someone already picked. Here's the board.", ""));
     return;
   }
   if(go === "sub" || go === "swap"){
@@ -2783,11 +2822,11 @@ function routeTo(r, tries){
     const t = outs.find(x => !r.rider || x.riderId === r.rider || x.originalRiderId === r.rider) || outs[0];
     after(() => {
       if(t) openStandbySheet(t.teamId, t.riderId);
-      else { showToast("All set — that's already been covered ✅", "success"); if(r.team) showTeamSheet(r.team); }
+      else { showToast("All set. That's already been covered ✅", "success"); if(r.team) showTeamSheet(r.team); }
     });
     return;
   }
-  if(go === "results" || go === "standings" && r.round){ if(r.round) ui.round = r.round; goTab("results"); return; }
+  if(go === "results" || go === "standings" && r.round){ markResultsSeen(); if(r.round) ui.round = r.round; goTab("results"); return; }
   if(go === "admin" || go === "settings"){
     if(r.round){ ui.adminRound = r.round; ui.openDetails.add("results"); }
     goTab("admin");

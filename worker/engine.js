@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   Fantasy SMX — the league engine (runs inside the Cloudflare worker)
+   Fantasy SMX. The league engine (runs inside the Cloudflare worker)
    ---------------------------------------------------------------------------
    Runs hourly (and every 10 minutes while race results are due), plus right
    after anyone saves something in the app. It does whatever is due:
@@ -12,7 +12,7 @@
        wildcard, announce next week's wildcard. If results are late, Jaren
        gets a heads-up (and they can be entered by hand in Admin).
    Live points during a race are worked out in the app itself (no server work).
-   All rules come from league-core.js — the same file the app uses.
+   All rules come from league-core.js. The same file the app uses.
    ═══════════════════════════════════════════════════════════════════════════ */
 
 const L = globalThis.LeagueCore;
@@ -206,7 +206,7 @@ async function runEngine(env, state, now, opts = {}) {
     if (plan) {
       const pool = await buildPool(env, plan, now);
       L.startSeason(state, plan, pool);
-      note("📅", `${L.seasonTitle(state)} is set up — ${plan.rounds.length} rounds starting with ${plan.rounds[0].name} on ${fmtWhen(L.firstRaceAt(state))}. Joining is open until Jaren starts the draft.`, { kind: "season", notify: "all" });
+      note("📅", `${L.seasonTitle(state)} is set up. ${plan.rounds.length} rounds starting with ${plan.rounds[0].name} on ${fmtWhen(L.firstRaceAt(state))}. Joining is open until Jaren starts the draft.`, { kind: "season", notify: "all" });
     }
   } else {
     const plan = plans.find(p => p.key === curKey);
@@ -217,7 +217,7 @@ async function runEngine(env, state, now, opts = {}) {
       const last = L.lastRaceAt(state);
       if (!next && last && now > last + 10 * L.DAY && state.meta.noNextWarned !== curKey) {
         state.meta.noNextWarned = curKey;
-        note("⚠️", `I can't find the next season's schedule on supermotocross.com yet. I'll keep looking every hour. If it's already out, you can add it yourself in Admin → Automation → Set up a season by hand.`, { kind: "admin", notify: "admin" });
+        note("⚠️", `Next season's schedule isn't on supermotocross.com yet. Checking every hour. If it's already out, you can add it yourself in Admin → Automation → Set up a season by hand.`, { kind: "admin", notify: "admin" });
       }
       if (next) {
         await backupState(env, state, now, "before-new-season");
@@ -226,9 +226,9 @@ async function runEngine(env, state, now, opts = {}) {
         L.archiveSeason(state, now);
         const pool = await buildPool(env, next, now);
         L.startSeason(state, next, pool);
-        if (!pool.length || state.riders.length < 25) note("⚠️", `Heads up: I couldn't build a fresh rider pool from last season's results, so the pool has ${state.riders.length} riders. Riders who race get added automatically; you can add or rename riders in Admin → Rider pool.`, { kind: "admin", notify: "admin" });
+        if (!pool.length || state.riders.length < 25) note("⚠️", `Heads up: couldn't build a fresh rider pool from last season's results, so the pool has ${state.riders.length} riders. Riders who race get added automatically; you can add or rename riders in Admin → Rider pool.`, { kind: "admin", notify: "admin" });
         // No winner in the text: this one is pushed, and some people watch races later.
-        note("🏆", `${oldTitle} is in the books — open the app to see the final standings. ${L.seasonTitle(state)} is set up — first gate drop ${fmtWhen(L.firstRaceAt(state))}. Joining is open until Jaren starts the draft.`, { kind: "season", notify: "all" });
+        note("🏆", `${oldTitle} is in the books. Open the app to see the final standings. ${L.seasonTitle(state)} is set up. First gate drop ${fmtWhen(L.firstRaceAt(state))}. Joining is open until Jaren starts the draft.`, { kind: "season", notify: "all" });
       }
     }
   }
@@ -239,7 +239,7 @@ async function runEngine(env, state, now, opts = {}) {
     const pool = await buildPool(env, state.season, now);
     if (pool.length) {
       L.applyPool(state, pool);
-      note("", `Rider pool rebuilt from last season's results — ${state.riders.length} riders, ranked.`, { kind: "pool", notify: "none" });
+      note("", `Rider pool rebuilt from last season's results. ${state.riders.length} riders, ranked.`, { kind: "pool", notify: "none" });
     }
   }
 
@@ -249,7 +249,7 @@ async function runEngine(env, state, now, opts = {}) {
   // shows it full-screen; notify-core sends the push).
   if (L.rollcallDue(state, now)) {
     L.openRollcall(state, now);
-    note("📅", `Who's in for ${L.seasonTitle(state)}? Open the app and tap "I'm in" — only teams that say they're in make the draft.`, { kind: "rollcall", notify: "none" });
+    note("📅", `Who's in for ${L.seasonTitle(state)}? Open the app and tap "I'm in". Only teams that say they're in make the draft.`, { kind: "rollcall", notify: "none" });
   }
   // The draft is started by hand (Admin → Draft). A week before round 1, if it
   // hasn't been, Jaren gets one reminder.
@@ -257,7 +257,7 @@ async function runEngine(env, state, now, opts = {}) {
   const lead = (Number(L.settings(state).draftLeadDays) || 6) * L.DAY;
   if (ph.phase === "signup" && first && now > first - lead && !state.meta.draftReminded) {
     state.meta.draftReminded = true;
-    note("🎲", `${L.schedule(state)[0].name} is ${fmtWhen(first)} — time to start the draft (${state.teams.length} teams in). Tap to open Admin → Draft.`, { kind: "admin", notify: "admin" });
+    note("🎲", `${L.schedule(state)[0].name} is ${fmtWhen(first)}. Time to start the draft (${state.teams.length} teams in). Tap to open Admin → Draft.`, { kind: "admin", notify: "admin" });
   }
   if (ph.phase === "draft") {
     // No pick timer. If the draft still isn't finished a day before round 1,
@@ -266,7 +266,7 @@ async function runEngine(env, state, now, opts = {}) {
     if (first && now > first - L.DAY && now < first && !state.meta.draftLateWarned) {
       state.meta.draftLateWarned = true;
       const ds = L.draftStatus(state);
-      note("⏰", `The draft isn't finished and ${L.schedule(state)[0].name} is tomorrow — ${L.teamName(state, ds.next.teamId)} is up (${L.pickLabel(ds.next)}). You can pick for anyone in Admin → Draft.`, { kind: "admin", notify: "admin" });
+      note("⏰", `The draft isn't finished and ${L.schedule(state)[0].name} is tomorrow. ${L.teamName(state, ds.next.teamId)} is up (${L.pickLabel(ds.next)}). You can pick for anyone in Admin → Draft.`, { kind: "admin", notify: "admin" });
     }
   }
   const wc1 = L.announceFirstWildcard(state);
@@ -290,7 +290,7 @@ async function runEngine(env, state, now, opts = {}) {
     if (Number(r.startsAt) < doneAt) {
       if (since > OFFICIAL_AFTER[series] * L.HOUR) {
         ing[r.round] = { skipped: true, preDraft: true, at: now };
-        note("🏁", `${r.name} doesn't count — the draft wasn't finished before the gate dropped. Scoring starts with the first race after the last pick.`, { kind: "info", notify: "none", round: r.round });
+        note("🏁", `${r.name} doesn't count. The draft wasn't finished before the gate dropped. Scoring starts with the first race after the last pick.`, { kind: "info", notify: "none", round: r.round });
       }
       continue;
     }
@@ -323,11 +323,11 @@ async function runEngine(env, state, now, opts = {}) {
     // The bot keeps trying in the background for 4 days either way.
     if (since > 12 * L.HOUR && !(ing[r.round] && ing[r.round].warned)) {
       ing[r.round] = Object.assign({}, ing[r.round], { warned: true });
-      note("⚠️", `${r.name} results aren't posted on the official site yet. I'll keep checking — or enter them yourself in Admin → Results.`, { kind: "admin", notify: "admin", round: r.round });
+      note("⚠️", `${r.name} results aren't posted on the official site yet. Still checking, or enter them in Admin → Results.`, { kind: "admin", notify: "admin", round: r.round });
     }
     if (since > 4 * L.DAY) {
       ing[r.round] = { skipped: true, at: now };
-      note("⚠️", `${r.name}: official results never posted, so I've stopped checking. Enter them in Admin → Results.`, { kind: "admin", notify: "admin", round: r.round });
+      note("⚠️", `${r.name}: official results never posted, so checking has stopped. Enter them in Admin → Results.`, { kind: "admin", notify: "admin", round: r.round });
     }
   }
   if (state.live) delete state.live;      // old server-side live board (now worked out in the app)
