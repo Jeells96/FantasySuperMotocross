@@ -844,11 +844,23 @@ function careerHtml(r) {
   const rows = (info.seasons || []).filter(s => on.has(SERIES_SHORT[s.series] ? s.series : "Other"));
   if (!rows.length) return chips + `<div class="muted small" style="padding:8px 0">${info.failed ? "Couldn't load past seasons." : (info.seasons || []).length ? "None for the selected series." : "No past seasons found."}</div>`;
   const shown = ui.careerAll ? rows : rows.slice(0, 8);
-  return chips + shown.map(s => `<details class="season-row"><summary>
-      <span class="sr-year">${s.year}</span>
-      <div class="row-main"><div class="row-title"><span class="t">${esc(SERIES_SHORT[s.series] ? `${SERIES_SHORT[s.series]} ${s.cls.replace(/(SMX|SX)(?=\s|$)/, "").trim()}` : `${s.series} ${s.cls}`)}</span></div>
-      <div class="row-sub">${s.starts ? `${s.starts} races${s.wins ? ` · ${s.wins} win${s.wins > 1 ? "s" : ""}` : ""}${s.podiums ? ` · ${s.podiums} podium${s.podiums > 1 ? "s" : ""}` : ""} · best P${s.best} · avg P${s.avg}` : `${s.pts} pts`}</div></div>
-      <div class="row-end"><div class="num sm">${s.pos ? ordinal(s.pos) : "–"}</div><div class="delta">${s.pts} pts</div></div></summary>
+  const cls = s => SERIES_SHORT[s.series] ? `${SERIES_SHORT[s.series]} ${s.cls.replace(/(SMX|SX)(?=\s|$)/, "").trim()}` : `${s.series} ${s.cls}`;
+  const dash = v => v || v === 0 ? v : "–";
+  const raced = rows.filter(s => s.starts);
+  const starts = raced.reduce((a, s) => a + s.starts, 0);
+  const tot = {
+    starts, wins: raced.reduce((a, s) => a + (s.wins || 0), 0), podiums: raced.reduce((a, s) => a + (s.podiums || 0), 0),
+    best: raced.length ? Math.min(...raced.map(s => s.best)) : null,
+    avg: starts ? Math.round(raced.reduce((a, s) => a + s.avg * s.starts, 0) / starts * 10) / 10 : null,
+    titles: rows.filter(s => s.pos === 1).length, pts: rows.reduce((a, s) => a + (s.pts || 0), 0)
+  };
+  const head = `<div class="cg cg-head"><span></span><span>Races</span><span>Wins</span><span>Pod</span><span>Best</span><span>Avg</span><span>Finish</span></div>`;
+  const total = `<div class="cg cg-total"><span class="cg-y">Career<small>${rows.length} season${rows.length === 1 ? "" : "s"}</small></span><span>${dash(tot.starts)}</span><span>${tot.wins}</span><span>${tot.podiums}</span><span>${tot.best ? "P" + tot.best : "–"}</span><span>${tot.avg ? "P" + tot.avg : "–"}</span><span class="cg-f">${tot.titles ? `${tot.titles} title${tot.titles > 1 ? "s" : ""}` : "–"}<small>${tot.pts} pts</small></span></div>`;
+  return chips + head + total + shown.map(s => `<details class="season-row"><summary class="cg">
+      <span class="cg-y">${s.year}<small>${esc(cls(s))}</small></span>
+      <span>${s.starts ? s.starts : "–"}</span><span>${s.starts ? s.wins || 0 : "–"}</span><span>${s.starts ? s.podiums || 0 : "–"}</span>
+      <span>${s.starts ? "P" + s.best : "–"}</span><span>${s.starts ? "P" + s.avg : "–"}</span>
+      <span class="cg-f">${s.pos ? ordinal(s.pos) : "–"}<small>${s.pts} pts</small></span></summary>
       ${(s.races || []).length ? `<div class="sr-races">${s.races.map(x => `<div><span class="sr-p">${x.p ? "P" + x.p : "–"}</span>${esc(x.name)}<span class="muted"> · ${esc(x.date.replace(/,? \d{4}$/, ""))}</span></div>`).join("")}</div>` : ""}</details>`).join("")
     + (rows.length > 8 ? `<button class="btn sm more-btn" style="margin:8px 0;width:100%" data-act="careerall">${ui.careerAll ? "Show fewer" : `Show all ${rows.length}`}</button>` : "");
 }

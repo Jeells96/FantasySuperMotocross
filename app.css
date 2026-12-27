@@ -487,3 +487,14 @@ body { background: var(--bg); background-image: none; }
 .career-chips { margin: 2px 0 8px; gap: 6px; }
 .career-chips .chip { cursor: pointer; }
 .season-row .row-sub { white-space: normal; overflow: visible; text-overflow: clip; }
+/* Past seasons: fixed columns so every number lines up */
+.cg { display: grid; grid-template-columns: 62px repeat(5, minmax(0, 1fr)) 62px; align-items: center; gap: 2px; text-align: center; font-variant-numeric: tabular-nums; font-weight: 700; font-size: 14px; }
+.cg > span { min-width: 0; }
+.cg .cg-y { text-align: left; font-style: italic; font-weight: 800; font-size: 17px; line-height: 1.05; }
+.cg .cg-f { text-align: right; font-style: italic; font-weight: 800; font-size: 15px; line-height: 1.1; }
+.cg small { display: block; font-style: normal; font-weight: 600; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cg-head { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding: 4px 0 6px; }
+.cg-head > span:last-child { text-align: right; }
+.cg-total { padding: 9px 8px; margin: 0 -8px; background: rgba(255,106,0,.08); border-left: 3px solid var(--accent); border-radius: 4px; }
+.cg-total .cg-y { font-size: 15px; }
+.season-row > summary.cg { display: grid; gap: 2px; padding: 9px 0; }
