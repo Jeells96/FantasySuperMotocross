@@ -38,7 +38,7 @@
   function rider(state, id) { return (state.riders || []).find(r => r.id === Number(id)) || null; }
   function team(state, id) { return (state.teams || []).find(t => t.id === Number(id)) || null; }
   function riderName(state, id) { const r = rider(state, id); return r ? r.name : "Unknown rider"; }
-  function teamName(state, id) { const t = team(state, id); return t ? t.name : `Team ${id}`; }
+  function teamName(state, id) { const t = team(state, id) || (state.sittingOut || []).find(x => x.id === Number(id)); return t ? t.name : `Team ${id}`; }
 
   // ─── Time zones (no libraries — Intl does the work) ───────────────────────
   const fmtCache = {};
@@ -541,6 +541,7 @@
         roundResults: clone(state.roundResults)
       });
     }
+    state.meta.seasonEndedAt = now;
     state.draftPicks = [];
     state.replacements = [];
     state.roundResults = {};
@@ -550,6 +551,39 @@
     delete state.meta.draftOpenedAt;
     delete state.meta.draftOpensAtManual;
     delete state.live;
+  }
+
+  // ─── "Are you in?" — asked a couple of days after a season ends ──────────
+  // Nobody has to rejoin: everyone stays in unless they say "No thanks", which
+  // moves their team to state.sittingOut (name and colour kept for later).
+  function rollcallOpen(state, now) {
+    const rc = state.rollcall;
+    return !!(rc && state.season && rc.season === state.season.key && phase(state, now || Date.now()).phase === "signup");
+  }
+  function rollcallDue(state, now) {
+    const ended = Number(state.meta && state.meta.seasonEndedAt) || 0;
+    const first = firstRaceAt(state);
+    if (!ended || !state.season || !state.season.key) return false;
+    if (state.rollcall && state.rollcall.season === state.season.key) return false;
+    if (phase(state, now).phase !== "signup") return false;
+    return now >= Math.min(ended + 2 * DAY, first ? first - 5 * DAY : Infinity);
+  }
+  function openRollcall(state, now) { state.rollcall = { season: state.season.key, openedAt: now, answers: {} }; }
+  function setInOut(state, teamId, answer) {
+    teamId = Number(teamId);
+    if (!state.rollcall) state.rollcall = { season: state.season && state.season.key, openedAt: Date.now(), answers: {} };
+    if (!state.rollcall.answers) state.rollcall.answers = {};
+    state.rollcall.answers[teamId] = answer;
+    if (!Array.isArray(state.sittingOut)) state.sittingOut = [];
+    if (answer === "out") {
+      const t = team(state, teamId);
+      if (t) { state.teams = state.teams.filter(x => x.id !== teamId); state.sittingOut = state.sittingOut.filter(x => x.id !== teamId).concat([t]); }
+      state.draftOrder = (state.draftOrder || []).filter(x => Number(x) !== teamId);
+    } else {
+      const t = state.sittingOut.find(x => x.id === teamId);
+      if (t) { state.sittingOut = state.sittingOut.filter(x => x.id !== teamId); state.teams.push(t); }
+      if (!(state.draftOrder || []).map(Number).includes(teamId)) (state.draftOrder = state.draftOrder || []).push(teamId);
+    }
   }
 
   // Set up a new season from its schedule. `pool` (optional) is a ranked rider
@@ -993,6 +1027,7 @@
     pickNumbers, slotFor, standbyPool, addStandby, removeStandby, standbyUsed,
     announceFirstWildcard, draftSequence, draftStatus, pickLabel, validatePick, riderAvailability, rankedRiders, autoPickRider,
     daytimeDeadline, schedule, roundInfo, roundName, totalRounds, firstRaceAt, lastRaceAt, seasonOver,
+    rollcallOpen, rollcallDue, openRollcall, setInOut,
     autoDraftOpensAt, draftOpensAt, turnSince, phase, nextRound, seriesLabel, seasonTitle,
     archiveSeason, startSeason, applyPool, shuffle, openDraft, addPick,
     applyResults, announcedWildcard, liveScores,

@@ -374,3 +374,13 @@ button.chip { cursor: pointer; }
 .gone-head { padding: 14px 16px 6px; font-size: 12px; font-weight: 800; letter-spacing: .6px; text-transform: uppercase; color: var(--muted); border-top: 1px solid var(--border); margin-top: 6px; }
 .row.gone { opacity: .42; filter: grayscale(1); }
 .row.gone .t { text-decoration: line-through; text-decoration-color: rgba(255,255,255,.35); }
+
+/* "Are you in?" — full screen, once per season */
+#inOut { position: fixed; inset: 0; z-index: 19000; display: none; overflow-y: auto; background: radial-gradient(ellipse 90% 50% at 50% 0%, rgba(255,90,31,.18) 0%, transparent 60%), var(--bg);
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+#inOut.show { display: block; }
+#inOut .gate-wrap { padding-top: 12vh; text-align: center; }
+.io-emoji { font-size: 64px; line-height: 1; margin-bottom: 14px; }
+.io-av { display: flex; justify-content: center; margin-bottom: 14px; }
+#inOut .gate-sub { margin-bottom: 26px; }
+#inOut .gate-big-btn.in { background: linear-gradient(180deg, #3ddc84, #1fb866); box-shadow: 0 10px 26px rgba(31,184,102,.28); }

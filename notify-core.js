@@ -43,7 +43,7 @@
   }
 
   // ─── Lookups ──────────────────────────────────────────────────────────────
-  function team(state, id) { return (state.teams || []).find(t => t.id === Number(id)) || null; }
+  function team(state, id) { return (state.teams || []).find(t => t.id === Number(id)) || (state.sittingOut || []).find(t => t.id === Number(id)) || null; }
   function teamName(state, id) { const t = team(state, id); return t ? t.name : `Team ${id}`; }
   function riderName(state, id) {
     const r = (state.riders || []).find(x => x.id === Number(id));
@@ -198,10 +198,29 @@
     }
     return out;
   }
+  // Teams this account still has to answer "in or out?" for. Your own team is
+  // asked even if you sat last season out (unless you asked not to be
+  // reminded). Jaren's own team isn't asked — he runs the league.
+  function rollcallFor(state, acct) {
+    const LC = root.LeagueCore;
+    if (!acct || !LC || !LC.rollcallOpen(state)) return [];
+    const ans = (state.rollcall && state.rollcall.answers) || {};
+    const inLeague = id => (state.teams || []).some(t => t.id === id);
+    const sitting = id => (state.sittingOut || []).some(t => t.id === id);
+    return teamsForAccount(acct).filter(id => {
+      if (ans[id]) return false;
+      if (id === ADMIN_TEAM_ID) return false;
+      if (inLeague(id)) return true;
+      return sitting(id) && !(acct.muted && !acct.remindNext);
+    }).map(id => ({ teamId: id, kid: isKidTeamFor(acct, id), name: teamName(state, id) }));
+  }
   function todosForAccount(state, accountId) {
     const acct = accountById(state, accountId);
     if (!acct) return [];
     const list = [];
+    const rc = rollcallFor(state, acct);
+    if (rc.length) list.push({ kind: "rollcall", teamId: rc[0].teamId, teams: rc, key: `in:${state.rollcall.season}:${acct.id}`, go: "rollcall" });
+    if (acct.muted) return list;
     teamsForAccount(acct).forEach(tid => {
       todosForTeam(state, tid).forEach(t => list.push(Object.assign({ kid: isKidTeamFor(acct, tid), teamName: teamName(state, tid) }, t)));
     });
@@ -215,6 +234,18 @@
         title: t.kid ? `🏍️ ${t.teamName} is on the clock` : "🏍️ You're on the clock!",
         body: `${t.label} — ${t.round === 3 ? "make the Reverse Pick from the drafted riders" : "make your pick"}${t.kid ? ` for ${t.teamName}` : ""}. Everyone's waiting on you — no rush, no timer.`,
         action: "Make pick"
+      };
+    }
+    if (t.kind === "rollcall") {
+      const LC = root.LeagueCore;
+      const title = LC ? LC.seasonTitle(state) : "next season";
+      const first = LC && LC.schedule(state)[0];
+      const kids = t.teams.filter(x => x.kid).map(x => x.name);
+      const mine = t.teams.some(x => !x.kid);
+      return {
+        title: `🙋 Are you in for ${title}?`,
+        body: `${first ? `${first.name} is the first race. ` : ""}Tap to answer${mine && kids.length ? ` for you and ${kids.join(" & ")}` : kids.length ? ` for ${kids.join(" & ")}` : ""} — I'm in, or no thanks.`,
+        action: "Answer"
       };
     }
     if (t.kind === "rider-out") {
@@ -244,6 +275,15 @@
       const prefs = acct.prefs || {};
       const todos = todosForAccount(state, acct.id);
       const badge = todos.length;
+      // Sitting out → notifications are off, except the "are you in?" ask if
+      // they wanted to be reminded.
+      if (acct.muted) {
+        todos.filter(t => t.kind === "rollcall" && acct.remindNext).forEach(t => {
+          const d = describeTodo(state, t);
+          alerts.push({ accountId: acct.id, key: t.key, kind: t.kind, title: d.title, body: d.body, url: "./?go=rollcall", tag: "rollcall", badge });
+        });
+        return;
+      }
 
       todos.forEach(t => {
         const d = describeTodo(state, t);
@@ -255,7 +295,7 @@
           body: d.body,
           url: t.kind === "rider-out" ? `./?go=sub&team=${t.teamId}&rider=${t.riderId}` : t.kind === "draft-turn" ? `./?go=pick&team=${t.teamId}` : `./?go=${t.go}`,
           tag: t.kind === "draft-turn" ? "draft-turn" : t.key,
-          repeat: t.kind === "draft-turn" ? "daytime:6" : (t.kind === "rider-out" ? "weekend" : "hours:24"),
+          repeat: t.kind === "draft-turn" ? "daytime:6" : t.kind === "rider-out" ? "weekend" : t.kind === "rollcall" ? undefined : "hours:24",
           badge
         });
       });
@@ -345,7 +385,7 @@
     teamName, riderName, shortRoundName, seasonKey,
     draftStatus, pickLabel, standbyChain, teamSlots,
     scoredRounds, latestScoredRound, standingsTable, ordinal,
-    todosForTeam, todosForAccount, describeTodo, computeAlerts
+    todosForTeam, todosForAccount, rollcallFor, describeTodo, computeAlerts
   };
   root.FSMXCore = api;
   if (typeof module === "object" && module.exports) module.exports = api;

@@ -31,7 +31,7 @@ const LEAGUE_DOC = db.collection("league").doc("state");
 // ─── League state ───────────────────────────────────────────────────────────
 function normalize(s) {
   s = s || {};
-  ["teams", "riders", "riderAliases", "draftPicks", "replacements", "draftOrder", "seasonHistory", "feed"].forEach(k => { if (!Array.isArray(s[k])) s[k] = []; });
+  ["teams", "riders", "riderAliases", "draftPicks", "replacements", "draftOrder", "seasonHistory", "feed", "sittingOut"].forEach(k => { if (!Array.isArray(s[k])) s[k] = []; });
   ["roundResults", "settings", "meta", "accounts", "preWildcards", "autoResults"].forEach(k => { if (!s[k] || typeof s[k] !== "object") s[k] = {}; });
   delete s.__lastSavedBy; delete s.__lastSavedAt; delete s.__lastSavedReason;
   return s;
@@ -296,6 +296,7 @@ function isEditing() {
 }
 function renderAll(force) {
   renderHeader();
+  maybeShowInOut();
   renderTabDots();
   if (typeof renderBell === "function") { renderAccountChip(); renderBell(); }
   if (!force && isEditing()) { renderDeferred = true; return; }
@@ -558,8 +559,14 @@ function subAlertCard(outs) {
 
 function whosInCard(ph) {
   const joinTxt = ph.joinOpen ? "Anyone not listed can join from the sign-in screen until the draft starts — just send them the app link." : "";
+  const rc = L.rollcallOpen(state) ? (state.rollcall.answers || {}) : null;
+  const out = (state.sittingOut || []);
+  const mineOut = out.filter(t => myTeamIds().includes(t.id));
   return `<div class="card"><div class="card-head"><div class="card-title">Who's in</div><span class="pill green">Joining open</span></div>
-    <div class="chips">${state.teams.map(t => `<button class="chip" data-act="team" data-team="${t.id}">${avatar(t.id, null, "sm")} ${esc(t.name)}</button>`).join("")}</div>
+    <div class="chips">${state.teams.map(t => `<button class="chip" data-act="team" data-team="${t.id}">${avatar(t.id, null, "sm")} ${esc(t.name)}${rc && rc[t.id] === "in" ? " ✓" : ""}</button>`).join("")}</div>
+    ${rc ? `<div class="tiny muted" style="margin-top:8px">✓ = said they're in. Everyone else stays in unless they say no thanks.</div>` : ""}
+    ${out.length ? `<div class="row-sub wrap" style="margin-top:10px">Sitting out: ${out.map(t => esc(t.name)).join(", ")}</div>` : ""}
+    ${mineOut.length && ph.joinOpen ? `<div class="hero-row">${mineOut.map(t => `<button class="btn sm green" data-act="backin" data-team="${t.id}">${myAccount() && Number(myAccount().teamId) === t.id ? "Count me in" : `Put ${esc(t.name)} back in`}</button>`).join("")}</div>` : ""}
     <div class="row-sub wrap" style="margin-top:12px">${esc(joinTxt)}</div>
     <div class="hero-row"><button class="btn sm" data-act="share">📤 Share the app link</button></div></div>`;
 }
@@ -731,7 +738,7 @@ function poolCard() {
 function renderMyTeam() {
   const mine = myTeams();
   const out = [`<div class="page-title">${mine.length > 1 ? "My teams" : "My team"}</div>`];
-  if (!mine.length) return out.concat(`<div class="card empty">You don't run a team. Add a kid's team from your account (tap your picture, top right).</div>`).join("");
+  if (!mine.length) return out.concat(`<div class="card empty">${myTeamIds().some(id => (state.sittingOut || []).some(t => t.id === id)) ? "You're sitting this season out. Changed your mind? Tap <b>Count me in</b> on Home before the draft starts." : "You don't run a team. Add a kid's team from your account (tap your picture, top right)."}</div>`).join("");
   if (!mine.includes(ui.team)) ui.team = mine[0];
   if (mine.length > 1) out.push(`<div class="team-tabs">${mine.map(id => `<button class="chip ${id === ui.team ? "accent" : ""}" data-act="myteam" data-team="${id}">${avatar(id, null, "sm")} ${esc(L.teamName(state, id))}${riderOutTodos().some(t => t.teamId === id) ? " 🤕" : ""}</button>`).join("")}</div>`);
   const outs = riderOutTodos().filter(t => t.teamId === ui.team);
@@ -936,7 +943,7 @@ function needsYouCard(ph, ds, es) {
     });
   }
   if (ph.phase === "signup" && ph.firstRaceAt && ph.firstRaceAt - now < (Number(L.settings(state).draftLeadDays) || 6) * 86400000) {
-    items.push({ icon: "🎲", text: `<b>${esc(L.schedule(state)[0].name)}</b> is ${esc(fmtWhen(ph.firstRaceAt))} — time to start the draft (${state.teams.length} teams in).`, btn: "Start the draft", act: `data-act="opennow"` });
+    items.push({ icon: "🎲", text: `<b>${esc(L.schedule(state)[0].name)}</b> is ${esc(fmtWhen(ph.firstRaceAt))} — time to start the draft (${state.teams.length} teams in${L.rollcallOpen(state) ? (n => n ? `; ${n} haven't answered if they're in — they stay in` : "; everyone has answered") (state.teams.filter(t => t.id !== 1 && !(state.rollcall.answers || {})[t.id]).length) : ""}).`, btn: "Start the draft", act: `data-act="opennow"` });
   }
   if (ds.open && ds.next && ph.turnSince && now - ph.turnSince > 12 * 3600000) {
     items.push({ icon: "⏳", text: `<b>${esc(L.teamName(state, ds.next.teamId))}</b> has been up for ${esc(timeAgo(ph.turnSince).replace(/ ago$/, ""))}.`, btn: "Pick for them", act: `data-act="adfocus" data-key="draft"` });
@@ -1008,6 +1015,7 @@ const ACTIONS = {
   feed: () => showSheet("League activity", `<div class="card flush" style="border:0;background:none">${(state.feed || []).slice().sort((a, b) => b.at - a.at).map(feedItem).join("")}</div>`),
   team: el => { const id = Number(el.dataset.team); if (myTeams().includes(id) && !el.closest(".sheet")) { ui.team = id; goTab("team"); } else showTeamSheet(id); },
   myteam: el => { ui.team = Number(el.dataset.team); renderAll(true); },
+  backin: el => answerInOut(Number(el.dataset.team), "in").then(ok => ok && showToast("You're in! 🏁", "success")),
   lastrace: el => { ui.round = Number(el.dataset.round); goTab("results"); },
   rider: el => showRiderSheet(Number(el.dataset.rider)),
   sheetback: () => sheetBack(),
@@ -1315,6 +1323,8 @@ async function joinLeague(name, addedBy) {
   const res = await commit("join", cur => {
     if (!L.phase(cur, Date.now()).joinOpen && !admin) fail("Joining is closed while the season is on — it reopens after the last race.");
     if (cur.teams.some(t => L.normName(t.name) === L.normName(name))) fail(`${name} is already in the league.`);
+    const back = (cur.sittingOut || []).find(t => L.normName(t.name) === L.normName(name));
+    if (back) { L.setInOut(cur, back.id, "in"); pushFeed(cur, "👋", `${back.name} is back in!`); return back.id; }
     const id = cur.teams.reduce((m, t) => Math.max(m, Number(t.id) || 0), 0) + 1;
     cur.teams.push({ id, name });
     if (!cur.draftOrder.map(Number).includes(id)) cur.draftOrder.push(id);
@@ -1408,7 +1418,7 @@ let appReady = false;
 // ─── Accounts ───────────────────────────────────────────────────────────────
 function accountsMap(){ return remoteAccounts || state.accounts || {}; }
 function allAccounts(){ return FSMXCore.accountsList({ accounts: accountsMap() }); }
-function gateTeams(){ return (remoteTeams && remoteTeams.length ? remoteTeams : state.teams) || []; }
+function gateTeams(){ return ((remoteTeams && remoteTeams.length ? remoteTeams : state.teams) || []).concat(state.sittingOut || []); }
 function getSession(){ try { return JSON.parse(localStorage.getItem(SESSION_KEY) || "null"); } catch(e){ return null; } }
 function setSession(accountId){
   const copy = accountsMap()[accountId] || null;
@@ -2494,6 +2504,7 @@ function renderTodoSheet(){
       closeSheet("todoSheet");
       if(t.kind === "draft-turn") routeTo({ go: "pick", team: t.teamId });
       else if(t.kind === "rider-out") routeTo({ go: "sub", team: t.teamId, rider: t.riderId });
+      else if(t.kind === "rollcall") { inOutDismissed = false; maybeShowInOut(true); }
     };
   });
 }
@@ -2612,8 +2623,80 @@ function handleDeepLink(href){
 //   pick → Draft, on the rider list (or the board if it's no longer your turn)
 //   sub  → the "pick a sub" screen for that rider (old "swap" links too)
 //   results / admin (+round) → that round; team → that team's card
+// ─── "Are you in?" (full screen, after the season-end notification) ────────
+let inOutDismissed = false, inOutStep = null;
+function inOutPending() {
+  const acct = myAccount();
+  if (!acct || !synced) return [];
+  return FSMXCore.rollcallFor(Object.assign({}, state, { accounts: accountsMap() }), acct);
+}
+function maybeShowInOut(force) {
+  const host = document.getElementById("inOut");
+  if (!host) return;
+  if (inOutStep && inOutStep.view === "remind") return paintInOut();
+  const pend = inOutPending();
+  if (!pend.length || gateVisible() || (inOutDismissed && !force)) { if (!inOutStep) host.classList.remove("show"); return; }
+  inOutStep = { view: "ask", team: pend[0] };
+  paintInOut();
+}
+function paintInOut() {
+  const host = document.getElementById("inOut");
+  const st = inOutStep;
+  if (!st) { host.classList.remove("show"); return; }
+  const title = L.seasonTitle(state), first = L.schedule(state)[0];
+  if (st.view === "remind") {
+    host.innerHTML = `<div class="gate-wrap"><div class="io-emoji">👋</div>
+      <div class="gate-title">No problem</div>
+      <div class="gate-sub">You're sitting out ${esc(title)}, so we've turned your notifications off. Want a heads-up when the next season starts up?</div>
+      <button class="gate-big-btn in" data-io="remind-yes">Yes, remind me</button>
+      <button class="gate-big-btn gate-btn-secondary" data-io="remind-no">No thanks</button></div>`;
+  } else {
+    const t = st.team;
+    host.innerHTML = `<div class="gate-wrap"><div class="io-av">${avatar(t.teamId, t.name, "lg")}</div>
+      <div class="gate-title">${t.kid ? `Is ${esc(t.name)} in for ${esc(title)}?` : `Are you in for ${esc(title)}?`}</div>
+      <div class="gate-sub">${first ? `First gate drop: <b>${esc(first.name)}</b>, ${esc(fmtWhen(first.startsAt))}.` : ""} Same league, same rules — Jaren starts the draft before the first race.</div>
+      <button class="gate-big-btn in" data-io="in">${t.kid ? `Yes, ${esc(t.name)}'s in` : "I'm in"}</button>
+      <button class="gate-big-btn gate-btn-secondary" data-io="out">No thanks</button></div>`;
+  }
+  host.classList.add("show");
+  host.querySelectorAll("[data-io]").forEach(b => b.onclick = () => onInOut(b.dataset.io, b));
+}
+async function answerInOut(teamId, answer) {
+  const r = await commit("in-out", cur => {
+    if (!L.phase(cur, Date.now()).joinOpen) fail("The draft has already started.");
+    L.setInOut(cur, teamId, answer);
+  });
+  if (!r.ok) return false;
+  state = normalize(state); L.setInOut(state, teamId, answer);
+  const acct = myAccount();
+  if (answer === "in" && acct && acct.muted) { acct.muted = false; delete acct.remindNext; await saveAccount(acct); }
+  renderAll(true);
+  return true;
+}
+async function onInOut(what, btn) {
+  const acct = myAccount();
+  if (btn) btn.disabled = true;
+  if (what === "remind-yes" || what === "remind-no") {
+    acct.muted = true; acct.remindNext = what === "remind-yes";
+    await saveAccount(acct);
+    inOutStep = null; paintInOut();
+    showToast(what === "remind-yes" ? "Got it — we'll ask you next season." : "Got it. You can always rejoin from Home.", "success");
+    return;
+  }
+  const t = inOutStep.team;
+  if (!(await answerInOut(t.teamId, what))) { if (btn) btn.disabled = false; return; }
+  const next = inOutPending().filter(x => x.teamId !== t.teamId)[0];
+  if (next) { inOutStep = { view: "ask", team: next }; paintInOut(); return; }
+  // Done. Everyone this account looks after is out (and it isn't Jaren) → notifications off + ask about next time.
+  const stillIn = myTeamIds().some(id => teamById(id));
+  if (!stillIn && !isAdmin()) { inOutStep = { view: "remind" }; paintInOut(); return; }
+  inOutStep = null; paintInOut();
+  showToast(what === "in" ? "You're in! 🏁" : `Got it — ${t.name} is sitting this one out.`, "success");
+}
+
 function routeTo(r, tries){
   const go = r.go || "home";
+  if(go === "rollcall"){ goTab("home"); inOutDismissed = false; setTimeout(() => maybeShowInOut(true), 300); return; }
   // Opened from a notification before the league has loaded? Wait for it (up to ~6s).
   if((go === "sub" || go === "swap" || go === "pick") && !synced && (tries || 0) < 30){ setTimeout(() => routeTo(r, (tries || 0) + 1), 200); return; }
   if(document.querySelector(".sheet.show")) document.querySelectorAll(".sheet.show").forEach(sh => closeSheet(sh.id));

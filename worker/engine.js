@@ -237,6 +237,12 @@ async function runEngine(env, state, now, opts = {}) {
 
   // 2) Draft ──────────────────────────────────────────────────────────────
   let ph = L.phase(state, now);
+  // A couple of days after a season ends: ask everyone "in or out?" (the app
+  // shows it full-screen; notify-core sends the push).
+  if (L.rollcallDue(state, now)) {
+    L.openRollcall(state, now);
+    note("🙋", `Who's in for ${L.seasonTitle(state)}? Everyone's been asked — you stay in unless you say no thanks.`, { kind: "rollcall", notify: "none" });
+  }
   // The draft is started by hand (Admin → Draft). A week before round 1, if it
   // hasn't been, Jaren gets one reminder.
   const first = L.firstRaceAt(state);
