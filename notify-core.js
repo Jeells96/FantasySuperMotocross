@@ -341,7 +341,8 @@
         if (!follows.includes(Number(n.riderId)) || now - Number(n.at) > DAY) return;
         const r = (state.riders || []).find(x => x.id === Number(n.riderId));
         if (!r) return;
-        alerts.push({ accountId: acct.id, key: `news:${n.id}`, kind: "rider-news", title: `📰 ${r.name}`, body: n.count > 1 ? `${n.count} new stories. Tap to see his card.` : "New story. Tap to see his card.", url: `./?go=rider&rider=${r.id}`, tag: `news-${r.id}`, badge });
+        const full = prefs.spoilers === "full" && n.title;
+        alerts.push({ accountId: acct.id, key: `news:${n.id}`, kind: "rider-news", title: `📰 ${r.name}`, body: full ? `${n.title}${n.count > 1 ? ` (+${n.count - 1} more)` : ""}` : n.count > 1 ? `${n.count} new stories. Tap to see his card.` : "New story. Tap to see his card.", url: `./?go=rider&rider=${r.id}`, tag: `news-${r.id}`, badge });
       });
 
       const LC = root.LeagueCore;
@@ -368,15 +369,45 @@
           kind: "results",
           title: `🏁 ${shortRoundName(state, last.round)} is scored`,
           round: Number(last.round),
-          // Spoiler-free on purpose: no points, places or names (people watch races later).
-          body: "Results are in. Tap when you're ready to see how everyone did.",
+          // Spoiler-free unless they asked for the details (people watch races later).
+          body: prefs.spoilers === "full" ? resultsDetail(state, last, teamsForAccount(acct)) : "Results are in. Tap when you're ready to see how everyone did.",
           url: `./?go=results&round=${last.round}`,
           tag: "results",
           badge
         });
       }
     });
-    return alerts;
+    // Categories each person turned off in the bell's notification settings.
+    return alerts.filter(a => {
+      const acct = accountById(state, a.accountId);
+      const p = (acct && acct.prefs) || {};
+      const cat = alertCategory(a);
+      return !cat || p[cat] !== false;
+    });
+  }
+  function alertCategory(a) {
+    const k = String(a.kind || "");
+    if (/^draft-|feed-draft/.test(k)) return "draft";
+    if (k === "rider-out") return "subs";
+    if (k === "results" || k === "feed-scored") return "results";
+    if (k === "race-day" || k === "feed-wildcard") return "raceday";
+    if (k === "rider-news") return "news";
+    if (k === "rollcall" || k === "feed-season" || k === "feed-rollcall") return "season";
+    if (k === "feed-admin" || /^Admin/.test(a.title || "")) return "admin";
+    return "";
+  }
+  // "Spoilers OK" recap: their team(s)' points and place, the round winner, overall.
+  function resultsDetail(state, rr, mine) {
+    const pts = rr.teamPoints || {};
+    const order = (state.teams || []).map(t => ({ id: t.id, name: t.name, p: Number(pts[t.id] || 0) })).sort((a, b) => b.p - a.p);
+    const table = standingsTable(state);
+    const top = order[0];
+    const lines = (mine || []).map(id => {
+      const i = order.findIndex(x => x.id === id), o = table.find(x => x.teamId === id);
+      if (i < 0) return "";
+      return `${(mine || []).length > 1 ? teamName(state, id) : "You"}: ${order[i].p} pts (${ordinal(i + 1)})${o ? ` · ${ordinal(o.rank)} overall` : ""}`;
+    }).filter(Boolean);
+    return `${lines.join(". ")}${lines.length ? ". " : ""}${top ? `Top: ${top.name} ${top.p}.` : ""}`.trim();
   }
 
   const api = {
@@ -385,7 +416,7 @@
     teamName, riderName, shortRoundName, seasonKey,
     draftStatus, pickLabel, standbyChain, teamSlots,
     scoredRounds, latestScoredRound, standingsTable, ordinal,
-    todosForTeam, todosForAccount, rollcallFor, describeTodo, computeAlerts
+    todosForTeam, todosForAccount, rollcallFor, describeTodo, computeAlerts, alertCategory, resultsDetail
   };
   root.FSMXCore = api;
   if (typeof module === "object" && module.exports) module.exports = api;

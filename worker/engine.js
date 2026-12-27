@@ -288,15 +288,15 @@ async function newsWatch(env, state, now, max = 3) {
     const first = !seen[r.id];
     const fresh = first ? [] : items.slice(0, 12).filter(n => !known.has(n.url)).slice(0, 4);
     const re = riderNameRe(r.name);
-    let real = 0;
+    let real = 0, title = "";
     for (const n of fresh) {
-      if (re && re.test(foldName(n.title))) { real++; continue; }
+      if (re && re.test(foldName(n.title))) { real++; title = title || n.title; continue; }
       const html = await getText(n.url, 10000).catch(() => "");
-      if (re && mentionSnippet(html, re)) real++;
+      if (re && mentionSnippet(html, re)) { real++; title = title || n.title; }
     }
     seen[r.id] = { at: now, urls: items.slice(0, 15).map(n => n.url) };
     if (real) {
-      state.newsAlerts.push({ id: `${r.id}-${now.toString(36)}`, riderId: r.id, at: now, count: real });
+      state.newsAlerts.push({ id: `${r.id}-${now.toString(36)}`, riderId: r.id, at: now, count: real, title });
       await env.SUBS.delete(`rnews5:${slug}`).catch(() => {}); // card shows it right away
     }
   }

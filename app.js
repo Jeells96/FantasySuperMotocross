@@ -281,6 +281,7 @@ function applyZoom() { document.documentElement.style.setProperty("--zoom", text
 applyZoom();
 function goTab(name, opts) {
   if (name === "admin" && !isAdmin()) name = "home";
+  if (name === "admin" && (!engineStatus || Date.now() - (engineStatus.fetchedAt || 0) > 5 * 60000)) refreshEngineStatus();
   // A sheet is still unwinding its history entries — wait for that first.
   if (skipPop) { setTimeout(() => goTab(name, opts), 60); return; }
   if (!(opts && opts.fromPop) && name !== tab) { try { history.pushState({ tab: name }, ""); } catch (e) {} }
@@ -424,6 +425,7 @@ function renderHome() {
   if (lv) out.push(liveCard(lv));
   else if (L.scoredRounds(state).length) out.push(myTilesCard());
   if (ph.phase === "draft") out.push(draftPulseCard(ph));
+  if ((ph.phase === "signup" || ph.phase === "setup") && !(state.draftPicks || []).length && !L.draftStatus(state).open) out.push(`<div class="card share-card"><div class="grow"><div class="card-title" style="font-size:18px">Get the family in</div><div class="row-sub wrap">Send the app link before the draft.</div></div><button class="btn primary" data-act="share">Share app link</button></div>`);
   if (!lv && state.teams.length) out.push(standingsCard());
   if (L.scoredRounds(state).length) out.push(lastRaceCard());
   if ((state.feed || []).length) out.push(feedCard(5));
@@ -605,7 +607,7 @@ function whosInCard(ph) {
     <div class="chips">${ins.map(t => `<button class="chip in" data-act="team" data-team="${t.id}">✓ ${esc(t.name)}</button>`).join("") || `<span class="muted small">Nobody yet.</span>`}</div>
     ${waiting.length ? `<div class="sub-head">Waiting on</div><div class="wait-list">${waiting.map(t => `<div class="wait-row"><b>${esc(t.name)}</b><span class="muted small">${why(t)}</span></div>`).join("")}</div>` : ""}
     ${out.length ? `<div class="sub-head">Sitting out</div><div class="row-sub wrap">${out.map(t => esc(t.name)).join(", ")}</div>` : ""}
-    <div class="hero-row">${ph.joinOpen ? mine.map(t => `<button class="btn sm primary" data-act="backin" data-team="${t.id}">${isMe(t.id) ? "I'm in" : `${esc(t.name)}'s in`}</button>`).join("") : ""}<button class="btn sm" data-act="share">Share app link</button></div></div></details>`;
+    <div class="hero-row">${ph.joinOpen ? mine.map(t => `<button class="btn sm primary" data-act="backin" data-team="${t.id}">${isMe(t.id) ? "I'm in" : `${esc(t.name)}'s in`}</button>`).join("") : ""}</div></div></details>`;
 }
 
 // Your numbers at a glance (once races are scored).
@@ -1345,7 +1347,7 @@ function needsYouCard(ph, ds, es) {
   if (es && es.status && es.status.engine && es.status.engine.error && now - Number(es.status.at) < 6 * 3600000) {
     items.push({ icon: "⚠️", text: `The last automatic check hit a problem: ${esc(String(es.status.engine.error).slice(0, 140))}. It tries again every hour.`, btn: "Run now", act: `data-act="runbot"` });
   }
-  if (es && es.status && now - Number(es.status.at) > 3 * 3600000) {
+  if (es && es.status && es.fetchedAt && now - es.fetchedAt < 10 * 60000 && Number(es.fetchedAt) - Number(es.status.at) > 3 * 3600000) {
     items.push({ icon: "⚙", text: `The last automatic check was ${esc(timeAgo(es.status.at))}.`, btn: "Run now", act: `data-act="runbot"` });
   }
   if (es && es.status && es.status.engine && es.status.engine.error) {
@@ -1378,8 +1380,9 @@ async function workerCall(path, body) {
   return r.json().catch(() => ({}));
 }
 function refreshEngineStatus() {
-  workerCall("/engine-status").then(r => { engineStatus = r; if (tab === "admin") renderAll(); }).catch(() => {});
+  workerCall("/engine-status").then(r => { engineStatus = Object.assign({}, r, { fetchedAt: Date.now() }); if (tab === "admin") renderAll(); }).catch(() => {});
 }
+document.addEventListener("visibilitychange", () => { if (!document.hidden && isAdmin() && (!engineStatus || Date.now() - (engineStatus.fetchedAt || 0) > 5 * 60000)) refreshEngineStatus(); });
 
 // ─── After render: wire inputs that need live typing ───────────────────────
 function afterRender(name, page) {
@@ -2962,6 +2965,26 @@ function renderBell(){
   if(document.getElementById("todoSheet")?.classList.contains("show")) renderTodoSheet();
 }
 
+// Per-person notification settings (in the 🔔 sheet). Everything starts on
+// and spoiler-free.
+const NOTIF_CATS = [
+  ["draft", "Draft", "Your turn to pick, the draft opening and finishing"],
+  ["subs", "Rider out", "One of your riders missed a race and needs a sub"],
+  ["results", "Results recap", "After each round is scored"],
+  ["raceday", "Race day", "Reminder the day of a race, with the wildcard"],
+  ["season", "Season", "New season, \"are you in?\""],
+  ["news", "Rider news", "New stories about riders you follow (🔔 on a rider card)"]
+];
+function notifSettingsHtml(acct){
+  const p = acct.prefs || {};
+  const cats = NOTIF_CATS.concat(FSMXCore.isAdminAccount(acct) ? [["admin", "Admin alerts", "Results not posted, draft reminders, pool changes"]] : []);
+  return `<details class="notif-settings" ${ui.openDetails && ui.openDetails.has("notifset") ? "open" : ""} data-key="notifset"><summary class="sheet-section-head"><span>Notification settings</span><span class="muted">›</span></summary>
+    ${cats.map(([k, name, sub]) => `<label class="acct-row acct-toggle"><span><b>${name}</b><div class="muted small">${sub}</div></span><input type="checkbox" data-npref="${k}" ${p[k] !== false ? "checked" : ""}></label>`).join("")}
+    <div class="acct-label" style="margin-top:12px">Spoilers in notifications</div>
+    <div class="seg"><button class="${p.spoilers !== "full" ? "on" : ""}" data-npref="spoilers" data-v="safe">No spoilers</button><button class="${p.spoilers === "full" ? "on" : ""}" data-npref="spoilers" data-v="full">Show what happened</button></div>
+    <div class="muted small" style="margin-top:6px">${p.spoilers === "full" ? "Recaps say your points, your place and who won the round. Rider news shows the headline." : "Recaps just say results are in. Rider news doesn't show the headline."}</div>
+  </details>`;
+}
 function renderTodoSheet(){
   const body = document.getElementById("todoSheetBody");
   const todos = myTodos();
@@ -3000,7 +3023,17 @@ function renderTodoSheet(){
     </div>`).join("");
   }
   if(acct && hasBrowserPass()) html += `<div class="muted small" style="margin-top:10px;">This browser tab doesn't get push alerts. Your installed app does.</div>`;
+  if(acct) html += notifSettingsHtml(acct);
   body.innerHTML = html;
+  body.querySelectorAll("details[data-key]").forEach(d => d.addEventListener("toggle", () => { d.open ? ui.openDetails.add(d.dataset.key) : ui.openDetails.delete(d.dataset.key); }));
+  body.querySelectorAll("[data-npref]").forEach(el => {
+    el.onchange = el.onclick = (e) => {
+      if(el.tagName === "BUTTON"){ acct.prefs = Object.assign({}, acct.prefs || {}, { spoilers: el.dataset.v }); }
+      else if(e.type === "change"){ acct.prefs = Object.assign({}, acct.prefs || {}, { [el.dataset.npref]: el.checked }); }
+      else return;
+      saveAccount(acct); renderTodoSheet();
+    };
+  });
   const clr = document.getElementById("clearInboxBtn");
   if(clr) clr.onclick = () => clearInbox();
   body.querySelectorAll("[data-notif]").forEach(el => {
@@ -3044,7 +3077,7 @@ function renderAccountSheet(){
     <div class="acct-section">
       <div class="acct-label">Kids' teams I run</div>
       ${(acct.kidTeamIds || []).map(id => `<div class="acct-row"><span>${escHtml(teamById(id)?.name || "Team " + id)}${coParents(id).length ? ` <span class="muted small">with ${escHtml(coParents(id).join(" & "))}</span>` : ""}</span><button class="btn sm" data-acct="remove-kid" data-id="${id}">Remove</button></div>`).join("") || `<div class="muted small">None.</div>`}
-      ${kidOptions.length ? `<div class="acct-row" style="gap:8px;"><select id="addKidSelect" class="input" style="flex:1;">${kidOptions.map(t => `<option value="${t.id}">${escHtml(t.name)}${coParents(t.id).length ? ` (also run by ${escHtml(coParents(t.id).join(" & "))})` : ""}</option>`).join("")}</select><button class="btn green sm" data-acct="add-kid">+ Add</button></div>` : ""}
+      ${kidOptions.length ? `<div class="acct-row" style="gap:8px;"><select id="addKidSelect" class="input" style="flex:1;"><option value="" selected disabled>Choose a team…</option>${kidOptions.map(t => `<option value="${t.id}">${escHtml(t.name)}${coParents(t.id).length ? ` (also run by ${escHtml(coParents(t.id).join(" & "))})` : ""}</option>`).join("")}</select><button class="btn green sm" data-acct="add-kid">+ Add</button></div>` : ""}
       ${L.phase(state, Date.now()).joinOpen ? `<button class="btn sm" style="margin-top:6px" data-acct="new-kid">➕ Add a kid who isn't in the league</button>` : ""}
     </div>
 
@@ -3056,8 +3089,7 @@ function renderAccountSheet(){
     <div class="acct-section">
       <div class="acct-label">Notifications</div>
       <div class="acct-row"><span>${perm === "granted" ? "🔔 On for this device" : perm === "denied" ? "🔕 Blocked on this device" : perm === "unsupported" ? "Not supported here" : "Off"}</span>${perm === "granted" ? `<button class="btn sm" data-acct="test">Send test</button>` : ""}</div>
-      <label class="acct-row acct-toggle"><span>Results recaps after each round</span><input type="checkbox" id="prefResults" ${prefs.results !== false ? "checked" : ""}></label>
-      <div class="muted small">Your pick, injured riders and new-season alerts are always on.</div>
+      <div class="muted small">Choose which alerts you get (and spoilers) in the 🔔.</div>
     </div>
 
     <div class="acct-section">
@@ -3068,8 +3100,6 @@ function renderAccountSheet(){
     </div>
   `;
   body.querySelectorAll("[data-acct]").forEach(el => { el.onclick = () => onAccountAction(el.dataset.acct, el); });
-  const pr = document.getElementById("prefResults");
-  if(pr) pr.onchange = () => { acct.prefs = Object.assign({}, acct.prefs || {}, { results: pr.checked }); saveAccount(acct); };
 }
 
 function onAccountAction(action, el){
