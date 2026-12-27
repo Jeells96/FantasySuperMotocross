@@ -7746,6 +7746,7 @@ const DOTS_V = `<b class="gk">⋮</b>`;
 const DOTS_H = `<b class="gk">•••</b>`;
 const MENU_ICON = `<b class="gk">☰</b>`;
 const k = (t) => `<b class="gk">${t}</b>`;
+const CHEVRON_ICON = `<svg class="gi" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
 function stepsHtml(steps){
   return `<ol class="gate-steps">${steps.map((s, i) => `<li class="gate-step"><span class="gate-step-num">${i + 1}</span><div>${s}</div></li>`).join("")}</ol>`;
@@ -7783,6 +7784,22 @@ function installInstructions(p){
         ]
       };
     }
+    // iOS 26 Safari (its UA still says iOS 18, but Safari reports Version/26):
+    // Share lives behind ••• / ☰, and the new share sheet hides
+    // "Add to Home Screen" behind "View More".
+    if(p.browser === "safari" && (p.safariVersion >= 26 || p.iosVersion >= 26)){
+      return {
+        heading: `Add Fantasy SMX to your Home Screen`,
+        intro: `Takes 15 seconds. ${p.ipad ? "iPads" : "iPhones"} only send notifications to apps on the Home Screen.`,
+        steps: [
+          `Tap ${DOTS_H} next to the address bar, then tap <b>Share</b> ${k(SHARE_ICON)}.<div class="gate-tip">Address bar at the top? Tap ${MENU_ICON} on its left side instead. Don't see the bar? Scroll up a little.</div>`,
+          `In the row of round buttons at the bottom, tap <b>View More</b> ${k(CHEVRON_ICON)}.<div class="gate-tip">It's the last button, after Copy, Add to Bookmarks and Add to Reading List.</div>`,
+          `Scroll down and tap <b>Add to Home Screen</b> ${k(ADD_ICON)}.`,
+          `Keep <b>Open as Web App</b> switched on, then tap <b>Add</b>.`,
+          openFromHome
+        ]
+      };
+    }
     if(p.browser === "safari"){
       const shareWhere = p.ipad ? "at the top right of the address bar" : "in the toolbar at the bottom of the screen";
       return {
@@ -7790,8 +7807,8 @@ function installInstructions(p){
         intro: `Takes 15 seconds. ${p.ipad ? "iPads" : "iPhones"} only send notifications to apps on the Home Screen.`,
         arrow: !p.ipad,
         steps: [
-          `Tap the <b>Share</b> button ${k(SHARE_ICON)} ${shareWhere}.<div class="gate-tip">On iOS 26, tap ${DOTS_H} first, then <b>Share</b>. Don't see the toolbar? Tap the address bar once or scroll up a little.</div>`,
-          `Scroll down and tap <b>Add to Home Screen</b> ${k(ADD_ICON)}.<div class="gate-tip">Not listed? Tap <b>View More</b> or <b>Edit Actions…</b> at the bottom of the list.</div>`,
+          `Tap the <b>Share</b> button ${k(SHARE_ICON)} ${shareWhere}.<div class="gate-tip">Don't see it? Tap ${DOTS_H} or ${MENU_ICON} next to the address bar, then <b>Share</b>. No toolbar at all? Scroll up a little.</div>`,
+          `Scroll down and tap <b>Add to Home Screen</b> ${k(ADD_ICON)}.<div class="gate-tip">Only see round buttons like Copy and Add to Bookmarks? Tap <b>View More</b> ${k(CHEVRON_ICON)} first. Still missing? Tap <b>Edit Actions…</b> at the bottom and add it.</div>`,
           `Keep <b>Open as Web App</b> switched on, then tap <b>Add</b>.`,
           openFromHome
         ]
@@ -7810,7 +7827,7 @@ function installInstructions(p){
       intro: `${p.ipad ? "iPads" : "iPhones"} only send notifications to apps on the Home Screen.`,
       steps: [
         viaMenu || `Easiest: open this page in <b>Safari</b>. ${copyLink}`,
-        `Scroll down and tap <b>Add to Home Screen</b> ${k(ADD_ICON)} <span class="gate-tip-inline">(try <b>More</b> if you don't see it)</span>.`,
+        `Scroll down and tap <b>Add to Home Screen</b> ${k(ADD_ICON)}.<div class="gate-tip">Don't see it? Tap <b>View More</b> ${k(CHEVRON_ICON)} or <b>More</b> first.</div>`,
         `Keep <b>Open as Web App</b> on if you see it, then tap <b>Add</b>.`,
         openFromHome,
         `Stuck? ${copyLink} — paste it into <b>Safari</b> and follow the Safari steps.`
