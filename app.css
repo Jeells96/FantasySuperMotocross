@@ -484,3 +484,6 @@ body { background: var(--bg); background-image: none; }
 .news-row:first-child { border-top: 0; }
 .news-row img { flex: none; width: 96px; height: 64px; object-fit: cover; border-radius: 6px; background: #1c2430; }
 .news-title { font-weight: 700; font-size: 14px; line-height: 1.3; }
+.career-chips { margin: 2px 0 8px; gap: 6px; }
+.career-chips .chip { cursor: pointer; }
+.season-row .row-sub { white-space: normal; overflow: visible; text-overflow: clip; }

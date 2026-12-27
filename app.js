@@ -240,7 +240,12 @@ function paintSheet(keepScroll) {
   const card = document.querySelector("#sheet .sheet-card");
   const y = card.scrollTop;
   document.getElementById("sheetTitle").innerHTML = (sheetStack.length > 1 ? `<button class="sheet-back" data-act="sheetback" aria-label="Back">‹</button>` : "") + top.title;
-  document.getElementById("sheetBody").innerHTML = typeof top.content === "function" ? top.content() : top.content;
+  const html = typeof top.content === "function" ? top.content() : top.content;
+  // Background refreshes: leave the card alone unless something on it changed
+  // (redrawing it would reload images and reset open sections).
+  if (keepScroll && top.painted === html && document.getElementById("sheetBody").childElementCount) return;
+  top.painted = html;
+  document.getElementById("sheetBody").innerHTML = html;
   card.scrollTop = keepScroll ? y : 0;
 }
 function sheetBack() {
@@ -801,26 +806,51 @@ const riderInfoCache = {};
 function riderInfo(name) {
   const c = riderInfoCache[name];
   if (c && (c.data || c.loading)) return c.data || null;
+  try {
+    const saved = JSON.parse(localStorage.getItem(`fsmx_ri_${name}`) || "null");
+    if (saved && Date.now() - saved.at < 12 * 3600000) { riderInfoCache[name] = { data: saved.data }; return saved.data; }
+  } catch (e) {}
   riderInfoCache[name] = { loading: true };
-  fetch(`${PUSH_API}/career?name=${encodeURIComponent(name)}`).then(r => r.json()).then(d => { riderInfoCache[name] = { data: d }; })
-    .catch(() => { riderInfoCache[name] = { data: { seasons: [], news: [], failed: true } }; })
-    .finally(() => { const t = document.getElementById("sheetBody"); if (t && t.querySelector(`[data-rinfo="${CSS.escape(name)}"]`)) paintSheet(true); });
+  fetch(`${PUSH_API}/career?name=${encodeURIComponent(name)}`).then(r => r.json()).then(d => {
+    riderInfoCache[name] = { data: d };
+    try { localStorage.setItem(`fsmx_ri_${name}`, JSON.stringify({ at: Date.now(), data: d })); } catch (e) {}
+  }).catch(() => { riderInfoCache[name] = { data: { seasons: [], news: [], failed: true } }; })
+    .finally(() => refreshRiderPanes(name));
   return null;
+}
+// Fill in just the stats/news parts of an open rider card (no full redraw).
+function refreshRiderPanes(name) {
+  const host = document.querySelector(`#sheetBody [data-rinfo="${CSS.escape(name)}"]`);
+  if (!host) return;
+  const r = (state.riders || []).find(x => x.name === name) || { name };
+  const c = document.getElementById("rcareer"), n = document.getElementById("rnews");
+  if (c) c.innerHTML = careerHtml(r);
+  if (n) n.innerHTML = newsHtml(r);
+  const top = sheetStack[sheetStack.length - 1];
+  if (top && typeof top.content === "function") top.painted = top.content();
+}
+// Past seasons: only the kind of season we're in, unless toggled on.
+const SERIES_KEY = { sx: "Supercross", mx: "Motocross", smx: "SuperMotocross" };
+function careerFilter() {
+  if (!ui.careerSeries) ui.careerSeries = new Set([SERIES_KEY[(state.season && state.season.series) || "sx"] || "Supercross"]);
+  return ui.careerSeries;
 }
 const SERIES_SHORT = { "Supercross": "SX", "Motocross": "MX", "SuperMotocross": "SMX" };
 function careerHtml(r) {
   const info = riderInfo(r.name);
-  if (!info) return `<div class="muted small" style="padding:8px 0">Loading past seasons…</div>`;
-  const rows = (info.seasons || []).filter(s => ui.careerAll || SERIES_SHORT[s.series]);
-  if (!rows.length) return `<div class="muted small" style="padding:8px 0">${info.failed ? "Couldn't load past seasons." : "No past seasons found."}</div>`;
+  const on = careerFilter();
+  const chips = `<div class="chips career-chips">${["Supercross", "Motocross", "SuperMotocross", "Other"].map(k => `<button class="chip ${on.has(k) ? "accent" : ""}" data-act="cseries" data-v="${k}">${k === "Other" ? "Other" : SERIES_SHORT[k]}</button>`).join("")}</div>`;
+  if (!info) return chips + `<div class="muted small" style="padding:8px 0">Loading past seasons…</div>`;
+  const rows = (info.seasons || []).filter(s => on.has(SERIES_SHORT[s.series] ? s.series : "Other"));
+  if (!rows.length) return chips + `<div class="muted small" style="padding:8px 0">${info.failed ? "Couldn't load past seasons." : (info.seasons || []).length ? "None for the selected series." : "No past seasons found."}</div>`;
   const shown = ui.careerAll ? rows : rows.slice(0, 8);
-  return shown.map(s => `<details class="season-row"><summary>
+  return chips + shown.map(s => `<details class="season-row"><summary>
       <span class="sr-year">${s.year}</span>
       <div class="row-main"><div class="row-title"><span class="t">${esc(SERIES_SHORT[s.series] ? `${SERIES_SHORT[s.series]} ${s.cls.replace(/(SMX|SX)(?=\s|$)/, "").trim()}` : `${s.series} ${s.cls}`)}</span></div>
       <div class="row-sub">${s.starts ? `${s.starts} races${s.wins ? ` · ${s.wins} win${s.wins > 1 ? "s" : ""}` : ""}${s.podiums ? ` · ${s.podiums} podium${s.podiums > 1 ? "s" : ""}` : ""} · best P${s.best} · avg P${s.avg}` : `${s.pts} pts`}</div></div>
       <div class="row-end"><div class="num sm">${s.pos ? ordinal(s.pos) : "–"}</div><div class="delta">${s.pts} pts</div></div></summary>
       ${(s.races || []).length ? `<div class="sr-races">${s.races.map(x => `<div><span class="sr-p">${x.p ? "P" + x.p : "–"}</span>${esc(x.name)}<span class="muted"> · ${esc(x.date.replace(/,? \d{4}$/, ""))}</span></div>`).join("")}</div>` : ""}</details>`).join("")
-    + (rows.length > 8 || !ui.careerAll ? `<button class="btn sm more-btn" style="margin:8px 0;width:100%" data-act="careerall">${ui.careerAll ? "Show fewer" : "All seasons & series"}</button>` : "");
+    + (rows.length > 8 ? `<button class="btn sm more-btn" style="margin:8px 0;width:100%" data-act="careerall">${ui.careerAll ? "Show fewer" : `Show all ${rows.length}`}</button>` : "");
 }
 function newsHtml(r) {
   const info = riderInfo(r.name);
@@ -1358,8 +1388,22 @@ const ACTIONS = {
     workerCall("/photo", { riderId: id, remove: true }).catch(() => {});
     commit("rider-photo", cur => { const r = cur.riders.find(x => x.id === id); if (r) { r.photo = ""; delete r.photoManual; r.photoAt = 0; } });
   },
-  rtab: el => { ui.riderTab = el.dataset.v; paintSheet(true); },
-  careerall: () => { ui.careerAll = !ui.careerAll; paintSheet(true); },
+  rtab: el => {
+    ui.riderTab = el.dataset.v;
+    const body = document.getElementById("sheetBody");
+    body.querySelectorAll('[data-act="rtab"]').forEach(b => b.classList.toggle("on", b.dataset.v === ui.riderTab));
+    body.querySelector(".rpane-stats")?.classList.toggle("hidden", ui.riderTab === "news");
+    body.querySelector(".rpane-news")?.classList.toggle("hidden", ui.riderTab !== "news");
+    const top = sheetStack[sheetStack.length - 1];
+    if (top && typeof top.content === "function") top.painted = top.content();
+  },
+  careerall: () => { ui.careerAll = !ui.careerAll; const h = document.querySelector("#sheetBody [data-rinfo]"); if (h) refreshRiderPanes(h.dataset.rinfo); },
+  cseries: el => {
+    const f = careerFilter(), k = el.dataset.v;
+    if (f.has(k)) f.delete(k); else f.add(k);
+    ui.careerAll = false;
+    const h = document.querySelector("#sheetBody [data-rinfo]"); if (h) refreshRiderPanes(h.dataset.rinfo);
+  },
   savesettings: () => {
     const nums = sel => [...document.querySelectorAll(sel)].map(i => Number(i.value) || 0);
     const pts = nums("#adPts label:not(:last-child) input");
@@ -1551,7 +1595,7 @@ function showRiderSheet(riderId) {
   const finishes = scored.map(rr => Number((rr.positions || {})[riderId] || 0));
   const raced = finishes.filter(Boolean);
   const avg = raced.length ? (raced.reduce((x, y) => x + y, 0) / raced.length).toFixed(1) : "–";
-  ui.riderTab = "stats"; ui.careerAll = false;
+  ui.riderTab = "stats"; ui.careerAll = false; ui.careerSeries = null;
   showSheet(esc(r.name), () => {
     const rr = (state.riders || []).find(x => Number(x.id) === riderId) || r;
     const tabs = `<div class="seg" style="margin-bottom:12px"><button class="${ui.riderTab !== "news" ? "on" : ""}" data-act="rtab" data-v="stats">Stats</button><button class="${ui.riderTab === "news" ? "on" : ""}" data-act="rtab" data-v="news">News</button></div>`;
@@ -1559,7 +1603,8 @@ function showRiderSheet(riderId) {
     return `<div data-rinfo="${esc(r.name)}"></div>
     <div class="rider-hero">${riderPic(riderId, 96)}<div><div class="rider-hero-name">${esc(r.name)}</div>${r.rank ? `<div class="row-sub">Pool rank #${r.rank}</div>` : ""}</div></div>
     ${tabs}
-    ${ui.riderTab === "news" ? newsHtml(r) : `
+    <div class="rpane-news ${ui.riderTab === "news" ? "" : "hidden"}"><div id="rnews">${newsHtml(r)}</div></div>
+    <div class="rpane-stats ${ui.riderTab === "news" ? "hidden" : ""}">
     ${scored.length ? `<div class="stat-row" style="margin-top:0">
       <div class="stat"><span>Avg finish</span><b>${raced.length ? "P" + avg : "–"}</b></div>
       <div class="stat"><span>Best</span><b>${raced.length ? "P" + Math.min(...raced) : "–"}</b></div>
@@ -1570,7 +1615,7 @@ function showRiderSheet(riderId) {
     ${scored.length ? `<div class="sheet-label">This season</div>
       ${scored.slice().reverse().map(rr => { const f = Number((rr.positions || {})[riderId] || 0); const hs = rr.holeshotRiderId === riderId || rr.holeshotRiderId2 === riderId; return `<div class="row" style="min-height:0;padding:9px 0"><div class="row-main"><div class="row-title"><span class="t">${esc(L.roundName(state, rr.round))}</span>${hs ? `<span class="tag">HS</span>` : ""}${L.wildcardPositions(rr).includes(f) && f ? `<span class="tag">WC</span>` : ""}</div></div><div class="row-end"><div class="num sm">${f ? "P" + f : "—"}</div><div class="delta">${f ? L.pointsForFinish(state, f) + " pts" : "didn't race"}</div></div></div>`; }).join("")}` : ""}
     <div class="sheet-label">Past seasons</div>
-    ${careerHtml(r)}`}
+    <div id="rcareer">${careerHtml(r)}</div></div>
     ${admin}`;
   });
 }
