@@ -127,7 +127,7 @@ export default {
 
       // Admin: run the league engine right now (skips the retry timers).
       if (path === "/run") {
-        const out = await runCheck(env, { source: "manual", force: true, lockWaitMs: 200 });
+        const out = await runCheck(env, { source: "manual", force: true, lockWaitMs: 200, rebuildPool: !!body.rebuildPool });
         return json(req, out);
       }
       // Admin: list / fetch the automatic backups.

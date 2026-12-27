@@ -778,7 +778,7 @@ function renderAdmin() {
     <div class="field"><label>Standby for any team</label><div class="inline"><select class="input grow" id="adSbTeam">${state.teams.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join("")}</select><button class="btn sm" data-act="adminstandby">Choose…</button></div></div></div></details>`);
 
   out.push(`<details class="admin" data-key="riders"><summary>🏍️ Rider pool</summary><div class="body">
-    <div class="hero-row" style="margin-top:0"><button class="btn sm green" data-act="addrider">+ Add rider</button><button class="btn sm" data-act="addalias">+ Name alias</button></div>
+    <div class="hero-row" style="margin-top:0"><button class="btn sm green" data-act="addrider">+ Add rider</button><button class="btn sm" data-act="addalias">+ Name alias</button>${!state.draftPicks.length ? `<button class="btn sm" data-act="rebuildpool">↻ Rebuild from last year</button>` : ""}</div>
     ${(state.riderAliases || []).length ? `<div class="row-sub wrap" style="margin:10px 0">Aliases: ${state.riderAliases.map(a => `${esc(a.alias)} → ${esc(L.riderName(state, a.riderId))}`).join(", ")}</div>` : ""}
     ${L.rankedRiders(state).map(r => `<div class="row" style="padding:6px 0;min-height:0"><span class="rank">${r.rank || "–"}</span><div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span></div></div><button class="btn sm" data-act="renamerider" data-rider="${r.id}">Rename</button><button class="btn sm red" data-act="removerider" data-rider="${r.id}">✕</button></div>`).join("") || `<div class="muted small">Built automatically when the season is set up.</div>`}</div></details>`);
 
@@ -863,6 +863,11 @@ const ACTIONS = {
     showToast(r && r.ok ? (feed && feed.length ? feed[0] : "Done — nothing new to do.") : "Couldn't reach the league bot.", r && r.ok ? "success" : "error");
     refreshEngineStatus();
   },
+  rebuildpool: () => customConfirm("Rebuild the rider pool from last season's Supercross and Motocross 450 results? Riders you added by hand are dropped.", async () => {
+    showToast("Rebuilding the rider pool…");
+    const r = await workerCall("/run", { rebuildPool: true }).catch(() => null);
+    showToast(r && r.ok ? "Rider pool rebuilt." : "Couldn't reach the league bot.", r && r.ok ? "success" : "error");
+  }, { title: "Rebuild rider pool", okText: "Rebuild" }),
   setopens: () => {
     const v = document.getElementById("adOpens").value;
     const ms = v ? new Date(v).getTime() : 0;

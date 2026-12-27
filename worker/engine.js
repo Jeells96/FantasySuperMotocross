@@ -68,12 +68,15 @@ async function getEvents(env, series, now, force) {
 // riders (same series counts most). Rookies the tables miss can be added by
 // the admin, and anyone who scores in a race joins automatically.
 async function buildPool(env, plan, now) {
+  // Each rider's points as a share of that series' champion. Ranking = best
+  // series (the upcoming series counts full, the other 85%) plus a small bonus
+  // for the other one — so a star who skipped a series still ranks near the top.
   const scores = {};
-  const add = (name, pts, weight, best) => {
+  const add = (name, pts, series, best) => {
     const k = L.normName(name);
     if (!k) return;
-    const s = scores[k] || (scores[k] = { name, score: 0 });
-    s.score += weight * pts / Math.max(1, best);
+    const s = scores[k] || (scores[k] = { name, same: 0, other: 0 });
+    s[series === plan.series ? "same" : "other"] = pts / Math.max(1, best);
   };
   for (const series of ["sx", "mx"]) {
     try {
@@ -86,14 +89,14 @@ async function buildPool(env, plan, now) {
       const word = series === "sx" ? /\bsx\b|supercross/i : /pro\s*motocross|\bmx\b/i;
       const link = L.parseSeriesLinks(page).find(l => /450/.test(l.label) && word.test(l.label) && !/playoff|combined|smx/i.test(l.label) && l.label.includes(String(year)));
       if (!link) continue;
-      const table = L.parseSeriesTable(await getText(`${RESULTS_BASE[series]}/results/?p=view_series_points&id=${link.id}&event_id=${anchor.id}`, 45000));
-      if (!table) continue;
-      const rows = table.totals.filter(t => t.points > 0).sort((a, b) => b.points - a.points);
+      const totals = L.parseSeriesTotals(await getText(`${RESULTS_BASE[series]}/results/?p=view_series_points&id=${link.id}&event_id=${anchor.id}`, 45000));
+      const rows = totals.filter(t => t.points > 0).sort((a, b) => b.points - a.points);
+      if (!rows.length) continue;
       const best = rows.length ? rows[0].points : 1;
-      const weight = series === plan.series ? 1 : 0.6;
-      rows.slice(0, 45).forEach(r => add(r.name, r.points, weight, best));
+      rows.slice(0, 45).forEach(r => add(r.name, r.points, series, best));
     } catch (e) { /* a missing table just means a smaller pool */ }
   }
+  Object.values(scores).forEach(s => { s.score = Math.max(s.same, s.other * 0.85) + 0.15 * Math.min(s.same, s.other); });
   return Object.values(scores).sort((a, b) => b.score - a.score).slice(0, 50).map(s => ({ name: s.name, score: Math.round(s.score * 100) / 100 }));
 }
 
@@ -247,6 +250,15 @@ async function runEngine(env, state, now, opts = {}) {
     }
   }
   if (!state.season || !state.season.key) return out;
+
+  // Admin asked for a fresh rider pool (only before anyone has picked).
+  if (opts.rebuildPool && !(state.draftPicks || []).length) {
+    const pool = await buildPool(env, state.season, now);
+    if (pool.length) {
+      L.applyPool(state, pool);
+      note("🏍️", `Rider pool rebuilt from last season's results — ${state.riders.length} riders, ranked.`, { kind: "pool", notify: "none" });
+    }
+  }
 
   // 2) Draft ──────────────────────────────────────────────────────────────
   let ph = L.phase(state, now);

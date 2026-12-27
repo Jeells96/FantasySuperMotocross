@@ -803,6 +803,32 @@
     return out;
   }
   function rowsOf(tableHtml) { return tableHtml.match(/<tr[\s\S]*?<\/tr>/gi) || []; }
+  // Nesting-aware split: the first top-level table's rows, and a row's own
+  // cells (the motocross points table nests per-moto tables inside cells).
+  function splitTop(html, tag, from) {
+    const re = new RegExp(`<(/?)(table|${tag})\\b[^>]*>`, "gi");
+    re.lastIndex = from || 0;
+    const out = [];
+    let depth = 0, start = -1, m;
+    while ((m = re.exec(html))) {
+      const close = m[1] === "/", t = m[2].toLowerCase();
+      if (t === "table") { depth += close ? -1 : 1; if (depth < 0) break; continue; }
+      if (depth !== 0) continue;
+      if (!close && start < 0) start = m.index;
+      else if (close && start >= 0) { out.push(html.slice(start, re.lastIndex)); start = -1; }
+    }
+    return out;
+  }
+  function topTableRows(html) {
+    const i = String(html || "").search(/<table\b/i);
+    if (i < 0) return [];
+    const inner = html.indexOf(">", i) + 1;
+    return splitTop(html, "tr", inner);
+  }
+  function topCells(rowHtml, tag) {
+    const inner = rowHtml.indexOf(">") + 1;
+    return splitTop(rowHtml, tag, inner).map(c => ({ text: text(c.replace(/^<[^>]*>/, "")) }));
+  }
   // Box score: POS | # | BIKE | RIDER | QUAL | START×N | LAPS LED×N | FINISH×N | POINTS
   function parseBoxScore(html) {
     const ts = tables(html);
@@ -849,12 +875,11 @@
   }
   // Season points table → { byRound: {n: rows}, totals: [{name, points}] }
   function parseSeriesTable(html) {
-    const t = tables(html)[0];
-    if (!t) return null;
-    const trs = rowsOf(t);
+    const trs = topTableRows(html);
+    if (!trs.length) return null;
     const head = trs.find(tr => /<th\b/i.test(tr));
     if (!head) return null;
-    const ths = cells(head, "th").map(c => c.text);
+    const ths = topCells(head, "th").map(c => c.text);
     const riderIdx = ths.findIndex(x => /^rider$/i.test(x));
     const ptsIdx = ths.findIndex(x => /^(points|pts|total)$/i.test(x));
     if (riderIdx < 0) return null;
@@ -864,7 +889,7 @@
     cols.forEach(c => { byRound[c.round] = []; });
     trs.forEach(tr => {
       if (/<th\b/i.test(tr)) return;
-      const tds = cells(tr, "td");
+      const tds = topCells(tr, "td");
       if (tds.length !== ths.length) return;
       const name = tds[riderIdx].text;
       if (!/[A-Za-z]/.test(name)) return;
@@ -877,6 +902,16 @@
       totals.push({ name, points, starts });
     });
     return { byRound, totals, columns: cols };
+  }
+  // Season totals only (rider + points) — a single cheap pass, for the rider pool.
+  function parseSeriesTotals(html) {
+    const out = [];
+    const re = /<td class="w-100[^"]*">([^<]+)<\/td>\s*<td[^>]*>\s*(\d+)\s*<\/td>/g;
+    let m;
+    while ((m = re.exec(html))) out.push({ name: decode(m[1]).trim(), points: Number(m[2]) });
+    if (out.length) return out;
+    const t = parseSeriesTable(html);
+    return t ? t.totals : [];
   }
   // supermotocross.com race page: the rider row carrying the holeshot badge
   function parseHoleshotName(html) {
@@ -913,7 +948,7 @@
     archiveSeason, startSeason, applyPool, shuffle, openDraft, addPick,
     applyResults, announcedWildcard, liveScores,
     decode, text, parseSmxSchedule, parseResultsEvents, parseEventClassIds, parseBoxScore,
-    parseSeriesLinks, parseSeriesTable, parseHoleshotName, parseLiveFeed, matchCount, looksComplete
+    parseSeriesLinks, parseSeriesTable, parseSeriesTotals, parseHoleshotName, parseLiveFeed, matchCount, looksComplete
   };
   root.LeagueCore = api;
   if (typeof module === "object" && module.exports) module.exports = api;
