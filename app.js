@@ -862,7 +862,7 @@ function refreshRiderPanes(name) {
   const top = sheetStack[sheetStack.length - 1];
   if (top && typeof top.content === "function") top.painted = top.content();
 }
-// Past seasons: only the kind of season we're in, unless toggled on.
+// Past seasons: one series at a time, starting with the one we're in.
 const SERIES_KEY = { sx: "Supercross", mx: "Motocross", smx: "SuperMotocross" };
 function careerFilter() {
   if (!ui.careerSeries) ui.careerSeries = new Set([SERIES_KEY[(state.season && state.season.series) || "sx"] || "Supercross"]);
@@ -1467,8 +1467,7 @@ const ACTIONS = {
   },
   careerall: () => { ui.careerAll = !ui.careerAll; const h = document.querySelector("#sheetBody [data-rinfo]"); if (h) refreshRiderPanes(h.dataset.rinfo); },
   cseries: el => {
-    const f = careerFilter(), k = el.dataset.v;
-    if (f.has(k)) f.delete(k); else f.add(k);
+    ui.careerSeries = new Set([el.dataset.v]); // one series at a time
     ui.careerAll = false;
     const h = document.querySelector("#sheetBody [data-rinfo]"); if (h) refreshRiderPanes(h.dataset.rinfo);
   },
