@@ -386,7 +386,7 @@ function renderHome() {
   if (lv) out.push(liveCard(lv));
   if (ph.phase === "draft") out.push(draftPulseCard(ph));
   if (state.draftPicks.length && myTeams().length) out.push(myTeamsCard());
-  if (L.scoredRounds(state).length) out.push(standingsCard());
+  if (L.scoredRounds(state).length) out.push(lastRaceCard(), standingsCard());
   if (ph.phase === "signup" || ph.phase === "setup") out.push(whosInCard(ph));
   if ((state.feed || []).length) out.push(feedCard(6));
   return out.join("");
@@ -443,7 +443,7 @@ function heroHtml(ph) {
         <div class="hero-title">${esc(next.name)}</div>
         <div class="hero-sub">${esc([next.venue, next.city].filter((x, i, a) => x && a.indexOf(x) === i).join(" · "))}${next.venue || next.city ? " · " : ""}${esc(fmtWhen(next.startsAt))}</div>
         ${started ? `<div class="hero-sub" style="margin-top:10px">Live points start with the ${state.season.series === "mx" ? "450 motos" : "450 main event"}; results post automatically right after.</div>` : cdBoxes(Number(next.startsAt))}
-        <div class="hero-row">${wc ? `<span class="chip gold">🎯 Wildcard: P${wc} pays +${L.settings(state).wildcardBonus}</span>` : ""}<span class="chip">⚡ Holeshot +${L.settings(state).holeshotBonus}</span></div></div>`;
+        <div class="hero-row">${wc ? `<span class="chip gold">🎯 Wildcard: P${wc} pays +${L.settings(state).wildcardBonus}</span>` : `<span class="chip">🎯 Wildcard ${esc(wildcardPending(next.round))}</span>`}<span class="chip">⚡ Holeshot +${L.settings(state).holeshotBonus}</span></div></div>`;
     }
   }
   // done (or every round scored)
@@ -528,6 +528,28 @@ function draftPulseCard(ph) {
     ${recent.length ? `<div class="divider" style="margin:10px 0"></div>${recent.map(p => `<div class="row-sub wrap" style="padding:3px 0">${p.auto ? "🤖" : "🏍️"} <b style="color:var(--soft)">${esc(L.teamName(state, p.teamId))}</b> took ${esc(L.riderName(state, p.riderId))}${p.round === 3 ? " (Reverse)" : ""} · ${esc(timeAgo(p.at || Date.now()))}</div>`).join("")}` : ""}</div>`;
 }
 
+// When a not-yet-drawn wildcard will show up.
+function wildcardPending(round) {
+  if (Number(round) === 1) return "drawn when the draft is done";
+  return `drawn when ${L.roundName(state, Number(round) - 1)} is scored`;
+}
+// Last scored race at a glance: wildcard (and reshuffle), who hit it, holeshot, top team.
+function lastRaceCard() {
+  const rr = L.scoredRounds(state).slice(-1)[0];
+  if (!rr) return "";
+  const s = L.settings(state);
+  const wcs = L.wildcardPositions(rr);
+  const sc = L.scoreRound(state, rr);
+  const hit = state.teams.filter(t => (sc.teamFlags[t.id] || {}).wc).map(t => t.name);
+  const top = state.teams.map(t => ({ name: t.name, pts: sc.teamPoints[t.id] || 0 })).sort((a, b) => b.pts - a.pts)[0];
+  const hs = [rr.holeshotRiderId, rr.holeshotRiderId2].filter(Boolean).map(id => shortName(L.riderName(state, id)));
+  return `<div class="card tap" data-act="lastrace" data-round="${rr.round}"><div class="card-head"><div class="card-title">Last race</div><span class="card-link">${esc(L.roundName(state, rr.round))} →</span></div>
+    <div class="last-race">
+      <div class="lr-row"><span class="lr-k">🎯 Wildcard</span><div class="grow"><b>P${wcs[wcs.length - 1] || "–"}</b><span class="lr-s">${wcs.length > 1 ? `Drew P${wcs[0]}, nobody had it — reshuffled. ` : ""}${hit.length ? `${esc(hit.join(" & "))} +${s.wildcardBonus}` : "Nobody hit it"}</span></div></div>
+      <div class="lr-row"><span class="lr-k">⚡ Holeshot</span><div class="grow"><b>${esc(hs.join(" / ") || "–")}</b></div></div>
+      <div class="lr-row"><span class="lr-k">🏆 Top team</span><div class="grow"><b>${esc(top ? top.name : "–")}</b><span class="lr-s">${top ? top.pts + " pts" : ""}</span></div></div>
+    </div></div>`;
+}
 function standingsCard() {
   const rows = L.standings(state);
   const last = L.scoredRounds(state).slice(-1)[0];
@@ -749,7 +771,7 @@ function renderResults() {
     out.push(`<div class="hero"><div class="eyebrow">Round ${info.round}</div><div class="hero-title">${esc(info.name)}</div>
       <div class="hero-sub">${esc([info.venue, info.city].filter((x, i, a) => x && a.indexOf(x) === i).join(" · "))}${info.venue || info.city ? " · " : ""}${esc(fmtWhen(info.startsAt))}</div>
       ${future ? cdBoxes(Number(info.startsAt)) : `<div class="hero-sub" style="margin-top:10px">Waiting on official results — they post automatically.</div>`}
-      <div class="hero-row">${wc ? `<span class="chip gold">🎯 Wildcard P${wc}</span>` : `<span class="chip">🎯 Wildcard drawn after the round before</span>`}</div></div>`);
+      <div class="hero-row">${wc ? `<span class="chip gold">🎯 Wildcard P${wc}</span>` : `<span class="chip">🎯 Wildcard ${esc(wildcardPending(ui.round))}</span>`}</div></div>`);
   }
   return out.join("");
 }
@@ -977,6 +999,7 @@ const ACTIONS = {
   },
   feed: () => showSheet("League activity", `<div class="card flush" style="border:0;background:none">${(state.feed || []).slice().sort((a, b) => b.at - a.at).map(feedItem).join("")}</div>`),
   team: el => showTeamSheet(Number(el.dataset.team)),
+  lastrace: el => { ui.round = Number(el.dataset.round); goTab("results"); },
   rider: el => showRiderSheet(Number(el.dataset.rider)),
   sheetback: () => sheetBack(),
   teampage: el => { ui.team = Number(el.dataset.team); closeSheet("sheet"); goTab("teams"); },
@@ -1223,7 +1246,10 @@ function makePick(riderId, asAdmin) {
       if (e) fail(e);
       L.addPick(cur, next.teamId, next.round, riderId, Date.now(), { by: (myAccount() || {}).id || "" });
       pushFeed(cur, "🏍️", `${L.teamName(cur, next.teamId)} took ${L.riderName(cur, riderId)} (${L.pickLabel(next)}).`);
-      if (L.draftStatus(cur).complete) pushFeed(cur, "✅", "The draft is complete — good luck this season!", { kind: "draft-done", notify: "all" });
+      if (L.draftStatus(cur).complete) {
+        const wc1 = L.announceFirstWildcard(cur);
+        pushFeed(cur, "✅", `The draft is complete — good luck this season!${wc1 ? ` ${L.schedule(cur)[0].name} wildcard: P${wc1}.` : ""}`, { kind: "draft-done", notify: "all" });
+      }
     }).then(r => { if (r.ok) { showToast("Pick is in! ✅", "success"); ui.draftQuery = ""; } }),
     { title: `Draft ${L.riderName(state, riderId)}?`, okText: "Draft him" });
 }

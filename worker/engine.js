@@ -253,6 +253,9 @@ async function runEngine(env, state, now, opts = {}) {
       note("⏰", `The draft isn't finished and ${L.schedule(state)[0].name} is tomorrow — ${L.teamName(state, ds.next.teamId)} is up (${L.pickLabel(ds.next)}). You can pick for anyone in Admin → Draft.`, { kind: "admin", notify: "admin" });
     }
   }
+  const wc1 = L.announceFirstWildcard(state);
+  if (wc1) note("🎯", `${L.schedule(state)[0].name} wildcard: P${wc1} pays +${L.settings(state).wildcardBonus}.`, { kind: "wildcard", notify: "none" });
+
   // 3) Races ──────────────────────────────────────────────────────────────
   if (!(state.draftPicks || []).length) return out;
   const series = state.season.series;

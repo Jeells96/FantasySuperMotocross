@@ -678,6 +678,19 @@
     const winners = (state.teams || []).filter(t => rr.teamFlags && rr.teamFlags[t.id] && rr.teamFlags[t.id].wc).map(t => t.name);
     return { round: Number(round), added, holeshots: hs.filter(Boolean).map(id => riderName(state, id)), trail, winners, nextWildcard, preset };
   }
+  // Round 1 has no race before it to announce its wildcard, so it's drawn the
+  // moment the draft is complete (not before — nobody drafts around it).
+  // Returns the spot if it was drawn just now, else 0.
+  function announceFirstWildcard(state, rng) {
+    if (!state.season || !state.season.key || !draftStatus(state).complete) return 0;
+    if ((state.roundResults || {})[1] || Number((state.preWildcards || {})[1])) return 0;
+    const s = settings(state);
+    const lo = Number(s.wildcardMin) || 10, hi = Number(s.wildcardMax) || 18;
+    const pos = lo + Math.floor((rng || Math.random)() * (hi - lo + 1));
+    if (!state.preWildcards) state.preWildcards = {};
+    state.preWildcards[1] = pos;
+    return pos;
+  }
   // The wildcard everyone sees for an upcoming round.
   function announcedWildcard(state, round) {
     const rr = (state.roundResults || {})[round];
@@ -965,7 +978,7 @@
     pointsForFinish, reversePointsForFinish, wildcardPositions, standbyChain, teamSlots, reversePick,
     effectiveSlots, scoreRound, recalcAll, wildcardPaid, scoredRounds, standings,
     pickNumbers, slotFor, standbyPool, addStandby, removeStandby,
-    draftSequence, draftStatus, pickLabel, validatePick, riderAvailability, rankedRiders, autoPickRider,
+    announceFirstWildcard, draftSequence, draftStatus, pickLabel, validatePick, riderAvailability, rankedRiders, autoPickRider,
     daytimeDeadline, schedule, roundInfo, roundName, totalRounds, firstRaceAt, lastRaceAt, seasonOver,
     autoDraftOpensAt, draftOpensAt, turnSince, phase, nextRound, seriesLabel, seasonTitle,
     archiveSeason, startSeason, applyPool, shuffle, openDraft, addPick,
