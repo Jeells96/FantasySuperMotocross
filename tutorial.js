@@ -205,7 +205,7 @@
         screen: () => withDemo(lg("season"), () => page(renderHome())) },
 
       { eyebrow: "Rider out", title: "Choosing the sub",
-        text: "The best choices are at the top. Tap a name for his card. Only <b>Use</b> makes him your sub. Once a sub scores for you he stays.",
+        text: "The best choices are at the top. Tap a name for his card. <b>Use</b> makes him your sub, and <b>that's final</b>: he's locked in as that rider's sub.",
         spot: "[data-act='sbpick']",
         screen: () => withDemo(lg("season"), () => { const out = riderOutTodos()[0]; if (out) openStandbySheet(out.teamId, out.riderId); return ""; }) },
 

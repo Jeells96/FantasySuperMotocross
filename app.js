@@ -659,7 +659,7 @@ function teamCard(teamId, opts) {
     const f = fin(s.riderId);
     return `<div class="slot"><span class="slot-tag">R${s.round}</span>${riderPic(s.riderId)}
       <div class="row-main tap" data-act="rider" data-rider="${s.riderId}"><div class="row-title"><span class="t">${esc(L.riderName(state, s.riderId))}</span></div>
-      ${subs.length ? `<div class="chain">${subs.map(id => `↳ <b>${esc(L.riderName(state, id))}</b>${L.standbyUsed(state, teamId, id) ? " 🔒" : mine && !opts.readonly ? ` <a href="#" data-act="unsub" data-team="${teamId}" data-rider="${id}" title="Remove sub">✕</a>` : ""}`).join(" ")}</div>` : ""}</div>
+      ${subs.length ? `<div class="chain">${subs.map(id => `↳ <b>${esc(L.riderName(state, id))}</b>${!L.standbyUsed(state, teamId, id) && isAdmin() && !opts.readonly ? ` <a href="#" data-act="unsub" data-team="${teamId}" data-rider="${id}" title="Remove sub (admin)">✕</a>` : " 🔒"}`).join(" ")}</div>` : ""}</div>
       ${last ? `<span class="fin">${f ? "P" + f : `<span class="muted">—</span>`}</span>` : ""}
       ${mine && !opts.readonly ? `<button class="btn sm" data-act="standby" data-team="${teamId}" data-rider="${tail}">${subs.length ? "+ Sub" : "Sub"}</button>` : ""}</div>`;
   }).join("");
@@ -1223,7 +1223,7 @@ function renderLeague() {
     <div class="kv" style="margin-top:14px">
       <dt>Wildcard</dt><dd>+${s.wildcardBonus} for a random spot, P${s.wildcardMin}–P${s.wildcardMax}. Redrawn if nobody hits it.</dd>
       <dt>Holeshot</dt><dd>+${s.holeshotBonus}${state.season.series !== "sx" ? " per moto" : ""}</dd>
-      <dt>🤕 Standby</dt><dd>${s.standbyPercent}% of the points when they fill in.</dd>
+      <dt>🤕 Standby</dt><dd>${s.standbyPercent}% of the points when they fill in. Picking one is final.</dd>
     </div></div>`);
   out.push(`<div class="card"><div class="card-head"><div class="card-title">Reverse Pick scoring</div></div>
     <div class="row-sub wrap" style="font-size:14px;margin-bottom:12px">Didn't make the main = 0.</div>
@@ -1429,7 +1429,7 @@ const ACTIONS = {
   standby: el => openStandbySheet(Number(el.dataset.team), Number(el.dataset.rider)),
   sbpick: el => {
     const team = Number(el.dataset.team), out = Number(el.dataset.out), rep = Number(el.dataset.rider);
-    customConfirm(`${L.riderName(state, rep)} fills in whenever ${L.riderName(state, out)} misses a race. Once he scores, he’s locked in.`, () => addStandbyFor(team, out, rep),
+    customConfirm(`${L.riderName(state, rep)} fills in whenever ${L.riderName(state, out)} misses a race. This is final and can’t be undone.`, () => addStandbyFor(team, out, rep),
       { title: `Use ${L.riderName(state, rep)}?`, okText: "Yes, use him" });
   },
   unsub: (el, e) => { e.preventDefault(); removeStandbyFor(Number(el.dataset.team), Number(el.dataset.rider)); },
@@ -1786,7 +1786,7 @@ function openStandbySheet(teamId, outRiderId) {
   const row = r => `<div class="row tap" data-act="rider" data-rider="${r.id}" data-name="${esc(L.normName(r.name))}">${riderPic(r.id)}<div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span></div><div class="row-sub wrap">${esc(why(r))}</div></div><button class="btn sm primary" data-act="sbpick" data-team="${teamId}" data-out="${outRiderId}" data-rider="${r.id}">Use</button></div>`;
   showSheet(`Pick a sub`, `
     <div class="sub-explain"><b>${esc(outName)}</b> missed ${last ? esc(L.roundName(state, last.round)) : "the last race"}. Choose a rider to fill in for ${own ? "you" : esc(L.teamName(state, teamId))}.
-      <div class="row-sub wrap" style="margin-top:6px">Scores ${pct}% when ${esc(shortName(outName))} misses.</div></div>
+      <div class="row-sub wrap" style="margin-top:6px">Scores ${pct}% when ${esc(shortName(outName))} misses. <b>Your pick is final.</b></div></div>
     ${best ? `<div class="sub-best"><div class="sub-best-k">Best choice</div><div class="inline tap" data-act="rider" data-rider="${best.id}" style="gap:10px">${riderPic(best.id, 44)}<div><div class="sub-best-name">${esc(best.name)}</div><div class="row-sub wrap">${esc(why(best))}</div></div></div>
       <button class="btn primary sub-go" data-act="sbpick" data-team="${teamId}" data-out="${outRiderId}" data-rider="${best.id}">Use ${esc(best.name)}</button></div>
       ${pool.length > 1 ? `<div class="sheet-label">Or pick someone else</div>
@@ -1812,6 +1812,7 @@ function addStandbyFor(teamId, outId, repId) {
   }).then(r => r.ok && showToast(`Done ✅ ${shortName(L.riderName(state, repId))} fills in for ${shortName(L.riderName(state, outId))}.`, "success"));
 }
 function removeStandbyFor(teamId, repId) {
+  if (!isAdmin()) return showToast("Subs are final. Ask Jaren if it was a mistake.", "error");
   customConfirm(`Remove ${L.riderName(state, repId)} as a standby?`, () =>
     commit("standby-remove", cur => { const e = L.removeStandby(cur, teamId, repId); if (e) fail(e); L.recalcAll(cur); }).then(r => r.ok && showToast("Standby removed.", "success")),
     { title: "Remove standby", okText: "Remove" });
