@@ -226,7 +226,8 @@
     });
     return list;
   }
-  function describeTodo(state, t) {
+  // `push`: the wording for a notification, which must not spoil a race.
+  function describeTodo(state, t, push) {
     const who = t.kid ? t.teamName : "You";
     const whose = t.kid ? `${t.teamName}'s` : "Your";
     if (t.kind === "draft-turn") {
@@ -246,6 +247,13 @@
         title: `🏁 Are you in for ${title}?`,
         body: `${first ? `${first.name} is the first race. ` : ""}Tap to answer${mine && kids.length ? ` for you and ${kids.join(" & ")}` : kids.length ? ` for ${kids.join(" & ")}` : ""} — I'm in, or no thanks.`,
         action: "Answer"
+      };
+    }
+    if (t.kind === "rider-out" && push) {
+      return {
+        title: t.kid ? `🤕 ${t.teamName} needs a sub` : "🤕 You need a sub",
+        body: `One of ${t.kid ? `${t.teamName}'s` : "your"} riders needs a sub for next week. Tap to pick one (heads up: the app shows the latest results).`,
+        action: "Pick a sub"
       };
     }
     if (t.kind === "rider-out") {
@@ -286,7 +294,7 @@
       }
 
       todos.forEach(t => {
-        const d = describeTodo(state, t);
+        const d = describeTodo(state, t, true);
         alerts.push({
           accountId: acct.id,
           key: t.key,
@@ -345,31 +353,14 @@
       // A round was just scored → personal results recap.
       const submittedAt = last && Number(last.submittedAt || 0);
       if (last && submittedAt && now - submittedAt < 2 * DAY && prefs.results !== false) {
-        const table = standingsTable(state);
-        const prevTable = standingsTable(Object.assign({}, state, {
-          roundResults: Object.fromEntries(Object.entries(state.roundResults || {}).filter(([, r]) => Number(r.round) !== Number(last.round)))
-        }));
-        const mine = teamsForAccount(acct);
-        const lines = mine.map(tid => {
-          const row = table.find(r => r.teamId === tid);
-          if (!row) return null;
-          const prev = prevTable.find(r => r.teamId === tid);
-          const pts = Number((last.teamPoints || {})[tid] || 0);
-          const move = prev && scoredRounds(state).length > 1 ? prev.rank - row.rank : 0;
-          const arrow = move > 0 ? ` ▲${move}` : move < 0 ? ` ▼${-move}` : "";
-          const nm = Number(acct.teamId) === tid ? "You" : row.name;
-          return `${nm}: ${pts} pts · ${ordinal(row.rank)}${arrow}`;
-        }).filter(Boolean);
-        const leader = table[0];
         alerts.push({
           accountId: acct.id,
           key: `res:${sk}:${last.round}`,
           kind: "results",
           title: `🏁 ${shortRoundName(state, last.round)} is scored`,
           round: Number(last.round),
-          body: lines.length
-            ? `${lines.join(" | ")}${leader ? ` — ${leader.name} leads with ${leader.total}` : ""}`
-            : `Standings updated${leader ? ` — ${leader.name} leads with ${leader.total}` : ""}.`,
+          // Spoiler-free on purpose: no points, places or names (people watch races later).
+          body: "Results are in. Tap when you're ready to see how everyone did.",
           url: `./?go=results&round=${last.round}`,
           tag: "results",
           badge

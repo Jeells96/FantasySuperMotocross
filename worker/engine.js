@@ -220,7 +220,8 @@ async function runEngine(env, state, now, opts = {}) {
         L.archiveSeason(state, now);
         const pool = await buildPool(env, next, now);
         L.startSeason(state, next, pool);
-        note("🏆", `${oldTitle} is in the books${champ && champ.total ? ` — ${champ.name} wins with ${champ.total}` : ""}! ${L.seasonTitle(state)} is set up — first gate drop ${fmtWhen(L.firstRaceAt(state))}. Joining is open until Jaren starts the draft.`, { kind: "season", notify: "all" });
+        // No winner in the text: this one is pushed, and some people watch races later.
+        note("🏆", `${oldTitle} is in the books — open the app to see the final standings. ${L.seasonTitle(state)} is set up — first gate drop ${fmtWhen(L.firstRaceAt(state))}. Joining is open until Jaren starts the draft.`, { kind: "season", notify: "all" });
       }
     }
   }
