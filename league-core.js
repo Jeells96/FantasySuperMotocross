@@ -286,12 +286,18 @@
       made: picks.length,
       complete: seq.length > 0 && !next,
       started: picks.length > 0,
-      open: seq.length > 0 && !!next && !seasonUnderway && (picks.length > 0 || !!meta.draftOpenedAt),
+      open: seq.length > 0 && !!next && (picks.length > 0 || !!meta.draftOpenedAt),
       openedAt: meta.draftOpenedAt || 0,
       seasonUnderway,
       next,
       sequence: seq
     };
+  }
+  // When the last pick went in (0 while the draft isn't done). Races that
+  // started before this don't count.
+  function draftDoneAt(state) {
+    if (!draftStatus(state).complete) return 0;
+    return (state.draftPicks || []).reduce((m, p) => Math.max(m, Number(p.at) || 0), 0) || 1;
   }
   function pickLabel(next) {
     if (!next) return "";
@@ -517,23 +523,6 @@
     if (rounds.length) {
       const table = standings(state);
       const s = settings(state);
-      const riderStats = {};
-      (state.riders || []).forEach(r => {
-        const finishes = [];
-        let totalPoints = 0;
-        rounds.forEach(rr => {
-          const pos = Number((rr.positions || {})[r.id] || 0);
-          if (!pos) return;
-          finishes.push({ round: Number(rr.round), position: pos });
-          let pts = pointsForFinish(state, pos);
-          if (Number(rr.holeshotRiderId) === r.id) pts += Number(s.holeshotBonus) || 0;
-          if (Number(rr.holeshotRiderId2) === r.id) pts += Number(s.holeshotBonus) || 0;
-          if (wildcardPositions(rr).includes(pos)) pts += Number(s.wildcardBonus) || 0;
-          totalPoints += pts;
-        });
-        if (!finishes.length) return;
-        riderStats[r.id] = { name: r.name, finishes, raced: finishes.length, avg: finishes.reduce((a, f) => a + f.position, 0) / finishes.length, totalPoints };
-      });
       const season = state.season || {};
       if (!Array.isArray(state.seasonHistory)) state.seasonHistory = [];
       state.seasonHistory.push({
@@ -544,9 +533,11 @@
         teams: table.map(r => ({ id: r.teamId, name: r.name, totalPoints: r.total })),
         rosters: (state.teams || []).map(t => ({ id: t.id, picks: (state.draftPicks || []).filter(p => Number(p.teamId) === t.id).map(p => ({ round: p.round, name: riderName(state, p.riderId) })) })),
         roundNames: Object.fromEntries(schedule(state).map(r => [r.round, r.name])),
-        riderStats,
-        roundResults: clone(state.roundResults)
+        rounds: rounds.length
       });
+      // Older entries from before history was compact.
+      state.seasonHistory.forEach(h => { delete h.roundResults; delete h.riderStats; });
+      if (state.seasonHistory.length > 90) state.seasonHistory = state.seasonHistory.slice(-90);
     }
     state.meta.seasonEndedAt = now;
     state.draftPicks = [];
@@ -557,6 +548,7 @@
     state.meta.currentRound = 1;
     delete state.meta.draftOpenedAt;
     delete state.meta.draftOpensAtManual;
+    delete state.meta.draftCompletedAt;
     delete state.live;
   }
 
@@ -621,6 +613,8 @@
     delete state.meta.draftOpensAtManual;
     delete state.meta.draftOpensAt;
     delete state.meta.draftReminded;
+    delete state.meta.draftLateWarned;
+    delete state.meta.draftCompletedAt;
     if (pool && pool.length) applyPool(state, pool);
   }
   // Merge a ranked rider list into the pool. Riders keep their ids (so aliases
@@ -1049,7 +1043,7 @@
     pointsForFinish, reversePointsForFinish, wildcardPositions, standbyChain, teamSlots, reversePick,
     effectiveSlots, scoreRound, recalcAll, wildcardPaid, scoredRounds, standings,
     pickNumbers, slotFor, standbyPool, addStandby, removeStandby, standbyUsed,
-    announceFirstWildcard, draftSequence, draftStatus, pickLabel, validatePick, shareFactor, riderAvailability, rankedRiders, autoPickRider,
+    announceFirstWildcard, draftSequence, draftStatus, pickLabel, draftDoneAt, validatePick, shareFactor, riderAvailability, rankedRiders, autoPickRider,
     daytimeDeadline, schedule, roundInfo, roundName, totalRounds, firstRaceAt, lastRaceAt, seasonOver,
     rollcallOpen, rollcallDue, rollcallAnswers, isIn, openRollcall, setInOut,
     autoDraftOpensAt, draftOpensAt, turnSince, phase, nextRound, seriesLabel, seasonTitle,

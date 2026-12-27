@@ -89,7 +89,7 @@
       started: made > 0,
       // A draft counts as "live" once the commissioner opens it, or as soon as
       // the first pick lands. Before that nobody gets nagged about pick 1.
-      open: n > 0 && !!next && !seasonUnderway && (made > 0 || !!meta.draftOpenedAt),
+      open: n > 0 && !!next && (made > 0 || !!meta.draftOpenedAt),
       openedAt: meta.draftOpenedAt || 0,
       seasonUnderway,
       next

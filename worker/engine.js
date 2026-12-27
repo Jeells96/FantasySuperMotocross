@@ -213,6 +213,12 @@ async function runEngine(env, state, now, opts = {}) {
     if (plan) refreshSchedule(state, plan);
     if (L.seasonOver(state, now)) {
       const next = plans.filter(p => p.key !== curKey && p.first > now).sort((a, b) => a.first - b.first)[0];
+      // Can't find the next season (schedule page changed?) → tell Jaren, once.
+      const last = L.lastRaceAt(state);
+      if (!next && last && now > last + 10 * L.DAY && state.meta.noNextWarned !== curKey) {
+        state.meta.noNextWarned = curKey;
+        note("⚠️", `I can't find the next season's schedule on supermotocross.com yet. I'll keep looking every hour. If it's already out, you can add it yourself in Admin → Automation → Set up a season by hand.`, { kind: "admin", notify: "admin" });
+      }
       if (next) {
         await backupState(env, state, now, "before-new-season");
         const champ = L.standings(state)[0];
@@ -220,6 +226,7 @@ async function runEngine(env, state, now, opts = {}) {
         L.archiveSeason(state, now);
         const pool = await buildPool(env, next, now);
         L.startSeason(state, next, pool);
+        if (!pool.length || state.riders.length < 25) note("⚠️", `Heads up: I couldn't build a fresh rider pool from last season's results, so the pool has ${state.riders.length} riders. Riders who race get added automatically; you can add or rename riders in Admin → Rider pool.`, { kind: "admin", notify: "admin" });
         // No winner in the text: this one is pushed, and some people watch races later.
         note("🏆", `${oldTitle} is in the books — open the app to see the final standings. ${L.seasonTitle(state)} is set up — first gate drop ${fmtWhen(L.firstRaceAt(state))}. Joining is open until Jaren starts the draft.`, { kind: "season", notify: "all" });
       }
@@ -256,7 +263,7 @@ async function runEngine(env, state, now, opts = {}) {
     // No pick timer. If the draft still isn't finished a day before round 1,
     // Jaren gets one heads-up so he can nudge people or pick for them.
     const first = L.firstRaceAt(state);
-    if (first && now > first - L.DAY && !state.meta.draftLateWarned) {
+    if (first && now > first - L.DAY && now < first && !state.meta.draftLateWarned) {
       state.meta.draftLateWarned = true;
       const ds = L.draftStatus(state);
       note("⏰", `The draft isn't finished and ${L.schedule(state)[0].name} is tomorrow — ${L.teamName(state, ds.next.teamId)} is up (${L.pickLabel(ds.next)}). You can pick for anyone in Admin → Draft.`, { kind: "admin", notify: "admin" });
@@ -271,10 +278,22 @@ async function runEngine(env, state, now, opts = {}) {
   const scored = new Set(L.scoredRounds(state).map(r => Number(r.round)));
   const ing = (state.autoResults = state.autoResults || {}).ingested = state.autoResults.ingested || {};
   let attempts = 0;                                       // stay well inside the per-run request budget
+  // First time the draft was complete (kept, so a later undo/redo of a pick doesn't move it).
+  if (L.draftStatus(state).complete && !state.meta.draftCompletedAt) state.meta.draftCompletedAt = L.draftDoneAt(state);
+  const doneAt = (L.draftStatus(state).complete && (state.meta.draftCompletedAt || L.draftDoneAt(state))) || Infinity;
   for (const r of L.schedule(state)) {
     if (scored.has(Number(r.round)) || (ing[r.round] && ing[r.round].skipped)) continue;
     const since = now - Number(r.startsAt);
     if (since < -30 * L.MIN) break;                       // future rounds: nothing yet
+    // Gate dropped before the last pick was in → this race doesn't count
+    // (nobody gets to draft knowing its results).
+    if (Number(r.startsAt) < doneAt) {
+      if (since > OFFICIAL_AFTER[series] * L.HOUR) {
+        ing[r.round] = { skipped: true, preDraft: true, at: now };
+        note("🏁", `${r.name} doesn't count — the draft wasn't finished before the gate dropped. Scoring starts with the first race after the last pick.`, { kind: "info", notify: "none", round: r.round });
+      }
+      continue;
+    }
 
     if (since < OFFICIAL_AFTER[series] * L.HOUR) continue;
     const tryKey = `try:${state.season.key}:${r.round}`;

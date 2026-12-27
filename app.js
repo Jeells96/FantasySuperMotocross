@@ -668,6 +668,25 @@ function availText(rid) {
   if (a.reverseTeams.length) bits.push(`Reverse: ${a.reverseTeams.map(id => L.teamName(state, id)).join(" & ")}`);
   return bits.join(" · ");
 }
+// "Jan 9 Anaheim" / "1/9 Anaheim" / "2027-01-09 Anaheim" → a season plan.
+function parseHandSchedule(text, series, year) {
+  const MON = ["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"];
+  const rounds = [];
+  String(text || "").split(/\n+/).map(l => l.trim()).filter(Boolean).forEach(line => {
+    let m, mo, d, y = year, rest;
+    if ((m = line.match(/^(\d{4})-(\d{1,2})-(\d{1,2})\s+(.+)$/))) { y = +m[1]; mo = +m[2]; d = +m[3]; rest = m[4]; }
+    else if ((m = line.match(/^(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\s+(.+)$/))) { mo = +m[1]; d = +m[2]; if (m[3]) y = +m[3] < 100 ? 2000 + +m[3] : +m[3]; rest = m[4]; }
+    else if ((m = line.match(/^(?:[a-z]{3,9},?\s+)?([a-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(.+)$/i)) && MON.includes(m[1].slice(0, 3).toLowerCase())) { mo = MON.indexOf(m[1].slice(0, 3).toLowerCase()) + 1; d = +m[2]; rest = m[3]; }
+    if (!mo || !d || !rest) return;
+    // Supercross season crosses New Year: a Jan–May race belongs to `year`.
+    const hour = series === "mx" ? 13 : 19;
+    const startsAt = L.zonedToUtc(y, mo, d, hour, 0, "America/New_York");
+    rounds.push({ name: rest.replace(/\s+[-–—]\s+.*$/, "").trim(), venue: "", city: "", date: `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`, startsAt, tz: "America/New_York" });
+  });
+  if (rounds.length < (series === "smx" ? 2 : 3)) return "Add at least a few races, one per line, like: Jan 9 Anaheim";
+  rounds.sort((a, b) => a.startsAt - b.startsAt).forEach((r, i) => { r.round = i + 1; });
+  return { key: `${year}-${series}`, series, year, rounds, first: rounds[0].startsAt, last: rounds[rounds.length - 1].startsAt };
+}
 function revGrid(s) {
   const t = s.reversePointsTable.slice(1, 23);
   return `<div class="grid-inputs">${t.map((p, i) => `<label>P${i + 1}<input value="${p}" disabled></label>`).join("")}<label>No main<input value="0" disabled></label></div>`;
@@ -807,7 +826,7 @@ function renderResults() {
     const future = Number(info.startsAt) > Date.now();
     out.push(`<div class="hero"><div class="eyebrow">Round ${info.round}</div><div class="hero-title">${esc(info.name)}</div>
       <div class="hero-sub">${esc([info.venue, info.city].filter((x, i, a) => x && a.indexOf(x) === i).join(" · "))}${info.venue || info.city ? " · " : ""}${esc(fmtWhen(info.startsAt))}</div>
-      ${future ? cdBoxes(Number(info.startsAt)) : `<div class="hero-sub" style="margin-top:10px">Waiting on official results — they post automatically.</div>`}
+      ${future ? cdBoxes(Number(info.startsAt)) : `<div class="hero-sub" style="margin-top:10px">${(((state.autoResults || {}).ingested || {})[ui.round] || {}).preDraft ? "This race didn't count — the draft wasn't finished before the gate dropped." : "Waiting on official results — they post automatically."}</div>`}
       <div class="hero-row">${wc ? `<span class="chip gold">Wildcard P${wc}</span>` : `<span class="chip">Wildcard ${esc(wildcardPending(ui.round))}</span>`}</div></div>`);
   }
   return out.join("");
@@ -876,7 +895,7 @@ function renderLeague() {
   out.push(`<div class="card flush"><div class="card-head"><div class="card-title">History</div></div>
     ${hist.length ? hist.map((h, i) => {
       const top = (h.teams || []).slice().sort((a, b) => b.totalPoints - a.totalPoints);
-      return `<div class="row tap" data-act="history" data-i="${hist.length - 1 - i}"><span style="font-size:22px">🏆</span><div class="row-main"><div class="row-title"><span class="t">${esc(h.year)} ${h.type === "motocross" ? "Pro Motocross" : "Supercross"}</span></div><div class="row-sub">${top[0] ? `${esc(top[0].name)} · ${top[0].totalPoints} pts` : ""}</div></div><span class="muted">›</span></div>`;
+      return `<div class="row tap" data-act="history" data-i="${hist.length - 1 - i}"><span style="font-size:22px">🏆</span><div class="row-main"><div class="row-title"><span class="t">${esc(h.year)} ${h.type === "motocross" ? "Pro Motocross" : h.type === "smx" ? "SMX Playoffs" : "Supercross"}</span></div><div class="row-sub">${top[0] ? `${esc(top[0].name)} · ${top[0].totalPoints} pts` : ""}</div></div><span class="muted">›</span></div>`;
     }).join("") : `<div class="empty small">Past champions show up here.</div>`}</div>`);
   out.push(`<div class="card flush"><div class="card-head"><div class="card-title">Members</div><span class="muted small">${state.teams.length} teams</span></div>
     ${state.teams.map(t => {
@@ -908,6 +927,11 @@ function renderAdmin() {
     <dt>First race</dt><dd>${esc(fmtWhen(ph.firstRaceAt) || "—")}</dd>
     <dt>Next results check</dt><dd>${esc(nextResultsText())}</dd></dl>
     <div class="hero-row"><button class="btn sm primary" data-act="runbot">Run the league bot now</button></div>
+    <details class="admin" data-key="handseason" style="margin-top:12px"><summary>Set up a season by hand</summary><div class="body">
+      <div class="row-sub wrap" style="margin-bottom:10px">Only needed if the bot can't find a schedule on supermotocross.com (you'll get a notification if so). One race per line — date then name, like <b>Jan 9 Anaheim</b>. If the official schedule shows up later, its exact times are used.</div>
+      <div class="inline"><select class="input" id="hsSeries"><option value="sx">Supercross</option><option value="mx">Pro Motocross</option><option value="smx">SMX Playoffs</option></select><input class="input" id="hsYear" type="number" style="width:100px" value="${new Date().getFullYear() + (new Date().getMonth() > 8 ? 1 : 0)}"></div>
+      <textarea class="input" id="hsLines" style="margin-top:8px" placeholder="Jan 9 Anaheim&#10;Jan 16 San Diego&#10;Jan 23 Anaheim 2&#10;…"></textarea>
+      <div class="hero-row"><button class="btn sm" data-act="handseason">Set up this season</button></div></div></details>
     <div class="row-sub wrap" style="margin-top:8px">It runs after every save in the app, once an hour, and every 10 minutes while a race's results are due. If results still aren't posted 12 hours after a race, you (only you) get a notification. "Run now" retries straight away.</div></div></details>`);
 
   out.push(`<details class="admin" data-key="draft"><summary>🎲 Draft</summary><div class="body">
@@ -973,6 +997,9 @@ function needsYouCard(ph, ds, es) {
   }
   if (ds.open && ds.next && ph.turnSince && now - ph.turnSince > 12 * 3600000) {
     items.push({ icon: "🎲", text: `<b>${esc(L.teamName(state, ds.next.teamId))}</b> has been up for ${esc(timeAgo(ph.turnSince).replace(/ ago$/, ""))}.`, btn: "Pick for them", act: `data-act="adfocus" data-key="draft"` });
+  }
+  if (es && es.status && es.status.engine && es.status.engine.error && now - Number(es.status.at) < 6 * 3600000) {
+    items.push({ icon: "⚠️", text: `The league bot hit a problem on its last run: ${esc(String(es.status.engine.error).slice(0, 140))}. It retries on its own every hour.`, btn: "Run now", act: `data-act="runbot"` });
   }
   if (es && es.status && now - Number(es.status.at) > 3 * 3600000) {
     items.push({ icon: "⚙", text: `The league bot last ran ${esc(timeAgo(es.status.at))}.`, btn: "Run now", act: `data-act="runbot"` });
@@ -1075,6 +1102,20 @@ const ACTIONS = {
     showToast(r && r.ok ? (feed && feed.length ? feed[0] : "Done — nothing new to do.") : "Couldn't reach the league bot.", r && r.ok ? "success" : "error");
     refreshEngineStatus();
   },
+  handseason: () => {
+    const series = document.getElementById("hsSeries").value, year = Number(document.getElementById("hsYear").value);
+    const plan = parseHandSchedule(document.getElementById("hsLines").value, series, year);
+    if (typeof plan === "string") return showToast(plan, "error");
+    customConfirm(`Set up ${year} ${L.SERIES_LABEL[series]} with ${plan.rounds.length} rounds, starting ${plan.rounds[0].name} on ${fmtDay(plan.first)}? The current season is archived if it has results.`, async () => {
+      const r = await commit("hand-season", cur => {
+        if ((cur.draftPicks || []).length && !L.seasonOver(cur, Date.now())) fail("The current season is still going.");
+        if (L.scoredRounds(cur).length) L.archiveSeason(cur, Date.now());
+        L.startSeason(cur, plan);
+        pushFeed(cur, "📅", `${L.seasonTitle(cur)} is set up — ${plan.rounds.length} rounds starting with ${plan.rounds[0].name}.`);
+      });
+      if (r.ok) { showToast("Season set up. Rebuilding the rider pool…", "success"); workerCall("/run", { rebuildPool: true }).catch(() => {}); }
+    }, { title: "Set up a season", okText: "Set it up" });
+  },
   rebuildpool: () => customConfirm("Rebuild the rider pool from last season's Supercross and Motocross 450 results? Riders you added by hand are dropped.", async () => {
     showToast("Rebuilding the rider pool…");
     const r = await workerCall("/run", { rebuildPool: true }).catch(() => null);
@@ -1107,7 +1148,7 @@ const ACTIONS = {
   resetdraft: () => requirePin("Reset the draft? This clears every pick, standby and result for this season and starts the draft over. (Last season's history is kept.)", () =>
     commit("reset-draft", cur => {
       cur.draftPicks = []; cur.replacements = []; cur.roundResults = {}; cur.preWildcards = {};
-      delete cur.meta.draftOpenedAt; delete cur.meta.draftOrderDrawnAt;
+      delete cur.meta.draftOpenedAt; delete cur.meta.draftOrderDrawnAt; delete cur.meta.draftCompletedAt;
       cur.meta.currentRound = 1;
       cur.autoResults.ingested = {};
       pushFeed(cur, "🎲", "The draft was reset. Jaren can start it again from Admin.");
@@ -1412,7 +1453,7 @@ function showHistory(i) {
   const h = state.seasonHistory[i];
   if (!h) return;
   const teams = (h.teams || []).slice().sort((a, b) => b.totalPoints - a.totalPoints);
-  showSheet(`${esc(h.year)} ${h.type === "motocross" ? "Pro Motocross" : "Supercross"}`,
+  showSheet(`${esc(h.year)} ${h.type === "motocross" ? "Pro Motocross" : h.type === "smx" ? "SMX Playoffs" : "Supercross"}`,
     teams.map((t, j) => {
       const roster = (h.rosters || []).find(r => r.id === t.id);
       return `<div class="row"><span class="rank ${j < 3 ? "r" + (j + 1) : ""}">${j + 1}</span><div class="row-main"><div class="row-title"><span class="t">${esc(t.name)}</span></div><div class="row-sub">${roster ? esc(roster.picks.map(p => p.name).join(" · ")) : ""}</div></div><div class="num sm">${t.totalPoints}</div></div>`;
