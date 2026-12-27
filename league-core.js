@@ -202,6 +202,22 @@
 
   // Score one race for every team. Returns per-team points plus the line items
   // (used by the round breakdown and by live points during a race).
+  // Every holeshot of the night: 1 in Supercross, 2 motos outdoors, 3 at a Triple Crown.
+  function holeshotIds(rr) { return rr ? [rr.holeshotRiderId, rr.holeshotRiderId2, rr.holeshotRiderId3].map(Number).filter(Boolean) : []; }
+  // Triple Crown overall: lowest total of the race finishes; a tie goes to the
+  // better finish in the latest race. races: [{riderId: position}] in order.
+  function tripleCrownOverall(races) {
+    races = (races || []).filter(r => r && Object.keys(r).length);
+    const ids = new Set();
+    races.forEach(r => Object.keys(r).forEach(id => ids.add(Number(id))));
+    const rows = [...ids].map(id => {
+      const f = races.map(r => Number(r[id]) || 23);
+      return { id, sum: f.reduce((a, b) => a + b, 0), last: f[f.length - 1] };
+    }).sort((a, b) => a.sum - b.sum || a.last - b.last);
+    const out = {};
+    rows.slice(0, 22).forEach((r, i) => { out[r.id] = i + 1; });
+    return out;
+  }
   function scoreRound(state, rr) {
     const s = settings(state);
     const HS = Number(s.holeshotBonus) || 0, WC = Number(s.wildcardBonus) || 0;
@@ -215,8 +231,7 @@
         if (!slot.finish) { missing = true; return Object.assign({ pts: 0, base: 0, hs: 0, wc: 0 }, slot); }
         const base = pointsForFinish(state, slot.finish);
         let hsPts = 0;
-        if (rr.holeshotRiderId && Number(rr.holeshotRiderId) === slot.riderId) hsPts += HS;
-        if (rr.holeshotRiderId2 && Number(rr.holeshotRiderId2) === slot.riderId) hsPts += HS;
+        holeshotIds(rr).forEach(id => { if (id === slot.riderId) hsPts += HS; });
         const wcPts = wcs.includes(slot.finish) ? WC : 0;
         let pts = base + hsPts + wcPts;
         if (slot.usedStandby) pts = Math.round(pts * PCT);
@@ -742,8 +757,9 @@
     });
     if (Object.keys(positions).length < 10) return null;
 
-    const hs = [0, 0];
-    for (let m = 0; m < 2; m++) {
+    const hs = [0, 0, 0];
+    const races = Math.max(1, (opts.holeshotNames || []).length, ...rows.map(r => (r.starts || []).length));
+    for (let m = 0; m < 3; m++) {
       const lead = rows.find(r => r.starts && Number(r.starts[m]) === 1);
       const r = lead ? resolveRider(state, lead.name) : null;
       if (r) hs[m] = r.id;
@@ -761,7 +777,8 @@
 
     state.roundResults[round] = {
       submitted: true, round: Number(round), positions,
-      holeshotRiderId: hs[0], holeshotRiderId2: hs[1],
+      holeshotRiderId: hs[0], holeshotRiderId2: hs[1], holeshotRiderId3: hs[2],
+      tripleCrown: races === 3,
       wildcardPosition: wildcard, wildcardReshuffle: 0,
       autoSubmitted: !opts.manual, source: opts.source || "", sourceEventName: opts.eventName || "",
       submittedAt: existing.submittedAt || now
@@ -1070,6 +1087,18 @@
     return t ? t.totals : [];
   }
   // supermotocross.com race page: the rider row carrying the holeshot badge
+  // A Triple Crown line-up sheet ("450 Race #2") lists the previous race's
+  // finishes in its RESULT column as "[4] 17/13:28.578". → {name: position}
+  function parseLineupResults(html) {
+    const out = {};
+    (String(html || "").match(/<tr[\s\S]*?<\/tr>/gi) || []).forEach(tr => {
+      const tds = (tr.match(/<td\b[^>]*>[\s\S]*?<\/td>/gi) || []).map(c => text(c));
+      if (tds.length < 6) return;
+      const m = tds[5].match(/^\s*\[(\d+)\]/);
+      if (m && /[A-Za-z]/.test(tds[3])) out[tds[3]] = Number(m[1]);
+    });
+    return Object.keys(out).length >= 10 ? out : null;
+  }
   function parseHoleshotName(html) {
     const i = String(html || "").indexOf("smx-holeshot-badge");
     if (i < 0) return null;
@@ -1092,7 +1121,8 @@
     const hay = normName(`${feed.event} ${feed.track}`);
     const ours = [r.city, r.venue, r.name].some(x => { const n = normName(x).split(" ")[0]; return n && n.length > 2 && hay.includes(n); });
     const series = (state.season || {}).series;
-    const sessionOk = /450/.test(feed.session) && (series === "sx" ? /main\s*event/i.test(feed.session) : /moto/i.test(feed.session));
+    const sessionOk = /450/.test(feed.session) && (series === "sx" ? /main\s*event|\brace\b/i.test(feed.session) : /moto/i.test(feed.session));
+    const tcm = series === "sx" ? feed.session.match(/(?:#|\brace\s*|main\s*event\s*)([123])\b/i) : null;
     if (!ours || !sessionOk) return null;
     const positions = {};
     feed.rows.forEach(row => {
@@ -1101,7 +1131,9 @@
       if (rd && !positions[rd.id]) positions[rd.id] = row.position;
     });
     if (Object.keys(positions).length < 5) return null;
-    return { round: r.round, session: feed.session.replace(/\s*\(.*\)$/, ""), at: Date.now(), positions, lapsLeft: feed.lapsLeft == null ? null : Number(feed.lapsLeft) };
+    const board = { round: r.round, session: feed.session.replace(/\s*\(.*\)$/, ""), at: Date.now(), positions, lapsLeft: feed.lapsLeft == null ? null : Number(feed.lapsLeft) };
+    if (tcm) board.tc = Number(tcm[1]);
+    return board;
   }
   // Does an official page's rider list look like ours? (picks the right class)
   function matchCount(state, rows) { return rows.filter(r => r.position <= 22 && resolveRider(state, r.name)).length; }
@@ -1114,7 +1146,7 @@
     settings, clone, rider, team, riderName, teamName, zoned, zonedToUtc,
     normName, resolveRider, titleCaseName, addRider, keepOut, putBack, isKeptOut, riderInUse, parseEntryList,
     pointsForFinish, reversePointsForFinish, wildcardPositions, standbyChain, teamSlots, reversePick,
-    effectiveSlots, scoreRound, recalcAll, wildcardPaid, scoredRounds, standings,
+    effectiveSlots, scoreRound, recalcAll, holeshotIds, tripleCrownOverall, parseLineupResults, wildcardPaid, scoredRounds, standings,
     pickNumbers, slotFor, standbyPool, addStandby, removeStandby, standbyUsed,
     announceFirstWildcard, draftSequence, draftStatus, pickLabel, draftDoneAt, validatePick, shareFactor, riderAvailability, rankedRiders, autoPickRider,
     daytimeDeadline, schedule, roundInfo, roundName, totalRounds, firstRaceAt, lastRaceAt, seasonOver,

@@ -195,7 +195,7 @@
         screen: () => withDemo(lg("season"), () => { showBreakdown(2, ME); return ""; }) },
 
       { eyebrow: "Race day", title: "Points update live",
-        text: "During the main event, Home shows live points as the race runs. The <b>wildcard</b> is a random finishing spot worth bonus points; it's announced before the race.",
+        text: "During the main event, Home shows live points as the race runs. The <b>wildcard</b> is a random finishing spot worth bonus points; it's announced before the race. At a <b>Triple Crown</b>, live points follow the overall across all three races.",
         screen: () => { const d = lg("season"); const lv = { round: 4, positions: Object.assign({}, (d.roundResults[3] || {}).positions), at: Date.now() };
           return withDemo(d, () => page(renderHome()), { live: lv }); } },
 

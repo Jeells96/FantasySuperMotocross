@@ -52,6 +52,7 @@ export default {
       }
       if (path === "/vapid") return json(req, { publicKey: env.VAPID_PUBLIC_KEY });
       if (path === "/live") return liveRelay(req, url.searchParams.get("series"), ctx);
+      if (path === "/tc") return tcRelay(req, String(url.searchParams.get("date") || ""), ctx);
       if (path === "/calendar.ics") return calendarFeed(ctx);
       if (path === "/career") {
         const name = String(url.searchParams.get("name") || "").slice(0, 60);
@@ -222,6 +223,36 @@ const LIVE_FEEDS = {
   mx: ["https://americanmotocrosslive.com/xml/mx/RaceResults.json"],
   smx: ["https://americanmotocrosslive.com/xml/mx/RaceResults.json", "https://americansupercrosslive.com/xml/sx/RaceResults.json"]
 };
+// Triple Crown, live: finished races' results, read off the official line-up
+// sheets (the "450 Race #2" sheet carries race 1's finishes, #3 race 2's).
+// Cached a minute at the edge; no KV.
+async function tcRelay(req, date, ctx) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return json(req, { error: "date" }, 400);
+  const cache = caches.default;
+  const key = new Request(`https://tc-cache.fsmx/sx/${date}`);
+  let hit = await cache.match(key);
+  if (!hit) {
+    const races = {};
+    try {
+      const base = RESULTS_BASE.sx;
+      const ev = L.parseResultsEvents(await getText(`${base}/events/`)).find(e => e.date === date);
+      if (ev) {
+        const page = await getText(`${base}/results/?p=view_event&id=${ev.id}`);
+        const links = {};
+        for (const m of page.matchAll(/href="([^"]*view_heat_sheet[^"]*)"[^>]*>\s*450[^<]*?(?:Race|Main Event)\s*#?\s*([123])\s*</gi)) links[m[2]] = m[1].replace(/&amp;/g, "&");
+        for (const n of [2, 3]) {
+          if (!links[n]) continue;
+          const res = L.parseLineupResults(await getText(base + links[n]).catch(() => ""));
+          if (res) races[n - 1] = res;
+        }
+      }
+    } catch (e) { /* nothing yet */ }
+    hit = new Response(JSON.stringify({ races }), { headers: { "Content-Type": "application/json", "Cache-Control": "max-age=60" } });
+    ctx.waitUntil(cache.put(key, hit.clone()));
+  }
+  const body = await hit.text();
+  return new Response(body, { headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...cors(req) } });
+}
 async function liveRelay(req, series, ctx) {
   const urls = LIVE_FEEDS[series] || LIVE_FEEDS.sx;
   const cache = caches.default;

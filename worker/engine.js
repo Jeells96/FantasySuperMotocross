@@ -124,11 +124,12 @@ async function fetchOfficial(env, state, r, now) {
     } catch (e) { /* next class */ }
   }
   if (best && L.looksComplete(state, best.rows)) {
-    // Supercross box scores carry no start data — read the holeshot off supermotocross.com.
-    const hasStarts = best.rows.some(x => (x.starts || []).some(v => Number(v) > 0));
-    let holeshot = null;
-    if (!hasStarts && series === "sx") holeshot = await fetchSxHoleshot(env, state, r).catch(() => null);
-    return { rows: best.rows, source: "official box score", eventName: ev.name, holeshotNames: holeshot ? [holeshot] : [] };
+    // Supercross box scores often lack start data (none at a normal round, no
+    // race 3 at a Triple Crown) — fill the gaps from supermotocross.com.
+    const races = Math.max(1, ...best.rows.map(x => (x.starts || []).length));
+    const missing = [...Array(races).keys()].some(m => !best.rows.some(x => Number((x.starts || [])[m]) === 1));
+    const holeshotNames = missing && series === "sx" ? await fetchSxHoleshots(env, state, r).catch(() => []) : [];
+    return { rows: best.rows, source: "official box score", eventName: ev.name, holeshotNames };
   }
 
   // 2) Season points table — every round in one page.
@@ -143,9 +144,8 @@ async function fetchOfficial(env, state, r, now) {
                     table.columns.find(c => c.round === r.round);
         const rows = col ? table.byRound[col.round] : null;
         if (rows && L.looksComplete(state, rows)) {
-          let holeshot = null;
-          if (series === "sx") holeshot = await fetchSxHoleshot(env, state, r).catch(() => null);
-          return { rows, source: "official season results", eventName: ev.name, holeshotNames: holeshot ? [holeshot] : [] };
+          const holeshotNames = series === "sx" ? await fetchSxHoleshots(env, state, r).catch(() => []) : [];
+          return { rows, source: "official season results", eventName: ev.name, holeshotNames };
         }
       }
     } catch (e) { /* try live timing */ }
@@ -159,7 +159,8 @@ function seriesLinkOk(series, label) {
   return word.test(label) && !/playoff|combined|smx/i.test(label);
 }
 // Supercross holeshot: supermotocross.com badges it on each main event page.
-async function fetchSxHoleshot(env, state, r) {
+// Holeshots off supermotocross.com: [main event] or, at a Triple Crown, [race 1, race 2, race 3].
+async function fetchSxHoleshots(env, state, r) {
   const year = state.season.year;
   let idx = await kvJson(env, `smx-slugs:${year}`);
   if (!idx) {
@@ -175,8 +176,16 @@ async function fetchSxHoleshot(env, state, r) {
     const sc = tokens.filter(t => parts.includes(t)).length;
     if (sc > bestScore || (sc === bestScore && slug && s.length < slug.length && sc > 0)) { slug = s; bestScore = sc; }
   });
-  if (!slug || !bestScore) return null;
-  return L.parseHoleshotName(await getText(`https://www.supermotocross.com/results/${year}/${slug}/450-main-event/`));
+  if (!slug || !bestScore) return [];
+  const base = `https://www.supermotocross.com/results/${year}/${slug}`;
+  const index = await getText(`${base}/`).catch(() => "");
+  if (/450-race-1\//.test(index)) {
+    const out = [];
+    for (let n = 1; n <= 3; n++) out.push(L.parseHoleshotName(await getText(`${base}/450-race-${n}/`).catch(() => "")) || "");
+    return out;
+  }
+  const one = L.parseHoleshotName(await getText(`${base}/450-main-event/`));
+  return one ? [one] : [];
 }
 
 // ─── Daily backup (14 kept) ─────────────────────────────────────────────────

@@ -341,13 +341,39 @@ async function pollLive() {
   livePolling = true; livePollAt = Date.now();
   try {
     const res = await fetch(`${PUSH_API}/live?series=${encodeURIComponent(state.season.series)}`, { cache: "no-store" });
-    const board = L.liveBoard(state, r, L.parseLiveFeed(await res.json()));
+    let board = L.liveBoard(state, r, L.parseLiveFeed(await res.json()));
+    if (board && board.tc) board = await tripleCrownBoard(board, r);
     const was = liveBoard ? JSON.stringify([liveBoard.session, liveBoard.positions]) : "";
     if (board) { if (was === JSON.stringify([board.session, board.positions]) && liveBoard) board.at = liveBoard.at; liveBoard = board; }
-    else if (liveBoard && Date.now() - liveBoard.at > 15 * 60000) liveBoard = null;
+    else if (liveBoard && Date.now() - liveBoard.at > (liveBoard.tc ? 45 : 15) * 60000) liveBoard = null;
     if ((liveBoard ? JSON.stringify([liveBoard.session, liveBoard.positions]) : "") !== was) scheduleRender();
   } catch (e) { /* feed down. Try again next tick */ }
   livePolling = false;
+}
+// Triple Crown: the current race's running order + the finished races →
+// the overall right now. Finished races come from the official line-up sheets
+// (via the worker); races watched here are remembered as a backup.
+const tcSeen = {};
+let tcCache = { at: 0, date: "", races: {} };
+async function tripleCrownBoard(board, r) {
+  const n = board.tc;
+  tcSeen[`${r.round}:${n}`] = board.positions;
+  if (n > 1 && (Date.now() - tcCache.at > 60000 || tcCache.date !== r.date)) {
+    try {
+      const j = await (await fetch(`${PUSH_API}/tc?date=${encodeURIComponent(r.date || "")}`, { cache: "no-store" })).json();
+      const races = {};
+      Object.entries(j.races || {}).forEach(([k, byName]) => {
+        const pos = {};
+        Object.entries(byName).forEach(([nm, p]) => { const rd = L.resolveRider(state, nm); if (rd && !pos[rd.id]) pos[rd.id] = p; });
+        races[k] = pos;
+      });
+      tcCache = { at: Date.now(), date: r.date, races };
+    } catch (e) { /* keep what we have */ }
+  }
+  const races = [];
+  for (let k = 1; k < n; k++) races.push((tcCache.date === r.date && tcCache.races[k]) || tcSeen[`${r.round}:${k}`] || {});
+  races.push(board.positions);
+  return Object.assign({}, board, { racePositions: board.positions, positions: L.tripleCrownOverall(races) });
 }
 function liveNow() {
   return liveBoard && liveBoard.positions ? liveBoard : null;
@@ -473,7 +499,7 @@ function heroHtml(ph) {
       const mine = myTeams().map(id => ls.rows.findIndex(r => r.teamId === id)).filter(i => i >= 0);
       return `<div class="hero live"><div class="eyebrow"><span class="pulse-dot"></span> Live · ${esc(L.roundName(state, lv.round))}</div>
         <div class="hero-title">${esc(lv.session || "Main event")}</div>
-        <div class="hero-sub">Points if they finished right now${lv.lapsLeft != null && lv.lapsLeft >= 0 ? ` · ${lv.lapsLeft} lap${lv.lapsLeft === 1 ? "" : "s"} to go` : ""} · updated ${esc(timeAgo(lv.at))}</div>
+        <div class="hero-sub">${lv.tc ? `Triple Crown · race ${lv.tc} of 3 · points from the overall so far` : "Points if they finished right now"}${lv.lapsLeft != null && lv.lapsLeft >= 0 ? ` · ${lv.lapsLeft} lap${lv.lapsLeft === 1 ? "" : "s"} to go` : ""} · updated ${esc(timeAgo(lv.at))}</div>
         <div class="hero-row">${mine.map(i => `<span class="chip accent">${esc(ls.rows[i].name)}: ${ls.rows[i].pts} pts · ${ordinal(i + 1)}</span>`).join("")}${ls.wildcard ? `<span class="chip gold">Wildcard P${ls.wildcard}</span>` : ""}</div></div>`;
     }
     const next = L.nextRound(state);
@@ -559,7 +585,7 @@ function lastRaceCard() {
   const sc = L.scoreRound(state, rr);
   const hit = state.teams.filter(t => (sc.teamFlags[t.id] || {}).wc).map(t => t.name);
   const top = state.teams.map(t => ({ name: t.name, pts: sc.teamPoints[t.id] || 0 })).sort((a, b) => b.pts - a.pts)[0];
-  const hs = [rr.holeshotRiderId, rr.holeshotRiderId2].filter(Boolean).map(id => shortName(L.riderName(state, id)));
+  const hs = L.holeshotIds(rr).map(id => shortName(L.riderName(state, id)));
   return `<div class="card tap" data-act="lastrace" data-round="${rr.round}"><div class="card-head"><div class="card-title">Last race</div><span class="card-link">${esc(L.roundName(state, rr.round))} →</span></div>
     <div class="last-race">
       <div class="lr-row"><span class="lr-k">Wildcard</span><div class="grow"><b>P${wcs[wcs.length - 1] || "–"}</b><span class="lr-s">${wcs.length > 1 ? `Drew P${wcs[0]}, nobody had it. Reshuffled. ` : ""}${hit.length ? `${esc(hit.join(" & "))} +${s.wildcardBonus}` : "Nobody hit it"}</span></div></div>
@@ -1170,7 +1196,7 @@ function renderResults() {
   const prev = sched[idx - 1], next = sched[idx + 1];
   out.push(`<div class="round-nav">${prev ? `<button class="btn sm" data-act="round" data-round="${prev.round}">‹ ${esc(prev.name)}</button>` : "<span></span>"}${next ? `<button class="btn sm" data-act="round" data-round="${next.round}">${esc(next.name)} ›</button>` : "<span></span>"}</div>`);
   if (rr && rr.positions && Object.keys(rr.positions).length) out.push(...roundDetail(info, rr));
-  else if (lv && Number(lv.round) === ui.round) out.push(liveCard(lv), finishingOrder(lv.positions, "Running order"));
+  else if (lv && Number(lv.round) === ui.round) out.push(liveCard(lv), finishingOrder(lv.positions, lv.tc ? `Overall so far · race ${lv.tc} of 3` : "Running order"));
   else {
     const wc = L.announcedWildcard(state, ui.round);
     const future = Number(info.startsAt) > Date.now();
@@ -1186,7 +1212,7 @@ function roundDetail(info, rr) {
   const sc = L.scoreRound(state, rr);
   const rows = state.teams.map(t => ({ id: t.id, name: t.name, pts: sc.teamPoints[t.id] || 0, f: sc.teamFlags[t.id] || {} })).sort((a, b) => b.pts - a.pts || a.name.localeCompare(b.name));
   const wcs = L.wildcardPositions(rr);
-  const hs = [rr.holeshotRiderId, rr.holeshotRiderId2].filter(Boolean).map(id => shortName(L.riderName(state, id)));
+  const hs = L.holeshotIds(rr).map(id => shortName(L.riderName(state, id)));
   const mine = new Set(myTeams());
   return [`<div class="card"><div class="eyebrow">Round ${info.round} · ${esc(fmtDay(info.startsAt))}</div>
       <div class="hero-title" style="font-size:28px">${esc(info.name)}</div>
@@ -1210,7 +1236,7 @@ function finishingOrder(positions, title, rr) {
     return [...a.r1Teams, ...a.r2Teams].map(t => L.teamName(state, t));
   };
   return `<details class="admin" data-key="fin-${title}"><summary>${esc(title)} <span class="muted small" style="font-family:inherit;font-weight:500;text-transform:none;letter-spacing:0">${list.length} riders</span></summary><div class="body">
-    ${list.map(x => `<div class="row tap" data-act="rider" data-rider="${x.id}" style="padding:8px 0;min-height:0"><span class="rank">${x.p}</span>${riderPic(x.id, 32)}<div class="row-main"><div class="row-title"><span class="t">${esc(L.riderName(state, x.id))}</span>${wcs.includes(x.p) ? `<span class="tag">WC</span>` : ""}${rr && (rr.holeshotRiderId === x.id || rr.holeshotRiderId2 === x.id) ? `<span class="tag">HS</span>` : ""}</div><div class="row-sub">${esc(owners(x.id).join(", "))}</div></div><span class="muted small">${L.pointsForFinish(state, x.p)} pts</span></div>`).join("")}</div></details>`;
+    ${list.map(x => `<div class="row tap" data-act="rider" data-rider="${x.id}" style="padding:8px 0;min-height:0"><span class="rank">${x.p}</span>${riderPic(x.id, 32)}<div class="row-main"><div class="row-title"><span class="t">${esc(L.riderName(state, x.id))}</span>${wcs.includes(x.p) ? `<span class="tag">WC</span>` : ""}${rr && L.holeshotIds(rr).includes(x.id) ? `<span class="tag">HS${L.holeshotIds(rr).filter(h => h === x.id).length > 1 ? "×" + L.holeshotIds(rr).filter(h => h === x.id).length : ""}</span>` : ""}</div><div class="row-sub">${esc(owners(x.id).join(", "))}</div></div><span class="muted small">${L.pointsForFinish(state, x.p)} pts</span></div>`).join("")}</div></details>`;
 }
 
 // ═══ LEAGUE ═════════════════════════════════════════════════════════════════
@@ -1222,7 +1248,8 @@ function renderLeague() {
     <div class="grid-inputs">${pts.map((p, i) => `<label>P${i + 1}<input value="${p}" disabled></label>`).join("")}<label>P${pts.length + 1}+<input value="${s.pointsLowerTier}" disabled></label></div>
     <div class="kv" style="margin-top:14px">
       <dt>Wildcard</dt><dd>+${s.wildcardBonus} for a random spot, P${s.wildcardMin}–P${s.wildcardMax}. Redrawn if nobody hits it.</dd>
-      <dt>Holeshot</dt><dd>+${s.holeshotBonus}${state.season.series !== "sx" ? " per moto" : ""}</dd>
+      <dt>Holeshot</dt><dd>+${s.holeshotBonus}${state.season.series !== "sx" ? " per moto" : " (each race at a Triple Crown)"}</dd>
+      ${state.season.series === "sx" ? `<dt>Triple Crown</dt><dd>Scored on the night's overall finish.</dd>` : ""}
       <dt>🤕 Standby</dt><dd>${s.standbyPercent}% of the points when they fill in. Picking one is final.</dd>
     </div></div>`);
   out.push(`<div class="card"><div class="card-head"><div class="card-title">Reverse Pick scoring</div></div>
@@ -1290,7 +1317,7 @@ function renderAdmin() {
   out.push(`<details class="admin" data-key="results"><summary>🏁 Results</summary><div class="body">
     <div class="field"><label>Round</label><select class="input" id="adRound">${sched.map(r => `<option value="${r.round}" ${r.round === Number(ui.adminRound) ? "selected" : ""}>${r.round}. ${esc(r.name)}${state.roundResults[r.round] && state.roundResults[r.round].positions ? " ✓" : ""}</option>`).join("")}</select></div>
     ${rr && rr.positions ? `<div class="row-sub wrap" style="margin-bottom:10px">Scored ${esc(timeAgo(rr.submittedAt || Date.now()))} from ${esc(rr.source || "manual entry")}.</div>
-      <div class="field"><label>Holeshot${state.season.series === "mx" ? " (moto 1 / moto 2)" : ""}</label><div class="inline"><select class="input grow" id="adHs1">${riderOpts(rr.holeshotRiderId)}</select>${state.season.series === "mx" ? `<select class="input grow" id="adHs2">${riderOpts(rr.holeshotRiderId2)}</select>` : ""}<button class="btn sm" data-act="seths">Save</button></div></div>` : ""}
+      <div class="field"><label>Holeshot${rr.tripleCrown ? " (race 1 / 2 / 3)" : state.season.series === "mx" ? " (moto 1 / moto 2)" : ""}</label><div class="inline" style="flex-wrap:wrap"><select class="input grow" id="adHs1">${riderOpts(rr.holeshotRiderId)}</select>${state.season.series === "mx" || rr.tripleCrown ? `<select class="input grow" id="adHs2">${riderOpts(rr.holeshotRiderId2)}</select>` : ""}${rr.tripleCrown ? `<select class="input grow" id="adHs3">${riderOpts(rr.holeshotRiderId3)}</select>` : ""}<button class="btn sm" data-act="seths">Save</button></div></div>` : ""}
     <div class="field"><label>Wildcard position</label><div class="inline"><input class="input" style="width:90px" type="number" min="1" max="22" id="adWc" value="${rr && rr.positions ? (rr.wildcardReshuffle || rr.wildcardPosition || "") : L.announcedWildcard(state, ui.adminRound) || ""}"><button class="btn sm" data-act="setwc">Save</button></div></div>
     <div class="field"><label>Enter results by hand</label><textarea class="input" id="adPaste" placeholder="One rider per line, in finishing order:&#10;1 Eli Tomac&#10;2 Ken Roczen&#10;…  (pasting from the results site works too)"></textarea></div>
     <div class="hero-row"><button class="btn sm primary" data-act="manualresults">Score this round</button>${rr && rr.positions ? `<button class="btn sm red" data-act="delresults">Delete results</button>` : ""}<button class="btn sm" data-act="runbot">Fetch official now</button></div></div></details>`);
@@ -1320,7 +1347,7 @@ function renderAdmin() {
 
   out.push(`<details class="admin" data-key="accounts"><summary>Accounts</summary><div class="body">
     ${allAccounts().map(a => `<div class="row" style="padding:8px 0"><div class="row-main"><div class="row-title"><span class="t">${esc(a.name)}</span>${FSMXCore.isAdminAccount(a) ? `<span class="pill gold">admin</span>` : ""}</div><div class="row-sub">${a.teamId != null ? `Team: ${esc(L.teamName(state, a.teamId))}` : "Helper"}${(a.kidTeamIds || []).length ? ` · runs ${esc(a.kidTeamIds.map(id => L.teamName(state, id)).join(", "))}` : ""}</div></div>
-      <button class="btn sm" data-act="resetpin" data-acct="${a.id}">Reset PIN</button>${FSMXCore.isAdminAccount(a) ? "" : `<button class="btn sm red" data-act="removeacct" data-acct="${a.id}">✕</button>`}</div>`).join("") || `<div class="muted small">No one has signed in yet.</div>`}</div></details>`);
+      ${FSMXCore.isAdminAccount(a) ? `<button class="btn sm" data-act="resetpin" data-acct="${a.id}">Reset PIN</button>` : ""}${FSMXCore.isAdminAccount(a) ? "" : `<button class="btn sm red" data-act="removeacct" data-acct="${a.id}">✕</button>`}</div>`).join("") || `<div class="muted small">No one has signed in yet.</div>`}</div></details>`);
 
   out.push(`<details class="admin" data-key="backups"><summary>Backups</summary><div class="body">
     <div class="row-sub wrap" style="margin-bottom:10px">A copy is saved every day and right before each new season.</div>
@@ -1505,11 +1532,13 @@ const ACTIONS = {
     const h1 = Number(document.getElementById("adHs1").value) || 0;
     const h2el = document.getElementById("adHs2");
     const h2 = h2el ? Number(h2el.value) || 0 : 0;
+    const h3el = document.getElementById("adHs3");
+    const h3 = h3el ? Number(h3el.value) || 0 : 0;
     const n = Number(ui.adminRound);
     commit("holeshot", cur => {
       const rr = cur.roundResults[n];
       if (!rr) fail("That round isn't scored.");
-      rr.holeshotRiderId = h1; rr.holeshotRiderId2 = h2;
+      rr.holeshotRiderId = h1; rr.holeshotRiderId2 = h2; if (h3el) rr.holeshotRiderId3 = h3;
       L.recalcAll(cur);
     }).then(r => r.ok && showToast("Holeshot saved. Points updated.", "success"));
   },
@@ -1877,7 +1906,7 @@ function showRiderSheet(riderId, opts) {
     ${lv && lv.positions[riderId] ? `<div class="warn-row live-row"><span style="color:var(--accent)">●</span> <div class="grow">Running <b>P${lv.positions[riderId]}</b> right now in ${esc(lv.session)}</div></div>` : ""}
     ${own.length ? `<div class="sheet-label">On these teams</div>${own.map(o => `<div class="row tap" data-act="team" data-team="${o.id}"><div class="row-main"><div class="row-title"><span class="t">${esc(L.teamName(state, o.id))}</span></div><div class="row-sub">${esc(o.how)}</div></div><span class="chev">›</span></div>`).join("")}` : ""}
     ${scored.length ? `<div class="sheet-label">This season</div>
-      ${scored.slice().reverse().map(rr => { const f = Number((rr.positions || {})[riderId] || 0); const hs = rr.holeshotRiderId === riderId || rr.holeshotRiderId2 === riderId; return `<div class="row" style="min-height:0;padding:9px 0"><div class="row-main"><div class="row-title"><span class="t">${esc(L.roundName(state, rr.round))}</span>${hs ? `<span class="tag">HS</span>` : ""}${L.wildcardPositions(rr).includes(f) && f ? `<span class="tag">WC</span>` : ""}</div></div><div class="row-end"><div class="num sm">${f ? "P" + f : "—"}</div><div class="delta">${f ? L.pointsForFinish(state, f) + " pts" : "didn't race"}</div></div></div>`; }).join("")}` : ""}
+      ${scored.slice().reverse().map(rr => { const f = Number((rr.positions || {})[riderId] || 0); const hs = L.holeshotIds(rr).includes(riderId); return `<div class="row" style="min-height:0;padding:9px 0"><div class="row-main"><div class="row-title"><span class="t">${esc(L.roundName(state, rr.round))}</span>${hs ? `<span class="tag">HS</span>` : ""}${L.wildcardPositions(rr).includes(f) && f ? `<span class="tag">WC</span>` : ""}</div></div><div class="row-end"><div class="num sm">${f ? "P" + f : "—"}</div><div class="delta">${f ? L.pointsForFinish(state, f) + " pts" : "didn't race"}</div></div></div>`; }).join("")}` : ""}
     <div class="sheet-label">Past seasons</div>
     <div id="rcareer">${careerHtml(r)}</div></div>
     ${admin}`;
@@ -2340,7 +2369,7 @@ function renderSigninGate(){
       <div class="gate-sub">Your name the way the family knows you.</div>
       <input id="gateJoinName" class="gate-input" placeholder="e.g. Uncle Mike" maxlength="24" autocomplete="off" />
       <div class="pin-error">${escHtml(gateState.error || "")}</div>
-      <button class="gate-big-btn" data-gate="join-next">Next: choose a PIN</button>
+      <button class="gate-big-btn" data-gate="join-next">Join</button>
     `, { progress: "signin" });
   }
   if(v === "helper"){
@@ -2486,6 +2515,7 @@ function wireGate(){
       const a = allAccounts().find(x => x.id === el.dataset.account);
       if(!a) return;
       gateState.accountId = a.id; gateState.pin = ""; gateState.error = "";
+      if(!FSMXCore.isAdminAccount(a)) return signInNoPin(a);
       if(!a.pinHash){ gateState.creating = { existingId: a.id, name: a.name }; gateState.view = "create"; }
       else gateState.view = "pin";
       renderGate();
@@ -2526,6 +2556,13 @@ function onPickTeam(teamId, confirmed){
   gateState.teamId = teamId;
   gateState.error = "";
   gateState.pin = "";
+  // Only the admin account has a PIN. Everyone else just taps their name.
+  if(owner && !FSMXCore.isAdminAccount(owner)) return signInNoPin(owner);
+  if(!owner && teamId !== FSMXCore.ADMIN_TEAM_ID){
+    gateState.accountId = null;
+    gateState.creating = { teamId, name: teamById(teamId)?.name || gateTeams().find(t => t.id === teamId)?.name || "Player", kidTeamIds: [] };
+    return finishCreateAccount();
+  }
   if(owner && !owner.pinHash){
     // PIN was reset by the commissioner → straight to choosing a new one.
     gateState.accountId = owner.id;
@@ -2549,6 +2586,11 @@ function onPickTeam(teamId, confirmed){
   renderGate();
 }
 
+function signInNoPin(acct){
+  setSession(acct.id);
+  showToast(`Signed in as ${acct.name}`, "success");
+  runGates();
+}
 async function onPinKey(key){
   if(key === "del"){ gateState.pin = gateState.pin.slice(0, -1); gateState.error = ""; renderGate(); return; }
   if(gateState.pin.length >= 4) return;
@@ -2609,7 +2651,7 @@ function shakePin(){
 
 async function finishCreateAccount(){
   const c = gateState.creating || {};
-  if(!c.pin) return;
+  if(!c.pin && c.teamId === FSMXCore.ADMIN_TEAM_ID) return;   // only the admin has a PIN
   if(c.newTeam && c.teamId == null){
     const id = await joinLeague(c.name);
     if(!id){ gateState.view = "join"; gateState.error = "Couldn't add you. Joining may have just closed."; renderGate(); return; }
@@ -2627,7 +2669,7 @@ async function finishCreateAccount(){
     id: newId("a_"),
     name: c.name,
     salt,
-    pinHash: await hashPin(c.pin, salt),
+    pinHash: c.pin ? await hashPin(c.pin, salt) : "",
     teamId: c.teamId != null ? c.teamId : null,
     kidTeamIds: [],
     // Helpers exist to run kids' teams, so they go straight to picking them.
@@ -2702,8 +2744,8 @@ async function onGateAction(action){
     if(gateTeams().some(t => L.normName(t.name) === L.normName(name))){ gateState.error = `${name} is already on the list. Go back and tap it to sign in.`; renderGate(); return; }
     if(allAccounts().some(a => a.name.toLowerCase() === name.toLowerCase())){ gateState.error = "That name's taken. Sign in from the list instead."; renderGate(); return; }
     gateState.creating = { newTeam: true, name, kidTeamIds: [] };
-    gateState.view = "create"; gateState.pin = ""; gateState.error = "";
-    renderGate();
+    gateState.pin = ""; gateState.error = "";
+    await finishCreateAccount();
     return;
   }
   if(action === "kid-new"){ gateState.kidsView = "newkid"; gateState.error = ""; renderGate(); return; }
@@ -2723,8 +2765,8 @@ async function onGateAction(action){
     if(name.length < 2){ gateState.error = "Type your name."; renderGate(); return; }
     if(allAccounts().some(a => a.name.toLowerCase() === name.toLowerCase())){ gateState.error = "That name's taken. Sign in from the list instead."; renderGate(); return; }
     gateState.creating = { teamId: null, name, kidTeamIds: [] };
-    gateState.view = "create"; gateState.pin = ""; gateState.error = "";
-    renderGate();
+    gateState.pin = ""; gateState.error = "";
+    await finishCreateAccount();
     return;
   }
   if(action === "kids-no" || action === "kids-done"){
@@ -3095,7 +3137,7 @@ function renderAccountSheet(){
 
     <div class="acct-section">
       <div class="acct-label">Account</div>
-      <div class="acct-row"><span>PIN</span><button class="btn sm" data-acct="change-pin">Change PIN</button></div>
+      ${isAdmin() ? `<div class="acct-row"><span>PIN</span><button class="btn sm" data-acct="change-pin">Change PIN</button></div>` : ""}
       ${FSMXCore.isAdminAccount(acct) ? `<div class="acct-row"><span>League admin</span><button class="btn sm" data-acct="admin">Open Admin</button></div>` : `<div class="acct-row"><span class="muted small">League admin: ${escHtml(adminName())}</span></div>`}
       <button class="btn red" style="width:100%;margin-top:10px;" data-acct="signout">Sign out of this device</button>
     </div>
@@ -3143,7 +3185,7 @@ function onAccountAction(action, el){
     return;
   }
   if(action === "signout"){
-    customConfirm("Sign out of this device? You'll need your PIN to sign back in, and this device stops getting your alerts.", async () => {
+    customConfirm(`Sign out of this device? ${isAdmin() ? "You'll need your PIN to sign back in, and this" : "This"} device stops getting your alerts.`, async () => {
       await unregisterPushForThisDevice();
       clearSession();
       closeSheet("acctSheet");
