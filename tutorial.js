@@ -249,28 +249,62 @@
     ];
   }
 
+  // ─── Menu, pause (✕ keeps your spot) and exit ─────────────────────────────
+  const POS_KEY = "fsmx_tut_pos";
+  const TOPIC_NAMES = { "The season": "Standings & other teams", "Rider out": "Subs (rider out)", "Riders": "Rider cards", "Points": "How points work", "Other teams": "Looking at other teams" };
+  const topicOf = st => st.eyebrow.replace(/ · .*$/, "");
   let tut = null;
-  function openTutorial() {
-    tut = { i: 0, steps: steps() };
-    let host = document.getElementById("tutorial");
-    if (!host) { host = document.createElement("div"); host.id = "tutorial"; host.className = "tut"; document.body.appendChild(host); }
-    host.classList.add("show");
-    document.body.classList.add("tut-open");
-    paint();
-    try { localStorage.setItem("fsmx_tut_seen", "1"); } catch (e) {}
-    const hb = document.getElementById("helpBtn"); if (hb) hb.classList.remove("new");
+  const savedPos = () => { try { const v = localStorage.getItem(POS_KEY); return v == null ? -1 : Number(v); } catch (e) { return -1; } };
+  const savePos = i => { try { i < 0 ? localStorage.removeItem(POS_KEY) : localStorage.setItem(POS_KEY, String(i)); } catch (e) {} };
+  function host() {
+    let h = document.getElementById("tutorial");
+    if (!h) { h = document.createElement("div"); h.id = "tutorial"; h.className = "tut"; document.body.appendChild(h); }
+    return h;
   }
-  function closeTutorial() {
-    const host = document.getElementById("tutorial");
-    if (host) host.classList.remove("show");
-    document.body.classList.remove("tut-open");
-    tut = null;
+  function show() { host().classList.add("show"); document.body.classList.add("tut-open"); pill(); }
+  function hide() { host().classList.remove("show"); document.body.classList.remove("tut-open"); }
+  function ensureSteps() { if (!tut) tut = { i: 0, steps: steps(), mode: "menu" }; }
+
+  // ❓: the menu (continue / full tour / a topic).
+  function openTutorial() { ensureSteps(); tut.mode = "menu"; show(); paint(); }
+  function goStep(i) { ensureSteps(); tut.mode = "step"; tut.i = Math.max(0, Math.min(tut.steps.length - 1, i)); savePos(tut.i); show(); paint(); }
+  // ✕: hide, keep the spot, show "Back to tutorial".
+  function pauseTutorial() {
+    if (tut && tut.mode === "step") savePos(tut.i);
+    hide(); tut = null; pill();
+    if (savedPos() >= 0 && typeof showToast === "function") showToast("Tutorial paused. Tap Back to tutorial anytime.", "success");
   }
+  // Exit: done with it.
+  function exitTutorial() { savePos(-1); hide(); tut = null; pill(); }
+
+  function pill() {
+    let p = document.getElementById("tutPill");
+    const i = savedPos(), open = document.body.classList.contains("tut-open");
+    if (i < 0 || open) { if (p) p.remove(); return; }
+    if (!p) { p = document.createElement("div"); p.id = "tutPill"; p.className = "tut-pill"; document.body.appendChild(p); }
+    p.innerHTML = `<button class="tut-pill-go" data-tut="resume">↩ Back to tutorial</button><button class="tut-pill-x" data-tut="exit" aria-label="Exit tutorial">✕</button>`;
+  }
+
+  function paintMenu() {
+    const h = host(), list = tut.steps, i = savedPos();
+    const topics = [];
+    list.forEach((st, k) => { const t = topicOf(st); if (t === "Welcome" || t === "That's it") return; const ex = topics.find(x => x.t === t); if (ex) ex.n++; else topics.push({ t, k, n: 1 }); });
+    h.innerHTML = `
+      <div class="tut-top"><span class="tut-head">How it works</span><button class="icon-btn" data-tut="exit" aria-label="Close">✕</button></div>
+      <div class="tut-menu">
+        ${i >= 0 && list[i] ? `<button class="tut-opt main" data-tut="go" data-i="${i}"><b>↩ Continue where you left off</b><span>${i + 1} of ${list.length} · ${list[i].title}</span></button>` : ""}
+        <button class="tut-opt ${i >= 0 ? "" : "main"}" data-tut="go" data-i="0"><b>▶ Full tour</b><span>A pretend season, start to finish · ${list.length} quick screens</span></button>
+        <div class="sheet-label" style="margin-top:14px">Or jump to</div>
+        ${topics.map(x => `<button class="tut-opt" data-tut="go" data-i="${x.k}"><b>${TOPIC_NAMES[x.t] || x.t}</b><span>${x.n} screen${x.n > 1 ? "s" : ""}</span></button>`).join("")}
+      </div>`;
+  }
+
   function paint() {
-    const host = document.getElementById("tutorial");
+    if (tut.mode === "menu") return paintMenu();
+    const h = host();
     const s = tut.steps[tut.i], n = tut.steps.length;
-    host.innerHTML = `
-      <div class="tut-top"><span class="tut-head">How it works</span><span class="muted small">${tut.i + 1} / ${n}</span><button class="icon-btn" data-tut="close" aria-label="Close">✕</button></div>
+    h.innerHTML = `
+      <div class="tut-top"><button class="btn sm" data-tut="menu">☰ Topics</button><span class="muted small grow" style="text-align:center">${tut.i + 1} / ${n}</span><button class="btn sm" data-tut="exit">Exit tutorial</button><button class="icon-btn" data-tut="pause" aria-label="Hide for now (keeps your spot)" title="Hide for now (keeps your spot)">✕</button></div>
       <div class="tut-frame"><div class="tut-screen">${s.screen()}</div></div>
       <div class="tut-card">
         <div class="tut-bar"><i style="width:${((tut.i + 1) / n) * 100}%"></i></div>
@@ -282,7 +316,7 @@
           <button class="btn primary" data-tut="next">${tut.i === n - 1 ? "Done" : "Next ›"}</button>
         </div>
       </div>`;
-    const frame = host.querySelector(".tut-frame"), scr = host.querySelector(".tut-screen");
+    const frame = h.querySelector(".tut-frame"), scr = h.querySelector(".tut-screen");
     scr.style.width = "390px";
     scr.style.zoom = Math.min(1, (frame.clientWidth - 2) / 390);
     if (typeof tickCountdowns === "function") tickCountdowns();
@@ -296,24 +330,28 @@
   }
   document.addEventListener("click", e => {
     const b = e.target.closest("[data-tut]");
-    if (!b || !tut) return;
+    if (!b) return;
     const a = b.dataset.tut;
-    if (a === "close") return closeTutorial();
-    if (a === "prev" && tut.i > 0) { tut.i--; paint(); }
-    if (a === "next") { if (tut.i >= tut.steps.length - 1) closeTutorial(); else { tut.i++; paint(); } }
+    if (a === "resume") return goStep(Math.max(0, savedPos()));
+    if (a === "exit") return exitTutorial();
+    if (!tut) return;
+    if (a === "pause") return pauseTutorial();
+    if (a === "menu") { tut.mode = "menu"; return paint(); }
+    if (a === "go") return goStep(Number(b.dataset.i));
+    if (a === "prev" && tut.i > 0) goStep(tut.i - 1);
+    if (a === "next") { if (tut.i >= tut.steps.length - 1) exitTutorial(); else goStep(tut.i + 1); }
   });
   document.addEventListener("keydown", e => {
-    if (!tut) return;
-    if (e.key === "Escape") closeTutorial();
-    if (e.key === "ArrowRight" && tut.i < tut.steps.length - 1) { tut.i++; paint(); }
-    if (e.key === "ArrowLeft" && tut.i > 0) { tut.i--; paint(); }
+    if (!tut || !document.body.classList.contains("tut-open")) return;
+    if (e.key === "Escape") return tut.mode === "step" ? pauseTutorial() : exitTutorial();
+    if (tut.mode !== "step") return;
+    if (e.key === "ArrowRight" && tut.i < tut.steps.length - 1) goStep(tut.i + 1);
+    if (e.key === "ArrowLeft" && tut.i > 0) goStep(tut.i - 1);
   });
   const hb = document.getElementById("helpBtn");
-  if (hb) {
-    hb.addEventListener("click", openTutorial);
-    try { if (!localStorage.getItem("fsmx_tut_seen")) hb.classList.add("new"); } catch (e) {}
-  }
+  if (hb) hb.addEventListener("click", openTutorial);
+  pill();
   window.openTutorial = openTutorial;
-  window.closeTutorial = closeTutorial;
+  window.closeTutorial = exitTutorial;
   window.__demoLeague = demoLeague;
 })();

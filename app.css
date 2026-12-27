@@ -540,7 +540,6 @@ body { background: var(--bg); background-image: none; }
 .notif-settings[open] > summary .muted { transform: rotate(90deg); display: inline-block; }
 /* ❓ How it works */
 .help-btn { font-size: 17px; position: relative; }
-.help-btn.new::after { content: ""; position: absolute; top: 6px; right: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
 body.tut-open { overflow: hidden; }
 .tut { position: fixed; inset: 0; z-index: 400; display: none; flex-direction: column; background: var(--bg); padding: calc(env(safe-area-inset-top) + 8px) 14px calc(env(safe-area-inset-bottom) + 10px); }
 .tut.show { display: flex; }
@@ -572,3 +571,13 @@ body.tut-open { overflow: hidden; }
 .tut-dialog .dialog-card { width: 100%; background: var(--panel-2); border: 1px solid var(--border); border-radius: 16px; padding: 18px; }
 .tut-dialog h4 { margin: 0 0 6px; font-size: 18px; }
 .tut-dialog p { margin: 0 0 14px; color: var(--soft, #c9d1d9); }
+.tut-top .btn.sm { white-space: nowrap; }
+.tut-menu { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 4px 2px 20px; }
+.tut-opt { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 14px 16px; border-radius: 14px; background: var(--panel-2); border: 1px solid var(--border); color: inherit; font: inherit; cursor: pointer; }
+.tut-opt b { font-size: 16px; }
+.tut-opt span { font-size: 13px; color: var(--muted); }
+.tut-opt.main { border-color: var(--accent); background: linear-gradient(135deg, rgba(255,90,31,.18), rgba(255,90,31,.04)); }
+.tut-pill { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom) + 84px); z-index: 300; display: flex; align-items: center; border-radius: 999px; background: var(--accent); box-shadow: 0 10px 30px rgba(0,0,0,.5); }
+.tut-pill button { white-space: nowrap; background: none; border: 0; color: #fff; font: inherit; font-weight: 800; cursor: pointer; }
+.tut-pill-go { padding: 11px 6px 11px 18px; font-size: 14px; }
+.tut-pill-x { padding: 11px 16px 11px 10px; font-size: 14px; opacity: .85; }
