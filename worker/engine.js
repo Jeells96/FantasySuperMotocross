@@ -1,24 +1,25 @@
 /* ═══════════════════════════════════════════════════════════════════════════
    Fantasy SMX — the league engine (runs inside the Cloudflare worker)
    ---------------------------------------------------------------------------
-   Every minute this looks at the league and does whatever is due, so nobody
-   has to open the app or press a button:
-     • New season on the official schedule → archive the old one, build the
-       rider pool from last year's results, set up all the rounds.
+   Runs hourly (and every 10 minutes while race results are due), plus right
+   after anyone saves something in the app. It does whatever is due:
+     • New season on the official schedule (Supercross → Pro Motocross → SMX
+       Playoffs) → archive the old one, build the rider pool from last year's
+       results, set up all the rounds.
      • Draft time (6 days before round 1, 6 PM Pacific) → draw a random order
-       and open the draft. Joining the league closes.
-     • Pick clock runs out (12 daytime hours) → auto-pick the best available
-       rider. 2 hours before round 1 every remaining pick is made.
-     • Race night → copy the live running order in every minute (live points).
+       and open the draft. Joining the league closes. No pick timer, ever.
      • Race over → score it from the official results, draw/reshuffle the
-       wildcard, announce next week's wildcard.
+       wildcard, announce next week's wildcard. If results are late, Jaren
+       gets a heads-up (and they can be entered by hand in Admin).
+   Live points during a race are worked out in the app itself (no server work).
    All rules come from league-core.js — the same file the app uses.
    ═══════════════════════════════════════════════════════════════════════════ */
 
 const L = globalThis.LeagueCore;
 const SCHEDULE_URL = "https://www.supermotocross.com/schedule/";
-const RESULTS_BASE = { sx: "https://results.supercrosslive.com", mx: "https://results.promotocross.com" };
-const LIVE_FEED = { sx: "https://americansupercrosslive.com/xml/sx/RaceResults.json", mx: "https://americanmotocrosslive.com/xml/mx/RaceResults.json" };
+const RESULTS_BASE = { sx: "https://results.supercrosslive.com", mx: "https://results.promotocross.com", smx: "https://results.supermotocross.com" };
+// When official results are usually up, hours after the advertised start.
+const OFFICIAL_AFTER = { sx: 2, mx: 3.5, smx: 2.5 };
 const FETCH_HEADERS = { "User-Agent": "Mozilla/5.0 (compatible; FantasySMX league bot)", "Accept": "text/html,application/json,*/*" };
 const FEED_MAX = 40;
 
@@ -76,7 +77,7 @@ async function buildPool(env, plan, now) {
     const k = L.normName(name);
     if (!k) return;
     const s = scores[k] || (scores[k] = { name, same: 0, other: 0 });
-    s[series === plan.series ? "same" : "other"] = pts / Math.max(1, best);
+    s[series === plan.series || (plan.series === "smx" && series === "mx") ? "same" : "other"] = pts / Math.max(1, best);
   };
   for (const series of ["sx", "mx"]) {
     try {
@@ -96,7 +97,9 @@ async function buildPool(env, plan, now) {
       rows.slice(0, 45).forEach(r => add(r.name, r.points, series, best));
     } catch (e) { /* a missing table just means a smaller pool */ }
   }
-  Object.values(scores).forEach(s => { s.score = Math.max(s.same, s.other * 0.85) + 0.15 * Math.min(s.same, s.other); });
+  // SMX Playoffs mix both disciplines, so there both series count fully.
+  const otherW = plan.series === "smx" ? 1 : 0.85;
+  Object.values(scores).forEach(s => { s.score = Math.max(s.same, s.other * otherW) + 0.15 * Math.min(s.same, s.other); });
   return Object.values(scores).sort((a, b) => b.score - a.score).slice(0, 50).map(s => ({ name: s.name, score: Math.round(s.score * 100) / 100 }));
 }
 
@@ -129,8 +132,7 @@ async function fetchOfficial(env, state, r, now) {
   }
 
   // 2) Season points table — every round in one page.
-  const word = series === "sx" ? /\bsx\b|supercross/i : /pro\s*motocross|\bmx\b/i;
-  const link = L.parseSeriesLinks(page).find(l => /450/.test(l.label) && word.test(l.label) && !/playoff|combined|smx/i.test(l.label));
+  const link = L.parseSeriesLinks(page).find(l => seriesLinkOk(series, l.label));
   if (link) {
     try {
       const table = L.parseSeriesTable(await getText(`${base}/results/?p=view_series_points&id=${link.id}&event_id=${ev.id}`, 45000));
@@ -149,6 +151,12 @@ async function fetchOfficial(env, state, r, now) {
     } catch (e) { /* try live timing */ }
   }
   return null;
+}
+function seriesLinkOk(series, label) {
+  if (!/450/.test(label)) return false;
+  if (series === "smx") return /smx\s*playoffs/i.test(label) && !/next|250/i.test(label);
+  const word = series === "sx" ? /\bsx\b|supercross/i : /pro\s*motocross|\bmx\b/i;
+  return word.test(label) && !/playoff|combined|smx/i.test(label);
 }
 // Supercross holeshot: supermotocross.com badges it on each main event page.
 async function fetchSxHoleshot(env, state, r) {
@@ -171,38 +179,6 @@ async function fetchSxHoleshot(env, state, r) {
   return L.parseHoleshotName(await getText(`https://www.supermotocross.com/results/${year}/${slug}/450-main-event/`));
 }
 
-// ─── Live race positions ────────────────────────────────────────────────────
-function feedIsOurRace(feed, r) {
-  const hay = L.normName(`${feed.event} ${feed.track}`);
-  return [r.city, r.venue, r.name].some(x => { const n = L.normName(x).split(" ")[0]; return n && n.length > 2 && hay.includes(n); });
-}
-function liveSessionOk(series, session) {
-  if (!/450/.test(session)) return false;
-  return series === "sx" ? /main\s*event/i.test(session) : /moto/i.test(session);
-}
-async function updateLive(env, state, r, now, note) {
-  const series = state.season.series;
-  let feed;
-  try { feed = L.parseLiveFeed(await getText(LIVE_FEED[series], 15000)); } catch (e) { return null; }
-  if (!feed.rows.length || !feedIsOurRace(feed, r) || !liveSessionOk(series, feed.session)) return null;
-  const positions = {};
-  feed.rows.forEach(row => {
-    if (row.position > 22) return;
-    const rd = L.resolveRider(state, row.name);
-    if (rd && !positions[rd.id]) positions[rd.id] = row.position;
-  });
-  if (Object.keys(positions).length < 5) return null;
-  const sig = JSON.stringify([feed.session, positions]);
-  const prev = state.live;
-  if (!prev || prev.round !== r.round) note("🔴", `${r.name} is live — ${feed.session.replace(/\s*\(.*\)$/, "")}. Watch your points update in the app.`, { kind: "live", notify: "results" });
-  const same = prev && prev.round === r.round && prev.sig === sig;
-  if (!same) {
-    state.live = { round: r.round, session: feed.session.replace(/\s*\(.*\)$/, ""), at: now, positions, sig, lapsLeft: feed.lapsLeft == null ? null : Number(feed.lapsLeft) };
-  }
-  // How long the order has sat unchanged (a last-resort "final" for Supercross).
-  return { feed, stableSince: same ? Number(prev.at) : now };
-}
-
 // ─── Daily backup (14 kept) ─────────────────────────────────────────────────
 async function backupState(env, state, now, label) {
   const z = L.zoned(now, L.LEAGUE_TZ);
@@ -210,7 +186,6 @@ async function backupState(env, state, now, label) {
   const key = label ? `backup:${day}:${label}` : `backup:${day}`;
   if (!label && await env.SUBS.get(key)) return;
   const copy = Object.assign({}, state);
-  delete copy.live;
   await env.SUBS.put(key, JSON.stringify({ at: now, label: label || "daily", state: copy }), { expirationTtl: (label ? 60 : 14) * 86400 });
 }
 
@@ -269,20 +244,15 @@ async function runEngine(env, state, now, opts = {}) {
     ph = L.phase(state, now);
   }
   if (ph.phase === "draft") {
-    for (let guard = 0; guard < 60; guard++) {
+    // No pick timer. If the draft still isn't finished a day before round 1,
+    // Jaren gets one heads-up so he can nudge people or pick for them.
+    const first = L.firstRaceAt(state);
+    if (first && now > first - L.DAY && !state.meta.draftLateWarned) {
+      state.meta.draftLateWarned = true;
       const ds = L.draftStatus(state);
-      if (!ds.open || !ds.next) break;
-      const due = L.pickDueAt(state);
-      if (!due || now < due) break;
-      const rid = L.autoPickRider(state, ds.next.teamId, ds.next.round);
-      if (!rid) break;
-      const deadline = L.draftDeadline(state);
-      L.addPick(state, ds.next.teamId, ds.next.round, rid, now, { auto: true });
-      note("🤖", `Auto-pick: ${L.riderName(state, rid)} → ${L.teamName(state, ds.next.teamId)} (${ds.next.round === 3 ? "Reverse Pick, " : ""}${deadline && now >= deadline ? "draft deadline" : "pick clock ran out"}).`, { kind: "auto-pick", notify: [ds.next.teamId], teamId: ds.next.teamId });
+      note("⏰", `The draft isn't finished and ${L.schedule(state)[0].name} is tomorrow — ${L.teamName(state, ds.next.teamId)} is up (${L.pickLabel(ds.next)}). You can pick for anyone in Admin → Draft.`, { kind: "admin", notify: "admin" });
     }
-    if (L.draftStatus(state).complete) note("✅", "The draft is complete — good luck this season!", { kind: "draft-done", notify: "all" });
   }
-
   // 3) Races ──────────────────────────────────────────────────────────────
   if (!(state.draftPicks || []).length) return out;
   const series = state.season.series;
@@ -294,11 +264,7 @@ async function runEngine(env, state, now, opts = {}) {
     const since = now - Number(r.startsAt);
     if (since < -30 * L.MIN) break;                       // future rounds: nothing yet
 
-    let live = null;
-    if (since < 7 * L.HOUR) live = await updateLive(env, state, r, now, note);
-
-    const officialAfter = (series === "sx" ? 2 : 3.5) * L.HOUR;
-    if (since < officialAfter) continue;
+    if (since < OFFICIAL_AFTER[series] * L.HOUR) continue;
     const tryKey = `try:${state.season.key}:${r.round}`;
     const lastTry = Number(await env.SUBS.get(tryKey) || 0);
     const every = since < 12 * L.HOUR ? 4 * L.MIN : 20 * L.MIN;
@@ -306,17 +272,11 @@ async function runEngine(env, state, now, opts = {}) {
     if (++attempts > 2) break;
     await env.SUBS.put(tryKey, String(now), { expirationTtl: 7 * 86400 });
 
-    let res = await fetchOfficial(env, state, r, now).catch(() => null);
-    // Last resort for Supercross: the live timing order once the main event
-    // has sat unchanged for 20 minutes (the SX site is slow to post).
-    if (!res && live && series === "sx" && now - live.stableSince >= 20 * L.MIN && L.looksComplete(state, live.feed.rows)) {
-      res = { rows: live.feed.rows, source: "live timing (final)", eventName: r.name };
-    }
+    const res = await fetchOfficial(env, state, r, now).catch(() => null);
     if (res) {
       const story = L.applyResults(state, r.round, res.rows, { source: res.source, eventName: res.eventName, holeshotNames: res.holeshotNames, now });
       if (story) {
         ing[r.round] = { done: true, at: now, source: res.source };
-        if (state.live && Number(state.live.round) === Number(r.round)) delete state.live;
         scored.add(Number(r.round));
         const s = L.settings(state);
         const wc = story.trail.length > 1
@@ -328,14 +288,31 @@ async function runEngine(env, state, now, opts = {}) {
         continue;
       }
     }
+    // Backup plan: results still missing the next morning → tell Jaren only.
+    // The bot keeps trying in the background for 4 days either way.
+    if (since > 12 * L.HOUR && !(ing[r.round] && ing[r.round].warned)) {
+      ing[r.round] = Object.assign({}, ing[r.round], { warned: true });
+      note("⚠️", `${r.name} results aren't posted on the official site yet. I'll keep checking — or enter them yourself in Admin → Results.`, { kind: "admin", notify: "admin", round: r.round });
+    }
     if (since > 4 * L.DAY) {
       ing[r.round] = { skipped: true, at: now };
-      note("⚠️", `${r.name}: official results never posted. Jaren can enter them in Admin → Results.`, { kind: "admin", notify: "admin" });
+      note("⚠️", `${r.name}: official results never posted, so I've stopped checking. Enter them in Admin → Results.`, { kind: "admin", notify: "admin", round: r.round });
     }
   }
-  // Clear a stale live board (race over and scored, or feed went quiet).
-  if (state.live && (scored.has(Number(state.live.round)) || now - Number(state.live.at) > 3 * L.HOUR)) delete state.live;
+  if (state.live) delete state.live;      // old server-side live board (now worked out in the app)
   return out;
+}
+
+// When the next results check is worthwhile (drives the 10-minute race-night cron).
+function resultsDue(state, now) {
+  if (!state.season || !state.season.key || !(state.draftPicks || []).length) return false;
+  const scored = new Set(L.scoredRounds(state).map(r => Number(r.round)));
+  const ing = (state.autoResults || {}).ingested || {};
+  return L.schedule(state).some(r => {
+    if (scored.has(Number(r.round)) || (ing[r.round] && ing[r.round].skipped)) return false;
+    const since = now - Number(r.startsAt);
+    return since >= OFFICIAL_AFTER[state.season.series] * L.HOUR && since < 16 * L.HOUR;
+  });
 }
 
 // Keep round dates/times/names in step with the official schedule (unscored rounds only).

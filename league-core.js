@@ -27,10 +27,9 @@
     wildcardMin: 10,
     wildcardMax: 18,
     standbyPercent: 75,
-    pickClockHours: 6,           // daytime hours (8am–10pm) a team has to pick
     draftLeadDays: 6             // draft opens this many days before round 1
   };
-  const SERIES_LABEL = { sx: "Supercross", mx: "Pro Motocross" };
+  const SERIES_LABEL = { sx: "Supercross", mx: "Pro Motocross", smx: "SMX Playoffs" };
 
   function settings(state) { return Object.assign({}, DEFAULT_SETTINGS, (state && state.settings) || {}); }
   function clone(x) { return x == null ? x : JSON.parse(JSON.stringify(x)); }
@@ -447,20 +446,6 @@
     const m = state.meta || {};
     return Number(m.draftOpensAtManual) || Number(m.draftOpensAt) || autoDraftOpensAt(state);
   }
-  // When every unfilled pick gets made automatically: 2 hours before round 1.
-  function draftDeadline(state) { const f = firstRaceAt(state); return f ? f - 2 * HOUR : 0; }
-  function pickDueAt(state) {
-    const ds = draftStatus(state);
-    if (!ds.open || !ds.next) return 0;
-    const hours = Number(settings(state).pickClockHours) || 0;
-    const lastAt = (state.draftPicks || []).reduce((m, p) => Math.max(m, Number(p.at) || 0), 0);
-    const start = Math.max(Number(ds.openedAt) || 0, lastAt);
-    const deadline = draftDeadline(state);
-    const due = hours > 0 && start ? daytimeDeadline(start, hours * 60, LEAGUE_TZ) : 0;
-    if (due && deadline) return Math.min(due, deadline);
-    return due || deadline || 0;
-  }
-
   // The league's phase drives what every screen shows and what's automatic:
   //   setup   — no season known yet
   //   signup  — season set up, draft not open (joining is open)
@@ -483,9 +468,16 @@
       draftOpensAt: draftOpensAt(state),
       firstRaceAt: firstRaceAt(state),
       lastRaceAt: lastRaceAt(state),
-      pickDueAt: p === "draft" ? pickDueAt(state) : 0,
+      turnSince: p === "draft" ? turnSince(state) : 0,
       draft: ds
     };
+  }
+  // When the team on the clock got its turn (for reminders — there's no timer).
+  function turnSince(state) {
+    const ds = draftStatus(state);
+    if (!ds.open || !ds.next) return 0;
+    const lastAt = (state.draftPicks || []).reduce((m, p) => Math.max(m, Number(p.at) || 0), 0);
+    return Math.max(Number(ds.openedAt) || 0, lastAt);
   }
   function nextRound(state, now) {
     now = now || Date.now();
@@ -528,7 +520,7 @@
       state.seasonHistory.push({
         id: `${season.key || (state.meta && state.meta.season)}-${now}`,
         year: season.year || (state.meta && state.meta.season),
-        type: season.series === "mx" ? "motocross" : "supercross",
+        type: season.series === "mx" ? "motocross" : season.series === "smx" ? "smx" : "supercross",
         endedAt: now,
         teams: table.map(r => ({ id: r.teamId, name: r.name, totalPoints: r.total })),
         rosters: (state.teams || []).map(t => ({ id: t.id, picks: (state.draftPicks || []).filter(p => Number(p.teamId) === t.id).map(p => ({ round: p.round, name: riderName(state, p.riderId) })) })),
@@ -693,8 +685,8 @@
     return Number((state.preWildcards || {})[round]) || 0;
   }
   // Live points mid-race: score the running order as if it were final.
-  function liveScores(state) {
-    const live = state.live;
+  function liveScores(state, board) {
+    const live = board || state.live;
     if (!live || !live.positions) return null;
     const rr = {
       positions: live.positions,
@@ -720,6 +712,7 @@
   function parseSmxSchedule(html) {
     const parts = String(html || "").split(/<div class="event-item ([^"]*)">/);
     const items = [];
+    let lastYear = 0, lastMo = 0;
     for (let i = 1; i < parts.length; i += 2) {
       const cls = parts[i], b = parts[i + 1].split(/<div class="event-item /)[0];
       const series = /\bsx\b/.test(cls) ? "sx" : /\bmx\b/.test(cls) ? "mx" : /\bsmx\b/.test(cls) ? "smx" : "";
@@ -734,15 +727,25 @@
       // from upload folders, which carry the year an image was uploaded.
       const ym = b.match(/meta-(20\d\d)/) || b.match(/-[a-z]{3}-\d{1,2}-(20\d\d)\//) || b.match(/promotocross\.com\/(20\d\d)\//) || b.match(/\/(20\d\d)-[a-z]/);
       let year = ym ? Number(ym[1]) : 0;
-      if (!series || series === "smx" || !smxRound || !dm || !year || /TBA/i.test(venue)) continue;
+      const label = g(/class="round">([^<]*)/);
+      if (!series || !dm) continue;
       const mo = MONTHS[dm[2]], d = Number(dm[1]);
+      if (series === "smx") {
+        // Playoffs: venues are often TBA for months and the artwork is reused
+        // from last year, so the year comes from the race listed before it.
+        if (!lastYear || !/playoff|final/i.test(label)) continue;
+        year = mo >= lastMo ? lastYear : lastYear + 1;
+      } else {
+        if (!smxRound || !year || /TBA/i.test(venue)) continue;
+      }
+      lastYear = year; lastMo = mo;
       const city = location.split(",")[0].trim();
       const st = (location.split(",")[1] || "").trim().toUpperCase();
       const tz = tm ? (TZ_ABBR[tm[4].toLowerCase()] || "America/New_York") : (STATE_TZ[st] || "America/New_York");
-      let h = tm ? (Number(tm[1]) % 12) + (tm[3].toLowerCase() === "pm" ? 12 : 0) : 13;
+      let h = tm ? (Number(tm[1]) % 12) + (tm[3].toLowerCase() === "pm" ? 12 : 0) : series === "mx" ? 13 : 19;
       const mi = tm ? Number(tm[2]) : 0;
       const startsAt = zonedToUtc(year, mo, d, h, mi, tz);
-      items.push({ series, smxRound, venue, city, state: st, tz, date: `${year}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`, startsAt, year });
+      items.push({ series, smxRound, label, venue: /TBA/i.test(venue) ? "" : venue, city: /TBA/i.test(city) ? "" : city, state: st, tz, date: `${year}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`, startsAt, year });
     }
     const plans = {};
     items.forEach(it => {
@@ -757,7 +760,9 @@
       const seen = {};
       p.rounds.forEach((r, i) => {
         r.round = i + 1;
-        if (p.series === "sx") {
+        if (p.series === "smx") {
+          r.name = /final/i.test(r.label) ? "SMX Final" : r.label.replace(/^SMX\s*/i, "");
+        } else if (p.series === "sx") {
           seen[r.city] = (seen[r.city] || 0) + 1;
           r.name = cityCount[r.city] > 1 ? `${r.city} ${seen[r.city]}` : r.city;
         } else {
@@ -767,7 +772,7 @@
       p.first = p.rounds[0].startsAt;
       p.last = p.rounds[p.rounds.length - 1].startsAt;
       return p;
-    }).filter(p => p.rounds.length >= 5);
+    }).filter(p => p.rounds.length >= (p.series === "smx" ? 2 : 5));
   }
 
   // results.<series>.com /events/ page → [{id, name, date:"YYYY-MM-DD", ms}]
@@ -929,6 +934,24 @@
       .filter(r => r.position >= 1 && r.position <= 99 && /[A-Za-z]/.test(r.name));
     return { rows, session: String(d.S || ""), event: String(d.E || ""), track: String(d.T || ""), lapsLeft: d.A, timeLeft: d.TL };
   }
+  // A live timing feed → the league's live board for round r, or null when the
+  // feed is showing some other race / class / session.
+  function liveBoard(state, r, feed) {
+    if (!feed || !feed.rows.length || !r) return null;
+    const hay = normName(`${feed.event} ${feed.track}`);
+    const ours = [r.city, r.venue, r.name].some(x => { const n = normName(x).split(" ")[0]; return n && n.length > 2 && hay.includes(n); });
+    const series = (state.season || {}).series;
+    const sessionOk = /450/.test(feed.session) && (series === "sx" ? /main\s*event/i.test(feed.session) : /moto/i.test(feed.session));
+    if (!ours || !sessionOk) return null;
+    const positions = {};
+    feed.rows.forEach(row => {
+      if (row.position > 22) return;
+      const rd = resolveRider(state, row.name);
+      if (rd && !positions[rd.id]) positions[rd.id] = row.position;
+    });
+    if (Object.keys(positions).length < 5) return null;
+    return { round: r.round, session: feed.session.replace(/\s*\(.*\)$/, ""), at: Date.now(), positions, lapsLeft: feed.lapsLeft == null ? null : Number(feed.lapsLeft) };
+  }
   // Does an official page's rider list look like ours? (picks the right class)
   function matchCount(state, rows) { return rows.filter(r => r.position <= 22 && resolveRider(state, r.name)).length; }
   function looksComplete(state, rows) {
@@ -944,11 +967,11 @@
     pickNumbers, slotFor, standbyPool, addStandby, removeStandby,
     draftSequence, draftStatus, pickLabel, validatePick, riderAvailability, rankedRiders, autoPickRider,
     daytimeDeadline, schedule, roundInfo, roundName, totalRounds, firstRaceAt, lastRaceAt, seasonOver,
-    autoDraftOpensAt, draftOpensAt, draftDeadline, pickDueAt, phase, nextRound, seriesLabel, seasonTitle,
+    autoDraftOpensAt, draftOpensAt, turnSince, phase, nextRound, seriesLabel, seasonTitle,
     archiveSeason, startSeason, applyPool, shuffle, openDraft, addPick,
     applyResults, announcedWildcard, liveScores,
     decode, text, parseSmxSchedule, parseResultsEvents, parseEventClassIds, parseBoxScore,
-    parseSeriesLinks, parseSeriesTable, parseSeriesTotals, parseHoleshotName, parseLiveFeed, matchCount, looksComplete
+    parseSeriesLinks, parseSeriesTable, parseSeriesTotals, liveBoard, parseHoleshotName, parseLiveFeed, matchCount, looksComplete
   };
   root.LeagueCore = api;
   if (typeof module === "object" && module.exports) module.exports = api;

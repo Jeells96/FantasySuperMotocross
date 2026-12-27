@@ -1,8 +1,9 @@
 /* ═══════════════════════════════════════════════════════════════════════════
    Fantasy SMX — the app
    ---------------------------------------------------------------------------
-   The league runs itself on the server (worker/engine.js): seasons, the draft
-   clock, auto-picks, live race positions and scoring. This app shows it live
+   The league runs itself on the server (worker/engine.js): seasons, opening
+   the draft, scoring and notifications. Live race points are worked out here
+   in the app from the official timing feed. This app shows everything live
    (Firestore pushes every change instantly) and lets each person do their own
    jobs: draft, standbys, their kids' teams. Jaren also gets an Admin page —
    everywhere else he sees exactly what everyone sees.
@@ -254,9 +255,32 @@ function renderAll(force) {
 document.addEventListener("focusout", () => setTimeout(() => { if (renderDeferred && !isEditing()) { renderDeferred = false; renderAll(); } }, 80));
 
 function phaseNow() { return L.phase(state, Date.now()); }
+// ─── Live points (worked out here, from the official timing feed) ──────────
+// While a race is on and the app is open, poll the feed every 20 seconds.
+let liveBoard = null, livePollAt = 0, livePolling = false;
+function raceWindowRound() {
+  const now = Date.now();
+  const scored = new Set(L.scoredRounds(state).map(r => Number(r.round)));
+  if (!(state.draftPicks || []).length) return null;
+  return L.schedule(state).find(r => !scored.has(Number(r.round)) && now >= Number(r.startsAt) - 30 * 60000 && now <= Number(r.startsAt) + 6 * 3600000) || null;
+}
+async function pollLive() {
+  const r = raceWindowRound();
+  if (!r) { if (liveBoard) { liveBoard = null; scheduleRender(); } return; }
+  if (livePolling || document.hidden || Date.now() - livePollAt < 20000) return;
+  livePolling = true; livePollAt = Date.now();
+  try {
+    const res = await fetch(`${PUSH_API}/live?series=${encodeURIComponent(state.season.series)}`, { cache: "no-store" });
+    const board = L.liveBoard(state, r, L.parseLiveFeed(await res.json()));
+    const was = liveBoard ? JSON.stringify([liveBoard.session, liveBoard.positions]) : "";
+    if (board) { if (was === JSON.stringify([board.session, board.positions]) && liveBoard) board.at = liveBoard.at; liveBoard = board; }
+    else if (liveBoard && Date.now() - liveBoard.at > 15 * 60000) liveBoard = null;
+    if ((liveBoard ? JSON.stringify([liveBoard.session, liveBoard.positions]) : "") !== was) scheduleRender();
+  } catch (e) { /* feed down — try again next tick */ }
+  livePolling = false;
+}
 function liveNow() {
-  const lv = state.live;
-  return lv && lv.positions && Date.now() - Number(lv.at) < 20 * 60000 ? lv : null;
+  return liveBoard && liveBoard.positions ? liveBoard : null;
 }
 function renderHeader() {
   const ph = phaseNow();
@@ -265,11 +289,13 @@ function renderHeader() {
   if (lv) label = `🔴 Live · ${L.roundName(state, lv.round)}`;
   else if (ph.phase === "signup") label = `Draft opens ${fmtShort(ph.draftOpensAt)}`;
   else if (ph.phase === "draft") label = "Draft is live";
-  else if (ph.phase === "season") { const n = L.nextRound(state); label = n ? `Round ${n.round} of ${L.totalRounds(state)} · ${n.name}` : "Season"; }
+  else if (ph.phase === "season") { const n = L.nextRound(state); label = n ? `Rd ${n.round}/${L.totalRounds(state)} · ${n.name}` : "Season"; }
   else if (ph.phase === "done") label = "Season complete";
   else if (ph.phase === "setup") label = "Off-season";
-  document.getElementById("brandTitle").textContent = L.seasonTitle(state) || "Fantasy SMX";
-  document.getElementById("seasonLabel").textContent = synced || state.teams.length ? label : "Connecting…";
+  const season = state.season || {};
+  const short = { sx: "Supercross", mx: "Motocross", smx: "SMX Playoffs" }[season.series];
+  document.getElementById("brandTitle").textContent = short || "Fantasy SMX";
+  document.getElementById("seasonLabel").textContent = synced || state.teams.length ? (short && season.year ? `${season.year} · ${label}` : label) : "Connecting…";
   const dot = document.getElementById("connDot");
   dot.className = `conn ${synced && !offline ? "live" : offline && synced ? "offline" : ""}`;
   dot.title = synced && !offline ? "Live — updates instantly" : "Offline — showing the last copy";
@@ -320,29 +346,28 @@ function heroHtml(ph) {
       <div class="hero-title">${esc(title)}</div>
       <div class="hero-sub">${L.totalRounds(state)} rounds, starting with <b>${esc(first ? first.name : "")}</b> on ${esc(fmtDay(first && first.startsAt))}. The draft order is drawn at random when it opens on <b>${esc(fmtWhen(opens))}</b>.</div>
       ${opens > now ? cdBoxes(opens) : ""}
-      <div class="hero-row"><span class="chip">👥 ${state.teams.length} teams</span><span class="chip">⏱️ ${L.settings(state).pickClockHours}h pick clock</span>${champ ? `<span class="chip gold">🏆 Last: ${esc(champ)}</span>` : ""}</div></div>`;
+      <div class="hero-row"><span class="chip">👥 ${state.teams.length} teams</span><span class="chip">🐍 3-round snake draft</span>${champ ? `<span class="chip gold">🏆 Last: ${esc(champ)}</span>` : ""}</div></div>`;
   }
   if (ph.phase === "draft") {
     const ds = ph.draft, next = ds.next;
     const mine = onClockMine();
-    const due = ph.pickDueAt;
     if (mine) {
       const own = myAccount() && Number(myAccount().teamId) === next.teamId;
       return `<div class="hero"><div class="eyebrow"><span class="pulse-dot"></span> ${own ? "You're on the clock" : `${esc(L.teamName(state, next.teamId))} is on the clock`}</div>
         <div class="hero-title">${esc(L.pickLabel(next))}</div>
-        <div class="hero-sub">${next.round === 3 ? "Reverse Pick: choose a drafted rider you think will finish worst — the further back, the more points." : "Pick your rider."} ${due ? `Auto-pick in <b>${cd(due)}</b> (the clock only runs 8 AM–10 PM).` : ""}</div>
+        <div class="hero-sub">${next.round === 3 ? "Reverse Pick: choose a drafted rider you think will finish worst — the further back, the more points." : "Pick your rider."} Everyone gets a buzz when you're done.</div>
         <div class="hero-row"><button class="btn primary" data-act="go" data-tab="draft">Make your pick →</button></div></div>`;
     }
     const myNext = myNextPickIn(ds);
     return `<div class="hero"><div class="eyebrow"><span class="pulse-dot"></span> Draft live</div>
       <div class="hero-title">${esc(L.teamName(state, next.teamId))} is picking</div>
-      <div class="hero-sub">${esc(L.pickLabel(next))} · ${ds.made} of ${ds.total} picks made${due ? ` · auto-pick in ${cd(due)}` : ""}</div>
+      <div class="hero-sub">${esc(L.pickLabel(next))} · ${ds.made} of ${ds.total} picks made${ph.turnSince ? ` · up for ${esc(timeAgo(ph.turnSince).replace(/ ago$/, ""))}` : ""}</div>
       <div class="hero-row">${myNext != null ? `<span class="chip accent">You're up in ${myNext} pick${myNext === 1 ? "" : "s"}</span>` : ""}<button class="btn sm" data-act="go" data-tab="draft">Draft board</button></div></div>`;
   }
   if (ph.phase === "season") {
     const lv = liveNow();
     if (lv) {
-      const ls = L.liveScores(state);
+      const ls = L.liveScores(state, liveNow());
       const mine = myTeams().map(id => ls.rows.findIndex(r => r.teamId === id)).filter(i => i >= 0);
       return `<div class="hero live"><div class="eyebrow"><span class="pulse-dot"></span> Live · ${esc(L.roundName(state, lv.round))}</div>
         <div class="hero-title">${esc(lv.session || "Main event")}</div>
@@ -385,7 +410,7 @@ function myTeamsCard() {
       if (rv) riders.push(`↩ ${shortName(L.riderName(state, rv.riderId))}${last && last.positions[rv.riderId] ? ` P${last.positions[rv.riderId]}` : ""}`);
       const out = outs.filter(o => o.teamId === id);
       return `<div class="row tap" data-act="team" data-team="${id}">${avatar(id)}
-        <div class="row-main"><div class="row-title"><span class="t">${esc(L.teamName(state, id))}</span>${acct && Number(acct.teamId) !== id ? `<span class="pill">kid</span>` : ""}${out.length ? `<span class="pill red">🚑 needs standby</span>` : ""}</div>
+        <div class="row-main"><div class="row-title"><span class="t">${esc(L.teamName(state, id))}</span>${acct && Number(acct.teamId) !== id ? `<span class="pill">kid</span>` : ""}${out.length ? `<span class="pill red">🤕 needs standby</span>` : ""}</div>
         <div class="row-sub">${esc(riders.join(" · ") || "No riders yet")}</div></div>
         ${row && scored.length ? `<div class="row-end"><div class="num">${row.total}</div><div class="delta">${ordinal(row.rank)}</div></div>` : ""}</div>`;
     }).join("")}</div>`;
@@ -406,7 +431,7 @@ function myNextPickIn(ds) {
 }
 
 function liveCard(lv) {
-  const ls = L.liveScores(state);
+  const ls = L.liveScores(state, liveNow());
   if (!ls) return "";
   const mine = new Set(myTeams());
   return `<div class="card flush"><div class="card-head"><div class="card-title">Live points</div><span class="pill red">● ${esc(L.roundName(state, lv.round))}</span></div>
@@ -499,7 +524,7 @@ function teamCard(teamId, opts) {
       <div class="row-sub">${own ? "Your team" : mine ? "You run this team" : managers.length ? `Run by ${esc(managers.join(" & "))}` : "&nbsp;"}</div></div></div>
       ${row && scored.length ? `<div class="row-end"><div class="num">${row.total}</div><div class="delta">${ordinal(row.rank)} place</div></div>` : ""}</div>
     ${slotHtml || `<div class="muted small">No riders yet — they'll show up here after the draft.</div>`}${revHtml}
-    ${outs.map(o => `<div class="warn-row">🚑 <div class="grow">${esc(L.riderName(state, o.riderId))} missed ${esc(L.roundName(state, o.round))}. Add a standby so this slot still scores.</div><button class="btn sm red" data-act="standby" data-team="${teamId}" data-rider="${o.riderId}">Fix</button></div>`).join("")}
+    ${outs.map(o => `<div class="warn-row">🤕 <div class="grow">${esc(L.riderName(state, o.riderId))} missed ${esc(L.roundName(state, o.round))}. Add a standby so this slot still scores.</div><button class="btn sm red" data-act="standby" data-team="${teamId}" data-rider="${o.riderId}">Fix</button></div>`).join("")}
     ${opts.compact ? `<div class="hero-row" style="margin-top:10px"><button class="btn sm" data-act="team" data-team="${teamId}">Round by round →</button></div>` : ""}</div>`;
 }
 
@@ -520,10 +545,9 @@ function renderDraft() {
   }
   if (ds.open && ds.next) {
     const mine = onClockMine();
-    const due = ph.pickDueAt;
     out.push(`<div class="card" style="border-color:rgba(255,90,31,.4)"><div class="card-head"><div class="inline">${avatar(ds.next.teamId, null, "lg")}<div>
       <div class="eyebrow">${mine ? "Your pick" : "On the clock"}</div><div class="card-title" style="font-size:22px">${esc(L.teamName(state, ds.next.teamId))}</div></div></div>
-      <div class="row-end"><div class="num sm">${esc(L.pickLabel(ds.next))}</div>${due ? `<div class="delta">auto in ${cd(due)}</div>` : ""}</div></div>
+      <div class="row-end"><div class="num sm">${esc(L.pickLabel(ds.next))}</div></div></div>
       ${orderStrip(ds)}</div>`);
     out.push(`<div class="seg"><button class="${ui.draftView === "riders" ? "on" : ""}" data-act="dview" data-v="riders">${mine ? "Make your pick" : "Riders"}</button><button class="${ui.draftView === "board" ? "on" : ""}" data-act="dview" data-v="board">Board · ${ds.made}/${ds.total}</button></div>`);
     out.push(ui.draftView === "board" ? boardCard(ds) : pickList(ds, mine));
@@ -595,7 +619,7 @@ function rulesCard() {
       <div class="rule"><b>Round 2</b><span>Order reverses. A rider can be shared by 2 teams — but not a Round 1 rider.</span></div>
       <div class="rule"><b>Reverse Pick</b><span>Pick any drafted rider (even your own). Scores more the worse they finish.</span></div>
     </div>
-    <div class="row-sub wrap" style="margin-top:12px">⏱️ ${s.pickClockHours} hours per pick, counting only 8 AM–10 PM Pacific. Run out and the league picks the best rider left for you. Anything unpicked 2 hours before round 1 is auto-picked.</div></div>`;
+    <div class="row-sub wrap" style="margin-top:12px">⏳ No pick timer — take the time you need. You'll get a notification when it's your turn (and a daytime reminder if it sits a while).</div></div>`;
 }
 function poolCard() {
   const q = L.normName(ui.poolQuery);
@@ -698,16 +722,16 @@ function renderLeague() {
     <div class="grid-inputs">${pts.map((p, i) => `<label>P${i + 1}<input value="${p}" disabled></label>`).join("")}<label>P${pts.length + 1}+<input value="${s.pointsLowerTier}" disabled></label></div>
     <div class="kv" style="margin-top:14px">
       <dt>🎯 Wildcard</dt><dd>+${s.wildcardBonus} to whoever finishes in a random spot from P${s.wildcardMin}–P${s.wildcardMax}. Drawn a week ahead; if nobody has a rider there it's redrawn until someone does.</dd>
-      <dt>⚡ Holeshot</dt><dd>+${s.holeshotBonus}${state.season.series === "mx" ? " per moto" : ""}</dd>
+      <dt>⚡ Holeshot</dt><dd>+${s.holeshotBonus}${state.season.series !== "sx" ? " per moto" : ""}</dd>
       <dt>↩ Reverse Pick</dt><dd>${s.reversePointsTable[3]} pts for P3 up to ${s.reversePointsTable[22] || s.reversePointsTable[s.reversePointsTable.length - 1]} for P22. Winning = 0, never negative.</dd>
-      <dt>🚑 Standby</dt><dd>${s.standbyPercent}% of the points when they fill in.</dd>
+      <dt>🤕 Standby</dt><dd>${s.standbyPercent}% of the points when they fill in.</dd>
     </div></div>`);
   out.push(rulesCard());
   out.push(`<div class="card"><div class="card-head"><div class="card-title">Runs itself</div></div><div class="kv">
-    <dt>📅</dt><dd>New seasons set themselves up from the official schedule — rounds, rider pool and draft date.</dd>
+    <dt>📅</dt><dd>Supercross, Pro Motocross and the SMX Playoffs are three separate seasons, each with its own draft and champion. Each one sets itself up from the official schedule — rounds, rider pool and draft date.</dd>
     <dt>🎲</dt><dd>The draft opens ${s.draftLeadDays} days before round 1 at 6 PM Pacific with a random order.</dd>
-    <dt>🔴</dt><dd>Live points update during the main event, every minute.</dd>
-    <dt>🏁</dt><dd>Official results are scored automatically, usually within minutes of the race ending.</dd>
+    <dt>🔴</dt><dd>Open the app during the main event (or motos) to watch live points.</dd>
+    <dt>🏁</dt><dd>Official results are scored automatically once they're posted, usually within a couple of hours of the race.</dd>
     <dt>➕</dt><dd>New people can join until the draft opens; joining reopens after the season's last race.</dd></div></div>`);
   const sched = L.schedule(state);
   if (sched.length) {
@@ -748,9 +772,9 @@ function renderAdmin() {
     <dl class="kv"><dt>League bot</dt><dd>${es && es.status ? `Last run ${esc(timeAgo(es.status.at))}${es.status.engine && es.status.engine.error ? ` · ⚠️ ${esc(es.status.engine.error)}` : " · OK"}` : "Checking…"}</dd>
     <dt>Season</dt><dd>${esc(L.seasonTitle(state) || "not set up")} (${esc(ph.phase)})</dd>
     <dt>Draft opens</dt><dd>${esc(fmtWhen(ph.draftOpensAt) || "—")}</dd>
-    <dt>Auto-pick by</dt><dd>${esc(fmtWhen(L.draftDeadline(state)) || "—")}</dd></dl>
+    <dt>Next results check</dt><dd>${esc(nextResultsText())}</dd></dl>
     <div class="hero-row"><button class="btn sm primary" data-act="runbot">Run the league bot now</button></div>
-    <div class="row-sub wrap" style="margin-top:8px">It runs every minute on its own. "Run now" also retries results fetches straight away.</div></div></details>`);
+    <div class="row-sub wrap" style="margin-top:8px">It runs after every save in the app, once an hour, and every 10 minutes while a race's results are due. If results still aren't posted 12 hours after a race, you (only you) get a notification. "Run now" retries straight away.</div></div></details>`);
 
   out.push(`<details class="admin" data-key="draft"><summary>🎲 Draft</summary><div class="body">
     <div class="field"><label>Draft opens (your time)</label><div class="inline"><input class="input grow" type="datetime-local" id="adOpens" value="${ph.draftOpensAt ? toLocalInput(ph.draftOpensAt) : ""}"><button class="btn sm" data-act="setopens">Save</button>${state.meta.draftOpensAtManual ? `<button class="btn sm" data-act="clearopens">Auto</button>` : ""}</div></div>
@@ -782,13 +806,13 @@ function renderAdmin() {
     ${(state.riderAliases || []).length ? `<div class="row-sub wrap" style="margin:10px 0">Aliases: ${state.riderAliases.map(a => `${esc(a.alias)} → ${esc(L.riderName(state, a.riderId))}`).join(", ")}</div>` : ""}
     ${L.rankedRiders(state).map(r => `<div class="row" style="padding:6px 0;min-height:0"><span class="rank">${r.rank || "–"}</span><div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span></div></div><button class="btn sm" data-act="renamerider" data-rider="${r.id}">Rename</button><button class="btn sm red" data-act="removerider" data-rider="${r.id}">✕</button></div>`).join("") || `<div class="muted small">Built automatically when the season is set up.</div>`}</div></details>`);
 
-  out.push(`<details class="admin" data-key="scoring"><summary>🧮 Scoring & timing</summary><div class="body">
+  out.push(`<details class="admin" data-key="scoring"><summary>🧮 Scoring & draft</summary><div class="body">
     <div class="field"><label>Points by finish</label><div class="grid-inputs" id="adPts">${s.pointsTable.slice(1).map((p, i) => `<label>P${i + 1}<input type="number" value="${p}"></label>`).join("")}<label>Rest<input type="number" id="adLower" value="${s.pointsLowerTier}"></label></div></div>
     <div class="field"><label>Reverse Pick points by finish</label><div class="grid-inputs" id="adRev">${s.reversePointsTable.slice(1).map((p, i) => `<label>P${i + 1}<input type="number" value="${p}"></label>`).join("")}</div></div>
     <div class="grid-inputs" style="grid-template-columns:repeat(auto-fill,minmax(100px,1fr))">
       <label>Wildcard +<input type="number" id="adWcB" value="${s.wildcardBonus}"></label><label>Wildcard from P<input type="number" id="adWcMin" value="${s.wildcardMin}"></label><label>to P<input type="number" id="adWcMax" value="${s.wildcardMax}"></label>
       <label>Holeshot +<input type="number" id="adHsB" value="${s.holeshotBonus}"></label><label>Standby %<input type="number" id="adSb" value="${s.standbyPercent}"></label>
-      <label>Pick clock (hrs)<input type="number" id="adClock" value="${s.pickClockHours}"></label><label>Draft lead (days)<input type="number" id="adLead" value="${s.draftLeadDays}"></label></div>
+      <label>Draft lead (days)<input type="number" id="adLead" value="${s.draftLeadDays}"></label></div>
     <div class="hero-row"><button class="btn sm primary" data-act="savesettings">Save & rescore</button></div></div></details>`);
 
   out.push(`<details class="admin" data-key="accounts"><summary>🔑 Accounts</summary><div class="body">
@@ -800,6 +824,15 @@ function renderAdmin() {
     ${backups ? (backups.length ? backups.map(b => `<div class="row" style="padding:8px 0"><div class="row-main"><div class="row-title"><span class="t">${esc(fmtWhen(b.at))}</span>${b.label !== "daily" ? `<span class="pill">${esc(b.label)}</span>` : ""}</div><div class="row-sub">${b.picks} picks · ${b.rounds} rounds scored</div></div><button class="btn sm" data-act="restore" data-key="${esc(b.key)}">Restore</button></div>`).join("") : `<div class="muted small">None yet.</div>`) : `<button class="btn sm" data-act="loadbackups">Show backups</button>`}
     <div class="hero-row"><button class="btn sm" data-act="export">⬇️ Download a copy</button></div></div></details>`);
   return out.join("");
+}
+function nextResultsText() {
+  const scored = new Set(L.scoredRounds(state).map(r => Number(r.round)));
+  const ing = (state.autoResults || {}).ingested || {};
+  const r = L.schedule(state).find(x => !scored.has(Number(x.round)) && !(ing[x.round] && ing[x.round].skipped));
+  if (!r) return "—";
+  const after = { sx: 2, mx: 3.5, smx: 2.5 }[state.season.series] || 2;
+  const at = Number(r.startsAt) + after * 3600000;
+  return at > Date.now() ? `${r.name}: from ${fmtWhen(at)}` : `${r.name}: checking every 10 min`;
 }
 function toLocalInput(ms) {
   const d = new Date(ms);
@@ -996,7 +1029,7 @@ const ACTIONS = {
     const pts = nums("#adPts label:not(:last-child) input");
     const rev = nums("#adRev input");
     const g = id => Number(document.getElementById(id).value);
-    const next = { pointsTable: [0, ...pts], reversePointsTable: [0, ...rev], pointsLowerTier: g("adLower"), wildcardBonus: g("adWcB"), wildcardMin: g("adWcMin"), wildcardMax: g("adWcMax"), holeshotBonus: g("adHsB"), standbyPercent: g("adSb"), pickClockHours: g("adClock"), draftLeadDays: g("adLead") };
+    const next = { pointsTable: [0, ...pts], reversePointsTable: [0, ...rev], pointsLowerTier: g("adLower"), wildcardBonus: g("adWcB"), wildcardMin: g("adWcMin"), wildcardMax: g("adWcMax"), holeshotBonus: g("adHsB"), standbyPercent: g("adSb"), draftLeadDays: g("adLead") };
     if (next.wildcardMin > next.wildcardMax) return showToast("Wildcard range is backwards.", "error");
     commit("settings", cur => {
       cur.settings = Object.assign({}, cur.settings, next);
@@ -1099,7 +1132,7 @@ function addStandbyFor(teamId, outId, repId) {
     const e = L.addStandby(cur, teamId, outId, repId);
     if (e) fail(e);
     L.recalcAll(cur);
-    pushFeed(cur, "🚑", `${L.teamName(cur, teamId)}: ${L.riderName(cur, repId)} is standing by for ${L.riderName(cur, outId)}.`);
+    pushFeed(cur, "🤕", `${L.teamName(cur, teamId)}: ${L.riderName(cur, repId)} is standing by for ${L.riderName(cur, outId)}.`);
   }).then(r => r.ok && showToast("Standby added.", "success"));
 }
 function removeStandbyFor(teamId, repId) {
@@ -1711,7 +1744,7 @@ function renderNotifyGate(){
     <div class="gate-sub">The league only buzzes you when it matters${kids.length ? ` — for you and ${escHtml(kids.join(" & "))}` : ""}:</div>
     <div class="gate-perks">
       <div>🏍️ <b>It's your pick</b> in the draft</div>
-      <div>🚑 <b>A rider got hurt</b> or missed a race and needs a standby</div>
+      <div>🤕 <b>A rider got hurt</b> or missed a race and needs a standby</div>
       <div>🏁 <b>Results are in</b> — your points and where you rank</div>
       <div>🆕 <b>New season</b> and draft announcements</div>
     </div>
@@ -2424,8 +2457,14 @@ startAppShell();
 let lastPhaseKey = "";
 setInterval(() => {
   tickCountdowns();
+  if (synced) pollLive();
   const ph = phaseNow();
-  const key = `${ph.phase}|${(L.nextRound(state) || {}).round}|${!!liveNow()}|${ph.pickDueAt}`;
+  const key = `${ph.phase}|${(L.nextRound(state) || {}).round}|${!!liveNow()}|${ph.draft && ph.draft.made}`;
   if (key !== lastPhaseKey) { lastPhaseKey = key; scheduleRender(); }
+  // Draft time reached with the app open → wake the league bot now rather
+  // than at the top of the next hour.
+  if (ph.phase === "signup" && ph.draftOpensAt && Date.now() >= ph.draftOpensAt && !draftKicked) { draftKicked = true; kickPushWorker(); }
 }, 1000);
+let draftKicked = false;
 setInterval(() => { if (!document.hidden && !isEditing()) scheduleRender(); }, 60000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { livePollAt = 0; pollLive(); } });

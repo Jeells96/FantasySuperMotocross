@@ -1,10 +1,13 @@
 /* ═══════════════════════════════════════════════════════════════════════════
    Fantasy SMX — league bot + push notifications (Cloudflare Workers)
    ---------------------------------------------------------------------------
-   • Every minute (and right after anyone saves in the app) it reads the league
-     from Firestore, runs the league engine (engine.js: seasons, draft, auto-
-     picks, live race positions, scoring), saves what changed, then works out
-     who needs to hear about what (notify-core.js) and sends each alert once.
+   • Right after anyone saves in the app, hourly, and every 10 minutes while a
+     race's results are due, it reads the league from Firestore, runs the
+     league engine (engine.js: seasons, draft opening, scoring), saves what
+     changed, then works out who needs to hear about what (notify-core.js) and
+     sends each alert once.
+   • /live relays the official live timing feed to the app (cached a few
+     seconds, nothing stored) so the app can show live points itself.
    • Stores each device's Web Push subscription in KV, keyed by account, and a
      personal notification log per account (the bell + app badge).
    Web Push (RFC 8291 aes128gcm + RFC 8292 VAPID) is implemented directly on
@@ -48,6 +51,7 @@ export default {
         return json(req, { ok: true, service: "fantasy-smx-push", vapidPublicKey: env.VAPID_PUBLIC_KEY });
       }
       if (path === "/vapid") return json(req, { publicKey: env.VAPID_PUBLIC_KEY });
+      if (path === "/live") return liveRelay(req, url.searchParams.get("series"), ctx);
 
       if (req.method !== "POST") return json(req, { error: "POST only" }, 405);
       const body = await req.json().catch(() => ({}));
@@ -92,11 +96,9 @@ export default {
       }
 
       if (path === "/kick") {
-        // Someone just saved in the app — check right away instead of waiting
-        // for the next cron tick. Throttled so a flurry of saves = one run.
-        const last = Number(await env.SUBS.get("kick-at") || 0);
-        if (Date.now() - last < 15000) return json(req, { ok: true, throttled: true });
-        await env.SUBS.put("kick-at", String(Date.now()), { expirationTtl: 60 });
+        // Someone just saved in the app (a pick, a join…) — run now so the next
+        // person hears about it straight away. Overlapping kicks fold into one
+        // run via the lock's "rerun" note.
         ctx.waitUntil(runCheck(env, { source: "kick" }));
         return json(req, { ok: true });
       }
@@ -160,16 +162,15 @@ export default {
     }
   },
 
-  // Cron fires every minute. A full run (engine + alerts) happens every 5
-  // minutes, and every minute while it matters: race nights (live points) and
-  // when a pick clock or the draft opening is due. Quiet minutes cost one
-  // Firestore read and no KV writes (KV writes are capped on the free plan).
+  // Two schedules: hourly (everything — season setup, the draft opening at
+  // the top of the hour, reminders) and every 10 minutes on race weekends,
+  // which only does anything while a race's official results are due.
   async scheduled(event, env, ctx) {
     ctx.waitUntil((async () => {
       const now = Date.now();
-      if (Math.floor(now / 60000) % 5 !== 0) {
+      if (event.cron !== HOURLY_CRON) {
         const loaded = await loadLeague().catch(() => null);
-        if (!loaded || !isHot(loaded.state, now)) return;
+        if (!loaded || !resultsDue(loaded.state, now)) return;
       }
       await runCheck(env, { source: "cron", lockWaitMs: 300 });
     })());
@@ -179,15 +180,31 @@ export default {
 // ─── The check ──────────────────────────────────────────────────────────────
 // Only one check at a time (cron, a save "kick" and a new device can all fire
 // together). Losers leave a "rerun" note so the winner goes round once more.
-function isHot(state, now) {
-  const L = globalThis.LeagueCore;
-  if (!state || !state.season) return false;
-  const scored = new Set(L.scoredRounds(state).map(r => Number(r.round)));
-  const raceNight = L.schedule(state).some(r => !scored.has(Number(r.round)) && now >= Number(r.startsAt) - 15 * 60000 && now <= Number(r.startsAt) + 5 * 3600000);
-  if (raceNight) return true;
-  const ph = L.phase(state, now);
-  const soon = t => t && Math.abs(t - now) < 3 * 60000;
-  return (ph.phase === "signup" && soon(ph.draftOpensAt)) || (ph.phase === "draft" && soon(ph.pickDueAt));
+const HOURLY_CRON = "0 * * * *";
+
+// Live timing relay: the official feed, cached 8 seconds at the edge.
+const LIVE_FEEDS = {
+  sx: ["https://americansupercrosslive.com/xml/sx/RaceResults.json"],
+  mx: ["https://americanmotocrosslive.com/xml/mx/RaceResults.json"],
+  smx: ["https://americanmotocrosslive.com/xml/mx/RaceResults.json", "https://americansupercrosslive.com/xml/sx/RaceResults.json"]
+};
+async function liveRelay(req, series, ctx) {
+  const urls = LIVE_FEEDS[series] || LIVE_FEEDS.sx;
+  const cache = caches.default;
+  const key = new Request(`https://live-cache.fsmx/${series}`);
+  let hit = await cache.match(key);
+  if (!hit) {
+    let body = "{}";
+    for (const u of urls) {
+      try {
+        const r = await fetch(u, { headers: { "User-Agent": "Mozilla/5.0 (compatible; FantasySMX)" }, cf: { cacheTtl: 0 } });
+        if (r.ok) { body = await r.text(); if (body.includes('"B"')) break; }
+      } catch (e) { /* next feed */ }
+    }
+    hit = new Response(body, { headers: { "Content-Type": "application/json", "Cache-Control": "max-age=8" } });
+    ctx.waitUntil(cache.put(key, hit.clone()));
+  }
+  return new Response(hit.body, { headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...cors(req) } });
 }
 
 // The lock is a short-lived KV key (it simply expires — no delete, to save writes).
@@ -323,6 +340,10 @@ function shouldSend(a, entry, now, local) {
   if (rep.startsWith("hours:")) {
     const h = Number(rep.split(":")[1]) || 24;
     return entry.n < 6 && now - entry.l >= h * Core.HOUR;
+  }
+  if (rep.startsWith("daytime:")) {
+    const h = Number(rep.split(":")[1]) || 6;
+    return entry.n < 8 && now - entry.l >= h * Core.HOUR && local.hour >= 9 && local.hour < 21;
   }
   if (rep === "weekend") {
     // One nudge Friday evening and one Saturday morning while still unfixed.
@@ -522,4 +543,4 @@ async function sendWebPush(env, subscription, payload, opts = {}) {
 }
 
 // Exposed for the local test harness only (Workers allow only handler exports).
-globalThis.__FSMX_WORKER_TEST__ = { encryptPayload, sendWebPush, vapidJWT, runCheck, shouldSend, localClock, fromFirestore, toFirestore, runEngine, changedKeys };
+globalThis.__FSMX_WORKER_TEST__ = { encryptPayload, sendWebPush, vapidJWT, runCheck, shouldSend, localClock, fromFirestore, toFirestore, runEngine, changedKeys, resultsDue };

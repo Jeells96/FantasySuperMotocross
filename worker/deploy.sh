@@ -30,9 +30,9 @@ echo "→ uploading $SCRIPT"
 curl -sS --fail-with-body -X PUT "$API" "${AUTH[@]}" \
   -F "metadata=@$TMP/metadata.json;type=application/json" \
   -F "worker.js=@$TMP/worker.js;type=application/javascript+module" | head -c 400; echo
-echo "→ cron: every minute"
+echo "→ cron: hourly + every 10 min on race weekends (UTC Sat/Sun)"
 curl -sS --fail-with-body -X PUT "$API/schedules" "${AUTH[@]}" -H "Content-Type: application/json" \
-  -d '[{"cron":"* * * * *"}]' | head -c 300; echo
+  -d '[{"cron":"0 * * * *"},{"cron":"*/10 * * * SAT,SUN"}]' | head -c 300; echo
 echo "→ enabling workers.dev URL"
 curl -sS --fail-with-body -X POST "$API/subdomain" "${AUTH[@]}" -H "Content-Type: application/json" \
   -d '{"enabled":true,"previews_enabled":false}' | head -c 300; echo

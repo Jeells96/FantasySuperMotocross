@@ -164,9 +164,7 @@
     const out = [];
     const ds = draftStatus(state);
     if (ds.open && ds.next && ds.next.teamId === teamId) {
-      const LC = root.LeagueCore;
       out.push({
-        dueAt: LC ? LC.pickDueAt(state) : 0,
         kind: "draft-turn",
         teamId,
         key: `turn:${seasonKey(state)}:${ds.openedAt || "d"}:${ds.next.index}`,
@@ -215,13 +213,13 @@
     if (t.kind === "draft-turn") {
       return {
         title: t.kid ? `🏍️ ${t.teamName} is on the clock` : "🏍️ You're on the clock!",
-        body: `${t.label} — ${t.round === 3 ? "make the Reverse Pick from the drafted riders" : "make your pick"}${t.kid ? ` for ${t.teamName}` : ""}.${t.dueAt ? ` Auto-pick ${dueText(t.dueAt)}.` : ""}`,
+        body: `${t.label} — ${t.round === 3 ? "make the Reverse Pick from the drafted riders" : "make your pick"}${t.kid ? ` for ${t.teamName}` : ""}. Everyone's waiting on you — no rush, no timer.`,
         action: "Make pick"
       };
     }
     if (t.kind === "rider-out") {
       return {
-        title: `🚑 ${riderName(state, t.riderId)} missed ${shortRoundName(state, t.round)}`,
+        title: `🤕 ${riderName(state, t.riderId)} missed ${shortRoundName(state, t.round)}`,
         body: `${whose} rider wasn't in the main event (hurt or didn't qualify) and has no standby who was. Add a standby so ${who === "You" ? "you don't" : `${t.teamName} doesn't`} score zero.`,
         action: "Add standby"
       };
@@ -232,6 +230,7 @@
   // ─── Alerts (what the push worker sends) ──────────────────────────────────
   // Every alert: { accountId, key, kind, title, body, url, tag, repeat? }
   //   repeat: "hours:4"   → re-send while still true, at most every 4 hours
+  //   repeat: "daytime:6" → same, every 6 hours, but only 9 AM–9 PM local
   //           "weekend"   → one extra nudge Fri evening + Sat morning (race weekend)
   function computeAlerts(state, now) {
     now = now || Date.now();
@@ -256,7 +255,7 @@
           body: d.body,
           url: t.go === "swap" ? `./?go=swap&team=${t.teamId}` : `./?go=${t.go}`,
           tag: t.kind === "draft-turn" ? "draft-turn" : t.key,
-          repeat: t.kind === "draft-turn" ? "hours:4" : (t.kind === "rider-out" ? "weekend" : "hours:24"),
+          repeat: t.kind === "draft-turn" ? "daytime:6" : (t.kind === "rider-out" ? "weekend" : "hours:24"),
           badge
         });
       });
@@ -274,16 +273,6 @@
           badge
         });
       }
-
-      // Pick clock almost out → one heads-up an hour before the auto-pick.
-      todos.filter(t => t.kind === "draft-turn" && t.dueAt && t.dueAt - now < HOUR && t.dueAt > now).forEach(t => {
-        alerts.push({
-          accountId: acct.id, key: `warn:${t.key}`, kind: "draft-warn",
-          title: t.kid ? `⏰ ${t.teamName}'s pick: under an hour left` : "⏰ Under an hour left on your pick",
-          body: `Pick before ${dueText(t.dueAt)} or the league auto-picks the best rider left.`,
-          url: "./?go=draft", tag: "draft-turn", badge
-        });
-      });
 
       // League bot updates (auto-picks, new season, draft complete…)
       (state.feed || []).forEach(f => {
@@ -306,7 +295,7 @@
           alerts.push({
             accountId: acct.id, key: `soon:${sk}:${opensAt}`, kind: "draft-soon",
             title: "📅 The draft opens tomorrow",
-            body: `It starts ${dueText(opensAt)} with a random order. You get ${LC.settings(state).pickClockHours} daytime hours per pick — you'll get a buzz when you're up.`,
+            body: `It starts ${dueText(opensAt)} with a random order. There's no pick timer — you'll get a buzz when you're up.`,
             url: "./?go=draft", tag: "draft-soon", badge
           });
         }
@@ -316,7 +305,7 @@
           const wc = LC.announcedWildcard(state, nr.round);
           alerts.push({
             accountId: acct.id, key: `race:${sk}:${nr.round}`, kind: "race-day",
-            title: `🏁 ${nr.name} is tonight`,
+            title: `🏁 ${nr.name} is today`,
             body: `${wc ? `Wildcard is P${wc}. ` : ""}Points update live during the main event.`,
             url: "./?go=standings", tag: "race-day", badge
           });
