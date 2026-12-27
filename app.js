@@ -110,7 +110,7 @@ const FEED_ICONS = new Set(["🏁", "🎲", "📅", "🤕", "🏆", "✅", "⚠�
 function avatar(teamId, name, cls) {
   const t = teamById(teamId);
   const nm = name || (t && t.name) || "?";
-  return `<span class="av ${cls || ""}">${esc(nm.slice(0, 1).toUpperCase())}</span>`;
+  return "";   // no initial badges — names only
 }
 function fmtWhen(ms, opts) {
   if (!ms) return "";
@@ -1875,7 +1875,6 @@ function renderSigninGate(){
     </div>
     ${allAccounts().filter(a => a.teamId == null || a.teamId === "").map(a => `
       <button class="gate-team-btn wide claimed" data-account="${a.id}">
-        <span class="av" style="background:var(--panel-3);color:var(--text)">${escHtml(a.name.slice(0, 1).toUpperCase())}</span>
         <span class="gt-name">${escHtml(a.name)}</span><span class="gt-meta">Helper · Sign in</span>
       </button>`).join("")}
     ${joinBlock()}
@@ -2383,7 +2382,7 @@ function renderAccountChip(){
   if(!acct){ host.style.display = "none"; return; }
   host.style.display = "inline-flex";
   const kids = (acct.kidTeamIds || []).length;
-  host.innerHTML = `${acct.teamId != null ? avatar(acct.teamId, acct.name, "sm") : `<span class="av sm" style="background:var(--panel-3);color:var(--text)">${escHtml(acct.name.slice(0, 1).toUpperCase())}</span>`}<span class="nm">${escHtml(acct.name)}</span>${kids ? `<span class="muted small">+${kids}</span>` : ""}`;
+  host.innerHTML = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><circle cx="12" cy="8" r="4"/><path d="M4 21c.8-4.2 4-6.5 8-6.5s7.2 2.3 8 6.5"/></svg><span class="nm">${escHtml(acct.name)}</span>${kids ? `<span class="muted small">+${kids}</span>` : ""}`;
 }
 function myTodos(){
   const acct = myAccount();
@@ -2542,7 +2541,7 @@ function renderAccountSheet(){
   const prefs = acct.prefs || {};
   body.innerHTML = `
     <div class="acct-hero">
-      ${acct.teamId != null ? avatar(acct.teamId, acct.name, "lg") : `<span class="av lg" style="background:var(--panel-3);color:var(--text)">${escHtml(acct.name.slice(0, 1).toUpperCase())}</span>`}
+
       <div><div class="acct-hero-name">${escHtml(acct.name)}</div><div class="muted small">Signed in on this ${escHtml(deviceLabel())}</div></div>
     </div>
 
