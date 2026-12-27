@@ -663,9 +663,9 @@ function orderStrip(ds) {
 function availText(rid) {
   const a = L.riderAvailability(state, rid);
   const bits = [];
-  if (a.r1Team) bits.push(`R1 ${L.teamName(state, a.r1Team)}`);
+  if (a.r1Teams.length) bits.push(`R1 ${a.r1Teams.map(id => L.teamName(state, id)).join(" & ")}`);
   if (a.r2Teams.length) bits.push(`R2 ${a.r2Teams.map(id => L.teamName(state, id)).join(" & ")}`);
-  if (a.reverseTeam) bits.push(`Reverse: ${L.teamName(state, a.reverseTeam)}`);
+  if (a.reverseTeams.length) bits.push(`Reverse: ${a.reverseTeams.map(id => L.teamName(state, id)).join(" & ")}`);
   return bits.join(" · ");
 }
 function revGrid(s) {
@@ -706,9 +706,9 @@ function pickRows(next, mine) {
   const goneWhy = (r, err) => {
     const a = L.riderAvailability(state, r.id);
     if (/already have/i.test(err)) return "Already on your team";
-    if (/reverse pick/i.test(err) && a.reverseTeam) return `${L.teamName(state, a.reverseTeam)}'s Reverse Pick`;
+    if (/reverse pick/i.test(err) && a.reverseTeams.length) return `${a.reverseTeams.map(id => L.teamName(state, id)).join(" & ")}'s Reverse Pick`;
     if (/come from riders already drafted/i.test(err)) return "Not drafted — Reverse Picks come from drafted riders";
-    const owners = [...(a.r1Team ? [a.r1Team] : []), ...a.r2Teams].map(id => L.teamName(state, id));
+    const owners = [...a.r1Teams, ...a.r2Teams].map(id => L.teamName(state, id));
     return owners.length ? `Taken by ${owners.join(" & ")}` : err.replace(/\.$/, "");
   };
   return (open.length ? shown.map(({ r }) => `<div class="row tap" data-act="rider" data-rider="${r.id}">
@@ -738,11 +738,11 @@ function boardCard(ds) {
     </tbody></table></div></div>`;
 }
 function rulesCard() {
-  const s = L.settings(state);
+  const s = L.settings(state), k = L.shareFactor(state);
   return `<div class="card"><div class="card-head"><div class="card-title">How the draft works</div></div>
     <div class="rules">
-      <div class="rule"><b>Round 1</b><span>Snake order. Each rider goes to one team only.</span></div>
-      <div class="rule"><b>Round 2</b><span>Order reverses. A rider can be shared by 2 teams — but not a Round 1 rider.</span></div>
+      <div class="rule"><b>Round 1</b><span>Snake order. ${k > 1 ? `Each rider can go to ${k} teams.` : "Each rider goes to one team only."}</span></div>
+      <div class="rule"><b>Round 2</b><span>Order reverses. A rider can be shared by ${2 * k} teams — but not a Round 1 rider.</span></div>
       <div class="rule"><b>Reverse Pick</b><span>Pick any drafted rider (even your own). Scores more the worse they finish.</span></div>
     </div>
     <div class="row-sub wrap" style="margin-top:12px">No pick timer — take the time you need. You'll get a notification when it's your turn (and a daytime reminder if it sits a while).</div></div>`;
@@ -838,7 +838,7 @@ function finishingOrder(positions, title, rr) {
   const wcs = rr ? L.wildcardPositions(rr) : [];
   const owners = id => {
     const a = L.riderAvailability(state, id);
-    return [...(a.r1Team ? [a.r1Team] : []), ...a.r2Teams].map(t => L.teamName(state, t));
+    return [...a.r1Teams, ...a.r2Teams].map(t => L.teamName(state, t));
   };
   return `<details class="admin" data-key="fin-${title}"><summary>${esc(title)} <span class="muted small" style="font-family:inherit;font-weight:500;text-transform:none;letter-spacing:0">${list.length} riders</span></summary><div class="body">
     ${list.map(x => `<div class="row tap" data-act="rider" data-rider="${x.id}" style="padding:8px 0;min-height:0"><span class="rank">${x.p}</span><div class="row-main"><div class="row-title"><span class="t">${esc(L.riderName(state, x.id))}</span>${wcs.includes(x.p) ? `<span class="tag">WC</span>` : ""}${rr && (rr.holeshotRiderId === x.id || rr.holeshotRiderId2 === x.id) ? `<span class="tag">HS</span>` : ""}</div><div class="row-sub">${esc(owners(x.id).join(", "))}</div></div><span class="muted small">${L.pointsForFinish(state, x.p)} pts</span></div>`).join("")}</div></details>`;
@@ -1374,9 +1374,9 @@ function showRiderSheet(riderId) {
   if (!r) return;
   const a = L.riderAvailability(state, riderId);
   const own = [];
-  if (a.r1Team) own.push({ id: a.r1Team, how: "Round 1" });
+  a.r1Teams.forEach(id => own.push({ id, how: "Round 1" }));
   a.r2Teams.forEach(id => own.push({ id, how: "Round 2" }));
-  if (a.reverseTeam) own.push({ id: a.reverseTeam, how: "Reverse Pick" });
+  a.reverseTeams.forEach(id => own.push({ id, how: "Reverse Pick" }));
   state.teams.forEach(t => L.teamSlots(state, t.id).forEach(sl => { if (sl.chain.indexOf(riderId) > 0) own.push({ id: t.id, how: `Standby for ${shortName(L.riderName(state, sl.riderId))}` }); }));
   const scored = L.scoredRounds(state);
   const lv = liveNow();

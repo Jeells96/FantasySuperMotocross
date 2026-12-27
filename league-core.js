@@ -301,6 +301,9 @@
   //   R1 — each rider can go to only one team ("protected")
   //   R2 — any rider not taken in R1, shared by at most 2 teams, never twice by one team
   //   R3 — Reverse Pick: any rider already drafted (even your own), once per rider
+  // Big leagues (13+ teams) share riders more so every draft slot stays about
+  // equally likely to win: R1 by 2 teams, R2 by 4, Reverse Pick by 2.
+  function shareFactor(state) { return ((state.teams || []).length >= 13) ? 2 : 1; }
   function validatePick(state, teamId, round, riderId) {
     teamId = Number(teamId); round = Number(round); riderId = Number(riderId);
     const picks = state.draftPicks || [];
@@ -308,15 +311,17 @@
     if (picks.some(p => Number(p.teamId) === teamId && Number(p.round) === round)) return `Already picked in round ${round}.`;
     const r1 = picks.filter(p => Number(p.round) === 1).map(p => Number(p.riderId));
     const r2 = picks.filter(p => Number(p.round) === 2).map(p => Number(p.riderId));
+    const k = shareFactor(state);
+    const count = (arr) => arr.filter(x => x === riderId).length;
     if (round === 1) {
-      if (r1.includes(riderId) || r2.includes(riderId)) return "Already taken.";
+      if (count(r1) >= k || r2.includes(riderId)) return "Already taken.";
     } else if (round === 2) {
       if (r1.includes(riderId)) return "Taken in round 1 — protected.";
       if (picks.some(p => Number(p.teamId) === teamId && Number(p.riderId) === riderId && Number(p.round) <= 2)) return "You already have this rider.";
-      if (r2.filter(x => x === riderId).length >= 2) return "Already picked by 2 teams.";
+      if (count(r2) >= 2 * k) return `Already picked by ${2 * k} teams.`;
     } else if (round === 3) {
       if (!r1.includes(riderId) && !r2.includes(riderId)) return "Reverse Picks come from riders already drafted.";
-      if (picks.some(p => Number(p.round) === 3 && Number(p.riderId) === riderId)) return "Already someone's Reverse Pick.";
+      if (count(picks.filter(p => Number(p.round) === 3).map(p => Number(p.riderId))) >= k) return "Already someone's Reverse Pick.";
     }
     return "";
   }
@@ -324,14 +329,16 @@
   function riderAvailability(state, riderId) {
     riderId = Number(riderId);
     const picks = state.draftPicks || [];
-    const r1 = picks.find(p => Number(p.round) === 1 && Number(p.riderId) === riderId);
+    const r1 = picks.filter(p => Number(p.round) === 1 && Number(p.riderId) === riderId);
     const r2 = picks.filter(p => Number(p.round) === 2 && Number(p.riderId) === riderId);
-    const r3 = picks.find(p => Number(p.round) === 3 && Number(p.riderId) === riderId);
+    const r3 = picks.filter(p => Number(p.round) === 3 && Number(p.riderId) === riderId);
     return {
-      r1Team: r1 ? Number(r1.teamId) : null,
+      r1Teams: r1.map(p => Number(p.teamId)),
+      r1Team: r1.length ? Number(r1[0].teamId) : null,
       r2Teams: r2.map(p => Number(p.teamId)),
-      reverseTeam: r3 ? Number(r3.teamId) : null,
-      drafted: !!r1 || r2.length > 0
+      reverseTeams: r3.map(p => Number(p.teamId)),
+      reverseTeam: r3.length ? Number(r3[0].teamId) : null,
+      drafted: r1.length > 0 || r2.length > 0
     };
   }
   // Riders ranked best-first (from last season's points; unranked go last).
@@ -1042,7 +1049,7 @@
     pointsForFinish, reversePointsForFinish, wildcardPositions, standbyChain, teamSlots, reversePick,
     effectiveSlots, scoreRound, recalcAll, wildcardPaid, scoredRounds, standings,
     pickNumbers, slotFor, standbyPool, addStandby, removeStandby, standbyUsed,
-    announceFirstWildcard, draftSequence, draftStatus, pickLabel, validatePick, riderAvailability, rankedRiders, autoPickRider,
+    announceFirstWildcard, draftSequence, draftStatus, pickLabel, validatePick, shareFactor, riderAvailability, rankedRiders, autoPickRider,
     daytimeDeadline, schedule, roundInfo, roundName, totalRounds, firstRaceAt, lastRaceAt, seasonOver,
     rollcallOpen, rollcallDue, rollcallAnswers, isIn, openRollcall, setInOut,
     autoDraftOpensAt, draftOpensAt, turnSince, phase, nextRound, seriesLabel, seasonTitle,
