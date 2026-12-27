@@ -283,8 +283,8 @@
           (f.notify === "results" && prefs.results !== false) ||
           (Array.isArray(f.notify) && f.notify.some(t => mine.includes(Number(t))));
         if (!ok) return;
-        const title = f.kind === "auto-pick" ? "🤖 Auto-pick made" : f.kind === "season" ? "🆕 New season" : f.kind === "live" ? "🔴 Race is live" : f.kind === "draft-done" ? "✅ Draft complete" : "📣 Fantasy SMX";
-        alerts.push({ accountId: acct.id, key: `feed:${f.id}`, kind: `feed-${f.kind || "info"}`, title, body: f.text, url: f.kind === "live" ? "./?go=standings" : f.kind === "auto-pick" ? "./?go=draft" : "./", tag: f.kind || "feed", badge });
+        const title = f.notify === "admin" ? "⭐ Admin: needs a look" : f.kind === "season" ? "🆕 New season" : f.kind === "draft-done" ? "✅ Draft complete" : "📣 Fantasy SMX";
+        alerts.push({ accountId: acct.id, key: `feed:${f.id}`, kind: `feed-${f.kind || "info"}`, title, body: f.text, url: f.notify === "admin" ? `./?go=admin${f.round ? `&round=${f.round}` : ""}` : f.kind === "scored" ? `./?go=results${f.round ? `&round=${f.round}` : ""}` : "./", tag: f.kind || "feed", badge });
       });
 
       const LC = root.LeagueCore;

@@ -202,22 +202,81 @@ function promptText(title, msg, placeholder, cb, value) {
   openDialog({ title, message: msg, okText: "Save", input: { placeholder, value }, onOk: v => { if (!v) { setDialogMsg("Type something first."); return false; } return cb(v); } });
 }
 
-// ─── Sheets ─────────────────────────────────────────────────────────────────
-function openSheet(id) { document.getElementById(id).classList.add("show"); }
-function closeSheet(id) { document.getElementById(id).classList.remove("show"); }
-function showSheet(title, html) {
-  document.getElementById("sheetTitle").innerHTML = title;
-  document.getElementById("sheetBody").innerHTML = html;
-  openSheet("sheet");
+// ─── Sheets + the phone's Back button ───────────────────────────────────────
+// Every tab change and sheet adds a history entry, so Back closes the sheet
+// (or steps back inside it) and then returns to the previous tab — instead of
+// leaving the app. The main sheet keeps a stack: team → rider → back.
+const sheetStack = [];
+let histDepth = 0, skipPop = false;
+function anySheetOpen() { return !!document.querySelector(".sheet.show"); }
+function pushHist(entry) { try { history.pushState(entry, ""); histDepth++; } catch (e) {} }
+function unwindHist() {
+  if (histDepth > 0 && !anySheetOpen()) { const n = histDepth; histDepth = 0; skipPop = true; history.go(-n); }
 }
+function openSheet(id) {
+  const el = document.getElementById(id);
+  if (el.classList.contains("show")) return;
+  el.classList.add("show");
+  pushHist({ sheet: id, tab });
+}
+function closeSheet(id) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.classList.remove("show");
+  if (id === "sheet") sheetStack.length = 0;
+  unwindHist();
+}
+// content: an HTML string, or a function returning one (re-drawn when the league changes)
+function showSheet(title, content) {
+  const open = document.getElementById("sheet").classList.contains("show");
+  if (!open) sheetStack.length = 0;
+  sheetStack.push({ title, content });
+  paintSheet();
+  if (!open) openSheet("sheet"); else pushHist({ sheet: "sheet", depth: sheetStack.length, tab });
+}
+function paintSheet(keepScroll) {
+  const top = sheetStack[sheetStack.length - 1];
+  if (!top) return;
+  const card = document.querySelector("#sheet .sheet-card");
+  const y = card.scrollTop;
+  document.getElementById("sheetTitle").innerHTML = (sheetStack.length > 1 ? `<button class="sheet-back" data-act="sheetback" aria-label="Back">‹</button>` : "") + top.title;
+  document.getElementById("sheetBody").innerHTML = typeof top.content === "function" ? top.content() : top.content;
+  card.scrollTop = keepScroll ? y : 0;
+}
+function sheetBack() {
+  if (sheetStack.length > 1) history.back(); else closeSheet("sheet");
+}
+// Done with a step inside the sheet (e.g. a standby was chosen): go back a level.
+function sheetDone() { if (sheetStack.length > 1) history.back(); else closeSheet("sheet"); }
+window.addEventListener("popstate", e => {
+  if (skipPop) { skipPop = false; return; }
+  const open = [...document.querySelectorAll(".sheet.show")];
+  if (open.length) {
+    histDepth = Math.max(0, histDepth - 1);
+    const top = open[open.length - 1];
+    if (top.id === "sheet" && sheetStack.length > 1) { sheetStack.pop(); paintSheet(); return; }
+    top.classList.remove("show");
+    if (top.id === "sheet") sheetStack.length = 0;
+    return;
+  }
+  if (document.getElementById("dialog").classList.contains("show")) closeDialog();
+  goTab((e.state && e.state.tab) || "home", { fromPop: true });
+});
 
 // ─── Navigation + rendering ─────────────────────────────────────────────────
 let tab = "home";
 let renderQueued = false, renderDeferred = false;
 const ui = { team: null, round: null, draftQuery: "", draftFilter: "avail", draftView: "riders", draftAll: false, poolQuery: "", openDetails: new Set(), adminRound: null };
 
-function goTab(name) {
+// Text size (per device): scales the page content and sheets, not the bars.
+function textZoom() { try { return localStorage.getItem("fsmx_zoom") || "1"; } catch (e) { return "1"; } }
+function applyZoom() { document.documentElement.style.setProperty("--zoom", textZoom()); }
+applyZoom();
+function goTab(name, opts) {
   if (name === "admin" && !isAdmin()) name = "home";
+  // A sheet is still unwinding its history entries — wait for that first.
+  if (skipPop) { setTimeout(() => goTab(name, opts), 60); return; }
+  if (!(opts && opts.fromPop) && name !== tab) { try { history.pushState({ tab: name }, ""); } catch (e) {} }
   tab = name;
   document.querySelectorAll(".page").forEach(p => p.classList.toggle("active", p.id === `page-${name}`));
   document.querySelectorAll(".tab").forEach(b => b.classList.toggle("on", b.dataset.tab === name));
@@ -240,6 +299,8 @@ function renderAll(force) {
   renderTabDots();
   if (typeof renderBell === "function") { renderAccountChip(); renderBell(); }
   if (!force && isEditing()) { renderDeferred = true; return; }
+  const topSheet = sheetStack[sheetStack.length - 1];
+  if (topSheet && typeof topSheet.content === "function" && document.getElementById("sheet").classList.contains("show")) paintSheet(true);
   const page = document.getElementById(`page-${tab}`);
   const fn = { home: renderHome, draft: renderDraft, teams: renderTeams, results: renderResults, league: renderLeague, admin: renderAdmin }[tab];
   if (page && fn) {
@@ -327,7 +388,7 @@ function renderHome() {
   if (state.draftPicks.length && myTeams().length) out.push(myTeamsCard());
   if (L.scoredRounds(state).length) out.push(standingsCard());
   if (ph.phase === "signup" || ph.phase === "setup") out.push(whosInCard(ph));
-  out.push(feedCard(6));
+  if ((state.feed || []).length) out.push(feedCard(6));
   return out.join("");
 }
 
@@ -411,7 +472,7 @@ function myTeamsCard() {
       const out = outs.filter(o => o.teamId === id);
       return `<div class="row tap" data-act="team" data-team="${id}">${avatar(id)}
         <div class="row-main"><div class="row-title"><span class="t">${esc(L.teamName(state, id))}</span>${acct && Number(acct.teamId) !== id ? `<span class="pill">kid</span>` : ""}${out.length ? `<span class="pill red">🤕 needs standby</span>` : ""}</div>
-        <div class="row-sub">${esc(riders.join(" · ") || "No riders yet")}</div></div>
+        <div class="row-sub clamp2">${esc(riders.join(" · ") || "No riders yet")}</div></div>
         ${row && scored.length ? `<div class="row-end"><div class="num">${row.total}</div><div class="delta">${ordinal(row.rank)}</div></div>` : ""}</div>`;
     }).join("")}</div>`;
 }
@@ -438,7 +499,7 @@ function liveCard(lv) {
     ${ls.rows.map((r, i) => `<div class="row tap ${mine.has(r.teamId) ? "me" : ""}" data-act="team" data-team="${r.teamId}">
       <span class="rank ${i < 3 ? "r" + (i + 1) : ""}">${i + 1}</span>${avatar(r.teamId)}
       <div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span></div>
-      <div class="row-sub">${esc(liveLine(r.lines))}</div></div>
+      <div class="row-sub clamp2">${esc(liveLine(r.lines))}</div></div>
       <div class="row-end"><div class="num">${r.pts}</div></div></div>`).join("")}</div>`;
 }
 function liveLine(lines) {
@@ -447,7 +508,14 @@ function liveLine(lines) {
   if (lines.reverse) parts.push(`↩ ${shortName(L.riderName(state, lines.reverse.riderId))} ${lines.reverse.finish ? "P" + lines.reverse.finish : "—"}`);
   return parts.join(" · ");
 }
-function shortName(n) { const p = String(n).split(" "); return p.length > 1 ? `${p[0][0]}. ${p.slice(1).join(" ")}` : n; }
+// Last name only ("Tomac"), unless two riders share it ("H. Lawrence" / "J. Lawrence").
+function shortName(n) {
+  const p = String(n).trim().split(/\s+/);
+  if (p.length < 2) return n;
+  const last = p.slice(1).join(" ");
+  const clash = (state.riders || []).some(r => r.name !== n && String(r.name).trim().split(/\s+/).slice(1).join(" ").toLowerCase() === last.toLowerCase());
+  return clash ? `${p[0][0]}. ${last}` : last;
+}
 
 function draftPulseCard(ph) {
   const ds = ph.draft;
@@ -475,7 +543,7 @@ function standingsCard() {
 function whosInCard(ph) {
   const joinTxt = ph.joinOpen ? "Anyone not listed can join from the sign-in screen until the draft opens — just send them the app link." : "";
   return `<div class="card"><div class="card-head"><div class="card-title">Who's in</div><span class="pill green">Joining open</span></div>
-    <div class="chips">${state.teams.map(t => `<span class="chip">${avatar(t.id, null, "sm")} ${esc(t.name)}</span>`).join("")}</div>
+    <div class="chips">${state.teams.map(t => `<button class="chip" data-act="team" data-team="${t.id}">${avatar(t.id, null, "sm")} ${esc(t.name)}</button>`).join("")}</div>
     <div class="row-sub wrap" style="margin-top:12px">${esc(joinTxt)}</div>
     <div class="hero-row"><button class="btn sm" data-act="share">📤 Share the app link</button></div></div>`;
 }
@@ -511,21 +579,22 @@ function teamCard(teamId, opts) {
     const tail = s.chain[s.chain.length - 1];
     const f = fin(s.riderId);
     return `<div class="slot"><span class="slot-tag">R${s.round}</span>
-      <div class="row-main"><div class="row-title"><span class="t">${esc(L.riderName(state, s.riderId))}</span></div>
+      <div class="row-main tap" data-act="rider" data-rider="${s.riderId}"><div class="row-title"><span class="t">${esc(L.riderName(state, s.riderId))}</span></div>
       ${subs.length ? `<div class="chain">${subs.map(id => `↳ <b>${esc(L.riderName(state, id))}</b>${mine && !opts.readonly ? ` <a href="#" data-act="unsub" data-team="${teamId}" data-rider="${id}" title="Remove standby">✕</a>` : ""}`).join(" ")}</div>` : ""}</div>
       ${last ? `<span class="fin">${f ? "P" + f : `<span class="muted">—</span>`}</span>` : ""}
       ${mine && !opts.readonly ? `<button class="btn sm" data-act="standby" data-team="${teamId}" data-rider="${tail}">${subs.length ? "+" : "Standby"}</button>` : ""}</div>`;
   }).join("");
   const revHtml = rev ? `<div class="slot"><span class="slot-tag rev">REV</span>
-      <div class="row-main"><div class="row-title"><span class="t">${esc(L.riderName(state, rev.riderId))}</span></div><div class="chain">Reverse Pick — scores more the further back they finish</div></div>
+      <div class="row-main tap" data-act="rider" data-rider="${rev.riderId}"><div class="row-title"><span class="t">${esc(L.riderName(state, rev.riderId))}</span></div><div class="chain">Reverse Pick — scores more the further back they finish</div></div>
       ${last ? `<span class="fin">${fin(rev.riderId) ? "P" + fin(rev.riderId) : `<span class="muted">—</span>`}</span>` : ""}</div>` : "";
   return `<div class="card"><div class="card-head">
-      <div class="inline" style="gap:10px">${avatar(teamId, null, "lg")}<div><div class="card-title" style="font-size:22px">${esc(t.name)}</div>
-      <div class="row-sub">${own ? "Your team" : mine ? "You run this team" : managers.length ? `Run by ${esc(managers.join(" & "))}` : "&nbsp;"}</div></div></div>
+      <div class="inline" style="gap:10px">${opts.inSheet ? "" : avatar(teamId, null, "lg")}<div>${opts.inSheet ? "" : `<div class="card-title" style="font-size:22px">${esc(t.name)}</div>`}
+      <div class="row-sub${opts.inSheet ? " wrap" : ""}" ${opts.inSheet ? 'style="font-size:14px"' : ""}>${own ? "Your team" : mine ? "You run this team" : managers.length ? `Run by ${esc(managers.join(" & "))}` : "&nbsp;"}</div></div></div>
       ${row && scored.length ? `<div class="row-end"><div class="num">${row.total}</div><div class="delta">${ordinal(row.rank)} place</div></div>` : ""}</div>
     ${slotHtml || `<div class="muted small">No riders yet — they'll show up here after the draft.</div>`}${revHtml}
     ${outs.map(o => `<div class="warn-row">🤕 <div class="grow">${esc(L.riderName(state, o.riderId))} missed ${esc(L.roundName(state, o.round))}. Add a standby so this slot still scores.</div><button class="btn sm red" data-act="standby" data-team="${teamId}" data-rider="${o.riderId}">Fix</button></div>`).join("")}
-    ${opts.compact ? `<div class="hero-row" style="margin-top:10px"><button class="btn sm" data-act="team" data-team="${teamId}">Round by round →</button></div>` : ""}</div>`;
+    ${opts.compact ? `<div class="hero-row" style="margin-top:10px"><button class="btn sm" data-act="team" data-team="${teamId}">Round by round →</button></div>` : ""}
+    ${slots.length ? `<div class="tiny muted" style="margin-top:10px">Tap a rider to see their races and who else has them.</div>` : ""}</div>`;
 }
 
 // ═══ DRAFT ══════════════════════════════════════════════════════════════════
@@ -590,7 +659,7 @@ function pickRows(next, mine) {
   if (!rows.length) return `<div class="empty small">No riders match.</div>`;
   const cap = ui.draftAll || q ? 80 : 12;
   const more = rows.length > cap ? `<button class="btn sm more-btn" data-act="dall">Show all ${rows.length} riders</button>` : "";
-  return rows.slice(0, cap).map(({ r, err }) => `<div class="row">
+  return rows.slice(0, cap).map(({ r, err }) => `<div class="row tap" data-act="rider" data-rider="${r.id}">
       <span class="rank">${r.rank || "–"}</span>
       <div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span></div><div class="row-sub">${esc(availText(r.id) || (err ? err : "Available"))}</div></div>
       ${mine && !err ? `<button class="btn sm primary" data-act="pick" data-rider="${r.id}">Pick</button>` : err ? `<span class="pill">${esc(err.replace(/\.$/, "").slice(0, 22))}</span>` : ""}</div>`).join("") + more;
@@ -602,13 +671,13 @@ function boardCard(ds) {
   const mine = new Set(myTeams());
   const cell = (tid, rd) => {
     const p = pick(tid, rd);
-    if (p) return `${esc(shortName(L.riderName(state, p.riderId)))}${p.auto ? ` <span class="auto">auto</span>` : ""}`;
+    if (p) return `<a href="#" class="cell-link" data-act="rider" data-rider="${p.riderId}">${esc(shortName(L.riderName(state, p.riderId)))}</a>${p.auto ? ` <span class="auto">auto</span>` : ""}`;
     if (ds.next && ds.next.teamId === tid && ds.next.round === rd) return `<span class="next">on the clock</span>`;
     return `<span class="muted">·</span>`;
   };
   return `<div class="card flush"><div class="card-head"><div class="card-title">Board</div><span class="muted small">${ds.made}/${ds.total} picks</span></div>
     <div class="board-wrap"><table class="board"><thead><tr><th>#</th><th>Team</th><th>Round 1</th><th>Round 2</th><th>Reverse</th></tr></thead><tbody>
-    ${order.map((tid, i) => `<tr class="${mine.has(tid) ? "me" : ""}"><td class="muted">${i + 1}</td><td class="tm">${esc(L.teamName(state, tid))}</td><td>${cell(tid, 1)}</td><td>${cell(tid, 2)}</td><td>${cell(tid, 3)}</td></tr>`).join("")}
+    ${order.map((tid, i) => `<tr class="${mine.has(tid) ? "me" : ""}"><td class="muted">${i + 1}</td><td class="tm"><a href="#" class="cell-link" data-act="team" data-team="${tid}">${esc(L.teamName(state, tid))}</a></td><td>${cell(tid, 1)}</td><td>${cell(tid, 2)}</td><td>${cell(tid, 3)}</td></tr>`).join("")}
     </tbody></table></div></div>`;
 }
 function rulesCard() {
@@ -626,7 +695,7 @@ function poolCard() {
   const list = L.rankedRiders(state).filter(r => !q || L.normName(r.name).includes(q));
   return `<div class="card flush"><div class="card-head"><div class="card-title">Rider pool</div><span class="muted small">${state.riders.length} riders · ranked by last year</span></div>
     <div style="padding:4px 16px 8px"><input class="search" id="poolSearch" placeholder="Search riders" value="${esc(ui.poolQuery)}" autocomplete="off"></div>
-    <div id="poolList">${list.length ? list.slice(0, q || ui.draftAll ? 60 : 12).map(r => `<div class="row"><span class="rank">${r.rank || "–"}</span><div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span></div></div></div>`).join("") : `<div class="empty small">${state.riders.length ? "No riders match." : "The rider pool is built automatically from last season's results."}</div>`}</div>${!q && !ui.draftAll && list.length > 12 ? `<button class="btn sm more-btn" data-act="dall">Show all ${list.length} riders</button>` : ""}</div>`;
+    <div id="poolList">${list.length ? list.slice(0, q || ui.draftAll ? 60 : 12).map(r => `<div class="row tap" data-act="rider" data-rider="${r.id}"><span class="rank">${r.rank || "–"}</span><div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span></div></div></div>`).join("") : `<div class="empty small">${state.riders.length ? "No riders match." : "The rider pool is built automatically from last season's results."}</div>`}</div>${!q && !ui.draftAll && list.length > 12 ? `<button class="btn sm more-btn" data-act="dall">Show all ${list.length} riders</button>` : ""}</div>`;
 }
 
 // ═══ TEAMS ══════════════════════════════════════════════════════════════════
@@ -669,6 +738,9 @@ function renderResults() {
   out.push(`<div class="round-strip" id="roundStrip">${sched.map(r => `<button class="rchip ${r.round === ui.round ? "on" : ""} ${scoredSet.has(r.round) || (lv && Number(lv.round) === r.round) ? "" : "future"}" data-act="round" data-round="${r.round}"><small>Rd ${r.round} · ${esc(fmtShort(r.startsAt))}</small>${lv && Number(lv.round) === r.round ? "🔴 " : ""}${esc(r.name)}</button>`).join("")}</div>`);
   const info = L.roundInfo(state, ui.round);
   const rr = state.roundResults[ui.round];
+  const idx = sched.findIndex(r => r.round === ui.round);
+  const prev = sched[idx - 1], next = sched[idx + 1];
+  out.push(`<div class="round-nav">${prev ? `<button class="btn sm" data-act="round" data-round="${prev.round}">‹ ${esc(prev.name)}</button>` : "<span></span>"}${next ? `<button class="btn sm" data-act="round" data-round="${next.round}">${esc(next.name)} ›</button>` : "<span></span>"}</div>`);
   if (rr && rr.positions && Object.keys(rr.positions).length) out.push(...roundDetail(info, rr));
   else if (lv && Number(lv.round) === ui.round) out.push(liveCard(lv), finishingOrder(lv.positions, "Running order"));
   else {
@@ -698,7 +770,7 @@ function roundDetail(info, rr) {
       </div></div>`,
     `<div class="card flush"><div class="card-head"><div class="card-title">Points</div><span class="muted small">tap a team for details</span></div>
       ${rows.map((r, i) => `<div class="row tap ${mine.has(r.id) ? "me" : ""}" data-act="breakdown" data-round="${info.round}" data-team="${r.id}"><span class="rank ${i < 3 ? "r" + (i + 1) : ""}">${i + 1}</span>${avatar(r.id)}
-        <div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span></div><div class="row-sub">${esc(liveLine(sc.lines[r.id]))}</div></div>
+        <div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span></div><div class="row-sub clamp2">${esc(liveLine(sc.lines[r.id]))}</div></div>
         <div class="row-end"><div class="num">${r.pts}</div><div class="tiny">${r.f.wc ? "🎯" : ""}${r.f.hs ? "⚡" : ""}</div></div></div>`).join("")}</div>`,
     finishingOrder(rr.positions, "Finishing order", rr)];
 }
@@ -710,7 +782,7 @@ function finishingOrder(positions, title, rr) {
     return [...(a.r1Team ? [a.r1Team] : []), ...a.r2Teams].map(t => L.teamName(state, t));
   };
   return `<details class="admin" data-key="fin-${title}"><summary>${esc(title)} <span class="muted small" style="font-family:inherit;font-weight:500;text-transform:none;letter-spacing:0">${list.length} riders</span></summary><div class="body">
-    ${list.map(x => `<div class="row" style="padding:8px 0;min-height:0"><span class="rank">${x.p}</span><div class="row-main"><div class="row-title"><span class="t">${esc(L.riderName(state, x.id))}</span>${wcs.includes(x.p) ? `<span class="pill gold">🎯</span>` : ""}${rr && (rr.holeshotRiderId === x.id || rr.holeshotRiderId2 === x.id) ? `<span class="pill blue">⚡</span>` : ""}</div><div class="row-sub">${esc(owners(x.id).join(", "))}</div></div><span class="muted small">${L.pointsForFinish(state, x.p)} pts</span></div>`).join("")}</div></details>`;
+    ${list.map(x => `<div class="row tap" data-act="rider" data-rider="${x.id}" style="padding:8px 0;min-height:0"><span class="rank">${x.p}</span><div class="row-main"><div class="row-title"><span class="t">${esc(L.riderName(state, x.id))}</span>${wcs.includes(x.p) ? `<span class="pill gold">🎯</span>` : ""}${rr && (rr.holeshotRiderId === x.id || rr.holeshotRiderId2 === x.id) ? `<span class="pill blue">⚡</span>` : ""}</div><div class="row-sub">${esc(owners(x.id).join(", "))}</div></div><span class="muted small">${L.pointsForFinish(state, x.p)} pts</span></div>`).join("")}</div></details>`;
 }
 
 // ═══ LEAGUE ═════════════════════════════════════════════════════════════════
@@ -766,7 +838,8 @@ function renderAdmin() {
   const riderOpts = (sel) => `<option value="">—</option>` + L.rankedRiders(state).map(r => `<option value="${r.id}" ${Number(sel) === r.id ? "selected" : ""}>${esc(r.name)}</option>`).join("");
   const es = engineStatus;
   const out = [`<div class="page-title">Admin</div>`,
-    `<div class="admin-banner">⭐ Only you see this page. Everything else in the app looks the same for you as for everyone.</div>`];
+    `<div class="admin-banner">⭐ Only you see this page. Everything else in the app looks the same for you as for everyone.</div>`,
+    needsYouCard(ph, ds, es)];
 
   out.push(`<details class="admin" data-key="auto"><summary>🤖 Automation</summary><div class="body">
     <dl class="kv"><dt>League bot</dt><dd>${es && es.status ? `Last run ${esc(timeAgo(es.status.at))}${es.status.engine && es.status.engine.error ? ` · ⚠️ ${esc(es.status.engine.error)}` : " · OK"}` : "Checking…"}</dd>
@@ -825,6 +898,33 @@ function renderAdmin() {
     <div class="hero-row"><button class="btn sm" data-act="export">⬇️ Download a copy</button></div></div></details>`);
   return out.join("");
 }
+// The short list of things that actually need Jaren, each with a one-tap fix.
+function needsYouCard(ph, ds, es) {
+  const items = [];
+  const now = Date.now();
+  const scored = new Set(L.scoredRounds(state).map(r => Number(r.round)));
+  if (state.draftPicks.length) {
+    L.schedule(state).filter(r => !scored.has(Number(r.round)) && now - Number(r.startsAt) > 12 * 3600000).forEach(r => {
+      items.push({ icon: "🏁", text: `<b>${esc(r.name)}</b> results haven't posted on the official site.`, btn: "Enter results", act: `data-act="adfocus" data-key="results" data-round="${r.round}"` });
+    });
+  }
+  if (ds.open && ds.next && ph.turnSince && now - ph.turnSince > 12 * 3600000) {
+    items.push({ icon: "⏳", text: `<b>${esc(L.teamName(state, ds.next.teamId))}</b> has been up for ${esc(timeAgo(ph.turnSince).replace(/ ago$/, ""))}.`, btn: "Pick for them", act: `data-act="adfocus" data-key="draft"` });
+  }
+  if (es && es.status && now - Number(es.status.at) > 3 * 3600000) {
+    items.push({ icon: "🤖", text: `The league bot last ran ${esc(timeAgo(es.status.at))}.`, btn: "Run now", act: `data-act="runbot"` });
+  }
+  if (es && es.status && es.status.engine && es.status.engine.error) {
+    items.push({ icon: "⚠️", text: `Last bot run hit a problem: ${esc(es.status.engine.error)}`, btn: "Try again", act: `data-act="runbot"` });
+  }
+  if (ph.phase === "signup" || ph.phase === "draft") {
+    const nobody = state.teams.filter(t => !FSMXCore.managersOfTeam({ accounts: accountsMap() }, t.id).length);
+    if (nobody.length) items.push({ icon: "📲", text: `${nobody.length === 1 ? "1 team hasn't" : `${nobody.length} teams haven't`} signed in yet, so they won't get pick notifications: ${esc(nobody.map(t => t.name).join(", "))}.`, btn: "Share link", act: `data-act="share"` });
+  }
+  if (!items.length) return `<div class="card needs ok"><div class="needs-row"><span class="needs-icon">✅</span><div class="grow"><b>Nothing needs you.</b><div class="row-sub wrap">The league is running itself. You'll get a notification if that changes.</div></div></div></div>`;
+  return `<div class="card needs"><div class="card-head"><div class="card-title">Needs you</div><span class="pill red">${items.length}</span></div>
+    ${items.map(i => `<div class="needs-row"><span class="needs-icon">${i.icon}</span><div class="grow row-sub wrap" style="font-size:14px;color:var(--soft)">${i.text}</div><button class="btn sm primary" ${i.act}>${i.btn}</button></div>`).join("")}</div>`;
+}
 function nextResultsText() {
   const scored = new Set(L.scoredRounds(state).map(r => Number(r.round)));
   const ing = (state.autoResults || {}).ingested || {};
@@ -876,7 +976,10 @@ const ACTIONS = {
     try { await navigator.clipboard.writeText(url); showToast("Link copied — send it to whoever's joining.", "success"); } catch (e) { prompt("Copy this link:", url); }
   },
   feed: () => showSheet("League activity", `<div class="card flush" style="border:0;background:none">${(state.feed || []).slice().sort((a, b) => b.at - a.at).map(feedItem).join("")}</div>`),
-  team: el => { ui.team = Number(el.dataset.team); closeSheet("sheet"); goTab("teams"); },
+  team: el => showTeamSheet(Number(el.dataset.team)),
+  rider: el => showRiderSheet(Number(el.dataset.rider)),
+  sheetback: () => sheetBack(),
+  teampage: el => { ui.team = Number(el.dataset.team); closeSheet("sheet"); goTab("teams"); },
   pickteam: el => { ui.team = Number(el.dataset.team); renderAll(true); },
   round: el => { ui.round = Number(el.dataset.round); renderAll(true); },
   dfilter: el => { ui.draftFilter = el.dataset.f; renderAll(true); },
@@ -889,6 +992,14 @@ const ACTIONS = {
   sbpick: el => addStandbyFor(Number(el.dataset.team), Number(el.dataset.out), Number(el.dataset.rider)),
   unsub: (el, e) => { e.preventDefault(); removeStandbyFor(Number(el.dataset.team), Number(el.dataset.rider)); },
   // Admin
+  adfocus: el => {
+    const key = el.dataset.key;
+    if (el.dataset.round) ui.adminRound = Number(el.dataset.round);
+    ui.openDetails.add(key);
+    renderAll(true);
+    const d = document.querySelector(`#page-admin details[data-key="${key}"]`);
+    if (d) { d.open = true; d.scrollIntoView({ behavior: "smooth", block: "start" }); }
+  },
   runbot: async () => {
     showToast("Running the league bot…");
     const r = await workerCall("/run").catch(() => null);
@@ -1072,6 +1183,7 @@ document.addEventListener("click", e => {
   const el = e.target.closest("[data-act]");
   if (!el) return;
   const fn = ACTIONS[el.dataset.act];
+  if (el.tagName === "A") e.preventDefault();
   if (fn) fn(el, e);
 });
 
@@ -1127,7 +1239,7 @@ function openStandbySheet(teamId, outRiderId) {
   s.oninput = () => { const q = L.normName(s.value); document.querySelectorAll("#sbList [data-name]").forEach(r => { r.style.display = !q || r.dataset.name.includes(q) ? "" : "none"; }); };
 }
 function addStandbyFor(teamId, outId, repId) {
-  closeSheet("sheet");
+  sheetDone();
   commit("standby", cur => {
     const e = L.addStandby(cur, teamId, outId, repId);
     if (e) fail(e);
@@ -1160,15 +1272,46 @@ async function joinLeague(name, addedBy) {
 }
 
 // ─── Sheets: round breakdown + history ─────────────────────────────────────
+// ─── Team / rider details (tap any team or rider anywhere) ──────────────────
+function showTeamSheet(teamId) {
+  if (!teamById(teamId)) return;
+  showSheet(`${avatar(teamId)} ${esc(L.teamName(state, teamId))}`, () => `<div class="sheet-cards">${teamCard(teamId, { inSheet: true })}${teamRoundsCard(teamId)}</div>`);
+}
+function showRiderSheet(riderId) {
+  const r = L.riderById ? L.riderById(state, riderId) : (state.riders || []).find(x => Number(x.id) === riderId);
+  if (!r) return;
+  const a = L.riderAvailability(state, riderId);
+  const own = [];
+  if (a.r1Team) own.push({ id: a.r1Team, how: "Round 1" });
+  a.r2Teams.forEach(id => own.push({ id, how: "Round 2" }));
+  if (a.reverseTeam) own.push({ id: a.reverseTeam, how: "Reverse Pick" });
+  state.teams.forEach(t => L.teamSlots(state, t.id).forEach(sl => { if (sl.chain.indexOf(riderId) > 0) own.push({ id: t.id, how: `Standby for ${shortName(L.riderName(state, sl.riderId))}` }); }));
+  const scored = L.scoredRounds(state);
+  const lv = liveNow();
+  const finishes = scored.map(rr => Number((rr.positions || {})[riderId] || 0));
+  const raced = finishes.filter(Boolean);
+  const avg = raced.length ? (raced.reduce((x, y) => x + y, 0) / raced.length).toFixed(1) : "–";
+  showSheet(esc(r.name), () => `
+    <div class="stat-row" style="margin-top:0">
+      <div class="stat"><span>Pool rank</span><b>${r.rank ? "#" + r.rank : "–"}</b></div>
+      <div class="stat"><span>Avg finish</span><b>${raced.length ? "P" + avg : "–"}</b></div>
+      <div class="stat"><span>Raced</span><b>${raced.length}/${scored.length}</b></div>
+    </div>
+    ${lv && lv.positions[riderId] ? `<div class="warn-row live-row">🔴 <div class="grow">Running <b>P${lv.positions[riderId]}</b> right now in ${esc(lv.session)}</div></div>` : ""}
+    <div class="sheet-label">On these teams</div>
+    ${own.length ? own.map(o => `<div class="row tap" data-act="team" data-team="${o.id}">${avatar(o.id)}<div class="row-main"><div class="row-title"><span class="t">${esc(L.teamName(state, o.id))}</span></div><div class="row-sub">${esc(o.how)}</div></div><span class="chev">›</span></div>`).join("") : `<div class="muted small" style="padding:6px 0 4px">Nobody has drafted him${L.draftStatus(state).complete ? " — he can still be used as a standby." : " yet."}</div>`}
+    ${scored.length ? `<div class="sheet-label">Race by race</div>
+      ${scored.slice().reverse().map(rr => { const f = Number((rr.positions || {})[riderId] || 0); const hs = rr.holeshotRiderId === riderId || rr.holeshotRiderId2 === riderId; return `<div class="row" style="min-height:0;padding:9px 0"><div class="row-main"><div class="row-title"><span class="t">${esc(L.roundName(state, rr.round))}</span>${hs ? `<span class="pill blue">⚡ holeshot</span>` : ""}${L.wildcardPositions(rr).includes(f) && f ? `<span class="pill gold">🎯</span>` : ""}</div></div><div class="row-end"><div class="num sm">${f ? "P" + f : "—"}</div><div class="delta">${f ? L.pointsForFinish(state, f) + " pts" : "didn't race"}</div></div></div>`; }).join("")}` : ""}`);
+}
 function showBreakdown(round, teamId) {
   const rr = state.roundResults[round];
   if (!rr) return;
   const sc = L.scoreRound(state, rr);
   const ln = sc.lines[teamId];
   if (!ln) return;
-  const rows = ln.slots.map(s => `<div class="row"><span class="slot-tag">R${teamSlotRound(teamId, s.originalRiderId)}</span><div class="row-main"><div class="row-title"><span class="t">${esc(L.riderName(state, s.riderId))}</span>${s.usedStandby ? `<span class="pill blue">standby ${L.settings(state).standbyPercent}%</span>` : ""}</div>
+  const rows = ln.slots.map(s => `<div class="row tap" data-act="rider" data-rider="${s.riderId}"><span class="slot-tag">R${teamSlotRound(teamId, s.originalRiderId)}</span><div class="row-main"><div class="row-title"><span class="t">${esc(L.riderName(state, s.riderId))}</span>${s.usedStandby ? `<span class="pill blue">standby ${L.settings(state).standbyPercent}%</span>` : ""}</div>
       <div class="row-sub">${s.finish ? `P${s.finish} · ${s.base} pts${s.hs ? ` · ⚡ +${s.hs}` : ""}${s.wc ? ` · 🎯 +${s.wc}` : ""}` : "Didn't race"}</div></div><div class="num sm">${s.pts}</div></div>`);
-  if (ln.reverse) rows.push(`<div class="row"><span class="slot-tag rev">REV</span><div class="row-main"><div class="row-title"><span class="t">${esc(L.riderName(state, ln.reverse.riderId))}</span></div><div class="row-sub">${ln.reverse.finish ? `P${ln.reverse.finish}` : "Didn't race"}</div></div><div class="num sm">${ln.reverse.pts}</div></div>`);
+  if (ln.reverse) rows.push(`<div class="row tap" data-act="rider" data-rider="${ln.reverse.riderId}"><span class="slot-tag rev">REV</span><div class="row-main"><div class="row-title"><span class="t">${esc(L.riderName(state, ln.reverse.riderId))}</span></div><div class="row-sub">${ln.reverse.finish ? `P${ln.reverse.finish}` : "Didn't race"}</div></div><div class="num sm">${ln.reverse.pts}</div></div>`);
   rows.push(`<div class="row"><div class="row-main"><div class="row-title">Total</div></div><div class="num">${ln.total}</div></div>`);
   showSheet(`${esc(L.teamName(state, teamId))} · ${esc(L.roundName(state, round))}`, rows.join(""));
 }
@@ -2242,8 +2385,6 @@ function renderBell(){
   if(acct && inbox.loaded) setAppBadgeCount(unread);
   if(document.getElementById("todoSheet")?.classList.contains("show")) renderTodoSheet();
 }
-function openSheet(id){ document.getElementById(id).classList.add("show"); }
-function closeSheet(id){ document.getElementById(id).classList.remove("show"); }
 
 function renderTodoSheet(){
   const body = document.getElementById("todoSheetBody");
@@ -2331,6 +2472,11 @@ function renderAccountSheet(){
     </div>
 
     <div class="acct-section">
+      <div class="acct-label">Text size on this device</div>
+      <div class="seg">${[["1", "Standard"], ["1.12", "Large"], ["1.25", "Extra large"]].map(([z, n]) => `<button class="${textZoom() === z ? "on" : ""}" data-acct="zoom" data-z="${z}" style="font-size:${13 * Number(z)}px">${n}</button>`).join("")}</div>
+    </div>
+
+    <div class="acct-section">
       <div class="acct-label">Notifications</div>
       <div class="acct-row"><span>${perm === "granted" ? "🔔 On for this device" : perm === "denied" ? "🔕 Blocked on this device" : perm === "unsupported" ? "Not supported here" : "Off"}</span>${perm === "granted" ? `<button class="btn sm" data-acct="test">Send test</button>` : ""}</div>
       <label class="acct-row acct-toggle"><span>Results recaps after each round</span><input type="checkbox" id="prefResults" ${prefs.results !== false ? "checked" : ""}></label>
@@ -2367,6 +2513,7 @@ function onAccountAction(action, el){
     }, { title: "Remove kid's team", okText: "Remove" });
     return;
   }
+  if(action === "zoom"){ try { localStorage.setItem("fsmx_zoom", el.dataset.z); } catch(e){} applyZoom(); renderAccountSheet(); renderAll(true); return; }
   if(action === "test"){ syncPushSubscription(true).then(() => sendTestPush(false)); return; }
   if(action === "admin"){ closeSheet("acctSheet"); goTab("admin"); return; }
   if(action === "new-kid"){
@@ -2406,9 +2553,12 @@ function handleDeepLink(href){
   const go = url.searchParams.get("go");
   const map = { standings: "home", home: "home", draft: "draft", swap: "teams", teams: "teams", results: "results", league: "league", settings: "admin", admin: "admin" };
   if(url.searchParams.get("team")) ui.team = Number(url.searchParams.get("team"));
-  if(url.searchParams.get("round")) ui.round = Number(url.searchParams.get("round"));
+  if(url.searchParams.get("round")){
+    ui.round = Number(url.searchParams.get("round"));
+    if(go === "admin"){ ui.adminRound = ui.round; ui.openDetails.add("results"); }
+  }
   if(map[go]) goTab(map[go]);
-  try { history.replaceState(null, "", location.pathname); } catch(e){}
+  try { history.replaceState({ tab }, "", location.pathname); } catch(e){}
 }
 
 // ─── Boot ───────────────────────────────────────────────────────────────────
@@ -2438,7 +2588,8 @@ function startAppShell(){
   document.getElementById("adminBtn").onclick = () => goTab(tab === "admin" ? "home" : "admin");
   document.getElementById("dialogOk").onclick = () => dialogOk && dialogOk();
   document.getElementById("dialogCancel").onclick = closeDialog;
-  document.querySelectorAll(".sheet").forEach(sh => { sh.addEventListener("click", (e) => { if(e.target === sh) sh.classList.remove("show"); }); });
+  document.querySelectorAll(".sheet").forEach(sh => { sh.addEventListener("click", (e) => { if(e.target === sh) closeSheet(sh.id); }); });
+  try { history.replaceState({ tab }, ""); } catch(e){}
 
   if(new URL(location.href).searchParams.get("go")) pendingDeepLink = location.href;
   registerServiceWorker();
