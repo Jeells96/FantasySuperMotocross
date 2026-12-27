@@ -669,6 +669,7 @@
     delete state.meta.draftReminded;
     delete state.meta.draftLateWarned;
     delete state.meta.draftCompletedAt;
+    delete state.meta.entryCheckedAt;
     if (pool && pool.length) applyPool(state, pool);
   }
   // Merge a ranked rider list into the pool. Riders keep their ids (so aliases

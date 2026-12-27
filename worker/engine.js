@@ -265,6 +265,7 @@ async function entryListCheck(env, state, now, note) {
   const entered = lists["450"] || [];
   if (entered.length < 10) return;
   const added = [], back = [];
+  const firstTime = state.meta.entryListSeason !== state.season.key;
   let rank = (state.riders || []).reduce((m, r) => Math.max(m, r.rank || 0), 0);
   entered.forEach(e => {
     const name = L.titleCaseName(e.name);
@@ -276,6 +277,16 @@ async function entryListCheck(env, state, now, note) {
     L.addRider(state, name, { rank: ++rank, number: e.num });
     added.push(name);
   });
+  if (firstTime) {
+    // One heads-up to Jaren: the pool has been checked against the real list.
+    state.meta.entryListSeason = state.season.key;
+    state.meta.entryListAt = now;
+    const enteredSet = new Set(entered.map(e => L.normName(L.titleCaseName(e.name))));
+    const missing = (state.riders || []).filter(r => !enteredSet.has(L.normName(r.name)) && !(state.riderAliases || []).some(a => Number(a.riderId) === r.id && enteredSet.has(L.normName(a.pdfName || "")))).map(r => r.name);
+    note("✅", `Rider pool confirmed with the ${first.name} entry list (${entered.length} riders entered).${added.length ? ` Added: ${added.join(", ")}.` : ""}${back.length ? ` Back in: ${back.join(", ")}.` : ""}${missing.length ? ` Not entered (still in the pool): ${missing.slice(0, 12).join(", ")}${missing.length > 12 ? ` +${missing.length - 12} more` : ""}.` : ""} Ready to start the draft.`, { kind: "admin", notify: "admin" });
+    if (added.length) note("➕", `New to the rider pool: ${added.join(", ")}.`, { kind: "pool", notify: "none" });
+    return;
+  }
   if (added.length) note("➕", `From the ${first.name} entry list, new to the pool: ${added.join(", ")}.`, { kind: "pool", notify: "none" });
   if (back.length) note("➕", `Back in the pool (entered for ${first.name}): ${back.join(", ")}.`, { kind: "pool", notify: "admin" });
 }

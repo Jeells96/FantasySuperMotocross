@@ -830,6 +830,8 @@ function newsHtml(r) {
   return items.map(n => `<a class="news-row" href="${esc(n.url)}" target="_blank" rel="noopener">${n.img ? `<img src="${esc(n.img)}?w=200&h=130&fit=crop&auto=format,compress" alt="" loading="lazy" onerror="this.remove()">` : ""}<div><div class="news-title">${esc(n.title)}</div><div class="row-sub">${esc(fmtNewsDate(n.date))} · Racer X</div></div></a>`).join("");
 }
 function fmtNewsDate(d) { const t = Date.parse(d + "T12:00:00"); return isNaN(t) ? d : new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" }); }
+// Has the round-1 entry list been checked against the pool this season?
+function entryListConfirmed() { return !!(state.season && state.meta && state.meta.entryListSeason === state.season.key); }
 function pickRows(next, mine) {
   const q = L.normName(ui.draftQuery);
   const list = L.rankedRiders(state).filter(r => !q || L.normName(r.name).includes(q));
@@ -1046,7 +1048,7 @@ function renderAdmin() {
 
   out.push(`<details class="admin" data-key="draft"><summary>🎲 Draft</summary><div class="body">
     <div class="hero-row">
-      ${!ds.open && !ds.started && !ds.complete ? `<button class="btn green" data-act="opennow">🎲 Start the draft</button>` : ""}
+      ${!ds.open && !ds.started && !ds.complete ? `<div class="row-sub wrap" style="margin-bottom:8px">${entryListConfirmed() ? `✅ Rider pool confirmed with the ${esc((L.schedule(state)[0] || {}).name || "round 1")} entry list.` : `⚠️ ${esc((L.schedule(state)[0] || {}).name || "Round 1")} entry list not posted yet. Checked every 6 hours.`}</div><button class="btn green" data-act="opennow">🎲 Start the draft</button>` : ""}
       ${ds.open && !ds.started ? `<button class="btn sm" data-act="reshuffle">Redraw order</button>` : ""}
       ${ds.started ? `<button class="btn sm" data-act="undopick">Undo last pick</button>` : ""}
       <button class="btn sm red" data-act="resetdraft">Reset draft…</button></div>
@@ -1233,7 +1235,7 @@ const ACTIONS = {
     const r = await workerCall("/run", { rebuildPool: true }).catch(() => null);
     showToast(r && r.ok ? "Rider pool rebuilt." : "Couldn't reach the server.", r && r.ok ? "success" : "error");
   }, { title: "Rebuild rider pool", okText: "Rebuild" }),
-  opennow: () => customConfirm(`Start the draft with the ${inTeams().length} teams that are in?${state.teams.length > inTeams().length ? ` ${state.teams.length - inTeams().length} haven't said they're in and will sit this season out.` : ""} The order is drawn at random, everyone gets notified, and joining closes.`, () =>
+  opennow: () => customConfirm(`${entryListConfirmed() ? "" : `⚠️ The ${(L.schedule(state)[0] || {}).name || "round 1"} entry list hasn't been posted yet, so the rider pool isn't confirmed (rookies may be missing). `}Start the draft with the ${inTeams().length} team${inTeams().length === 1 ? "" : "s"} that ${inTeams().length === 1 ? "is" : "are"} in?${state.teams.length > inTeams().length ? ` ${state.teams.length - inTeams().length} haven't said they're in and will sit this season out.` : ""} The order is drawn at random, everyone gets notified, and joining closes.`, () =>
     commit("open-draft", cur => {
       const ds = L.draftStatus(cur);
       if (ds.open || ds.started) fail("The draft is already open.");
