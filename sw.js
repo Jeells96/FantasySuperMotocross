@@ -1,5 +1,5 @@
 /* Fantasy SMX service worker — installable app shell + push notifications. */
-const VERSION = "fsmx-v25";
+const VERSION = "fsmx-v28";
 const SHELL = ["./", "./index.html", "./app.js", "./app.css", "./league-core.js", "./notify-core.js", "./manifest.webmanifest",
   "./icons/icon-192.png", "./icons/icon-512.png", "./icons/apple-touch-icon.png", "./icons/badge-96.png"];
 const PUSH_API = "https://fantasy-smx-push.jarens-contests.workers.dev";
@@ -24,7 +24,10 @@ self.addEventListener("fetch", event => {
   if (url.origin !== self.location.origin) return;
   event.respondWith((async () => {
     try {
-      const res = await fetch(req);
+      // Code and pages: always check for a newer copy (GitHub Pages lets phones
+      // reuse a 10-minute-old one otherwise). Images can come from the cache.
+      const img = /\.(jpe?g|png|webp|gif|svg)$/i.test(url.pathname);
+      const res = await fetch(img ? req : new Request(req.url, { cache: "no-cache", credentials: "same-origin" }));
       if (res && res.ok && res.type === "basic") {
         const copy = res.clone();
         caches.open(VERSION).then(c => c.put(req.mode === "navigate" ? "./index.html" : req, copy)).catch(() => {});

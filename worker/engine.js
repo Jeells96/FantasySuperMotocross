@@ -219,40 +219,103 @@ function riderNameRe(name) {
   const last = foldName(String(name).trim().split(/\s+/).slice(1).join(" ") || name).replace(/[^a-z0-9 ]/g, "");
   return last ? new RegExp(`(^|[^a-z])${last.replace(/ /g, "\\s+")}(s|'s|’s)?([^a-z]|$)`) : null;
 }
-// The sentence (plus the next one if it's short) where the article mentions him.
-function mentionSnippet(html, re) {
+// Each place the article mentions him: the sentence (plus the next one if
+// it's short), one per paragraph, in order.
+function mentionSnippets(html, re, max = 6) {
+  const out = [];
   for (const p of String(html || "").matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/g)) {
-    const text = stripTags(p[1]).replace(/\s+/g, " ").trim();
+    if (out.length >= max) break;
+    const raw = p[1];
+    if (raw.length < 40) continue;
+    const text = stripTags(raw).replace(/\s+/g, " ").trim();
     if (text.length < 40 || !re.test(foldName(text))) continue;
     const sents = text.match(/[^.!?]+[.!?]+["”’)]*\s*|[^.!?]+$/g) || [text];
     const i = sents.findIndex(s => re.test(foldName(s)));
-    let out = (sents[i] || text).trim();
-    if (out.length < 140 && sents[i + 1]) out += " " + sents[i + 1].trim();
-    return out.length > 300 ? out.slice(0, 297).replace(/\s+\S*$/, "") + "…" : out;
+    let snip = (sents[i] || text).trim();
+    if (snip.length < 140 && sents[i + 1]) snip += " " + sents[i + 1].trim();
+    snip = snip.length > 300 ? snip.slice(0, 297).replace(/\s+\S*$/, "") + "…" : snip;
+    if (!out.includes(snip)) out.push(snip);
   }
-  return "";
+  return out;
+}
+// The passage around each mention: the paragraph before, the one with him,
+// and the one after (same order as mentionSnippets).
+function storySections(html, name) {
+  const re = riderNameRe(name);
+  const paras = [...String(html || "").matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/g)].map(p => stripTags(p[1]).replace(/\s+/g, " ").trim()).filter(t => t.length >= 40);
+  const out = [];
+  paras.forEach((t, i) => {
+    if (out.length >= 6 || !re || !re.test(foldName(t))) return;
+    out.push([paras[i - 1] || "", t, paras[i + 1] || ""]);
+  });
+  const title = stripTags((String(html).match(/<h1[^>]*>([\s\S]*?)<\/h1>/) || [])[1] || "");
+  return { title, sections: out };
+}
+function mentionSnippet(html, re) { return mentionSnippets(html, re, 1)[0] || ""; }
+function parseNewsList(html) {
+  const seen = new Set(), items = [];
+  for (const a of String(html || "").matchAll(/<a\b[^>]*href="(\/\d{4}\/\d{2}\/\d{2}\/[^"]+)"[^>]*title="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g)) {
+    if (seen.has(a[1])) continue; seen.add(a[1]);
+    const date = (a[3].match(/content="(\d{4}-\d{2}-\d{2})/) || [])[1] || a[1].slice(1, 11).replace(/\//g, "-");
+    const img = (a[3].match(/data-src="([^"]+)"/) || [])[1] || "";
+    items.push({ title: stripTags(a[2]).trim(), url: "https://racerxonline.com" + a[1], date, img: img ? (img.startsWith("//") ? "https:" + img : img).split("?")[0] : "" });
+  }
+  return items;
+}
+async function newsList(name) {
+  for (const slug of riderSlugs(name)) {
+    const items = parseNewsList(await getText(`https://racerxonline.com/rider/${slug}/news`, 12000).catch(() => ""));
+    if (items.length) return { slug, items };
+  }
+  return { slug: riderSlugs(name)[0], items: [] };
+}
+// Riders someone follows (bell on the rider card): one look at the rider's
+// Racer X news list every 6 hours, a few riders per run. Articles are only
+// opened for brand-new stories whose headline doesn't name him.
+async function newsWatch(env, state, now, max = 3) {
+  const follows = new Set();
+  Object.values(state.accounts || {}).forEach(a => (a && !a.muted && a.followRiders || []).forEach(id => follows.add(Number(id))));
+  const seen = state.newsSeen || (state.newsSeen = {});
+  Object.keys(seen).forEach(id => { if (!follows.has(Number(id))) delete seen[id]; });
+  state.newsAlerts = (state.newsAlerts || []).filter(x => now - x.at < 2 * L.DAY);
+  const due = [...follows].map(id => (state.riders || []).find(r => r.id === id)).filter(Boolean)
+    .filter(r => !seen[r.id] || now - seen[r.id].at > 6 * L.HOUR)
+    .sort((a, b) => ((seen[a.id] || {}).at || 0) - ((seen[b.id] || {}).at || 0)).slice(0, max);
+  for (const r of due) {
+    const { slug, items } = await newsList(r.name);
+    if (!items.length) { seen[r.id] = Object.assign({ urls: [] }, seen[r.id], { at: now }); continue; }
+    const known = new Set((seen[r.id] || {}).urls || []);
+    const first = !seen[r.id];
+    const fresh = first ? [] : items.slice(0, 12).filter(n => !known.has(n.url)).slice(0, 4);
+    const re = riderNameRe(r.name);
+    let real = 0;
+    for (const n of fresh) {
+      if (re && re.test(foldName(n.title))) { real++; continue; }
+      const html = await getText(n.url, 10000).catch(() => "");
+      if (re && mentionSnippet(html, re)) real++;
+    }
+    seen[r.id] = { at: now, urls: items.slice(0, 15).map(n => n.url) };
+    if (real) {
+      state.newsAlerts.push({ id: `${r.id}-${now.toString(36)}`, riderId: r.id, at: now, count: real });
+      await env.SUBS.delete(`rnews5:${slug}`).catch(() => {}); // card shows it right away
+    }
+  }
 }
 async function riderNews(name) {
   for (const slug of riderSlugs(name)) {
-    const html = await getText(`https://racerxonline.com/rider/${slug}/news`, 12000).catch(() => "");
-    const seen = new Set(), items = [];
-    for (const a of html.matchAll(/<a\b[^>]*href="(\/\d{4}\/\d{2}\/\d{2}\/[^"]+)"[^>]*title="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g)) {
-      if (seen.has(a[1])) continue; seen.add(a[1]);
-      const date = (a[3].match(/content="(\d{4}-\d{2}-\d{2})/) || [])[1] || a[1].slice(1, 11).replace(/\//g, "-");
-      const img = (a[3].match(/data-src="([^"]+)"/) || [])[1] || "";
-      items.push({ title: stripTags(a[2]).trim(), url: "https://racerxonline.com" + a[1], date, img: img ? (img.startsWith("//") ? "https:" + img : img).split("?")[0] : "" });
-    }
+    const items = parseNewsList(await getText(`https://racerxonline.com/rider/${slug}/news`, 12000).catch(() => ""));
     if (!items.length) continue;
     // Headlines that name him stand on their own; for stories that only
     // mention him, pull the line about him from the article.
     const re = riderNameRe(name);
     if (!re) return [];
-    const picked = items.slice(0, 12);
+    const picked = items.slice(0, 10);
     await Promise.all(picked.map(async n => {
-      if (re.test(foldName(n.title))) return;
       const html = await getText(n.url, 10000).catch(() => "");
-      n.mention = mentionSnippet(html, re);
-      if (!n.mention) n.drop = true;
+      n.mentions = mentionSnippets(html, re);
+      n.mention = n.mentions[0] || "";
+      if (!n.mentions.length && !re.test(foldName(n.title))) n.drop = true;
+      if (!n.mentions.length) delete n.mentions;
     }));
     return picked.filter(n => !n.drop).slice(0, 8);
   }
@@ -395,7 +458,7 @@ function parseCareer(pointsHtml, racesHtml) {
 }
 async function riderInfo(env, name) {
   const career = await riderCareer(env, name);
-  const key = `rnews4:${riderSlugs(name)[0]}`;
+  const key = `rnews5:${riderSlugs(name)[0]}`;
   let news = await kvJson(env, key);
   if (!news) {
     news = { at: Date.now(), items: await riderNews(name).catch(() => []) };
@@ -484,6 +547,7 @@ async function runEngine(env, state, now, opts = {}) {
   }
 
   await scanRiders(state, now);
+  await newsWatch(env, state, now).catch(() => {});
   await entryListCheck(env, state, now, note);
   retireCheck(state, now, note);
 

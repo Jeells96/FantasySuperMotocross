@@ -59,6 +59,14 @@ export default {
         const out = await riderInfo(env, name);
         return new Response(JSON.stringify(out), { headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=21600", ...cors(req) } });
       }
+      // The passage of a Racer X story that mentions a rider (opened from his card).
+      if (path === "/story") {
+        const link = String(url.searchParams.get("url") || "");
+        const name = String(url.searchParams.get("name") || "").slice(0, 60);
+        if (!/^https:\/\/racerxonline\.com\/\d{4}\/\d{2}\/\d{2}\/[\w-]+$/.test(link) || !name) return json(req, { error: "bad request" }, 400);
+        const html = await getText(link, 10000).catch(() => "");
+        return new Response(JSON.stringify(storySections(html, name)), { headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=86400", ...cors(req) } });
+      }
       // Custom rider photos (uploaded by Jaren in Admin), stored in KV.
       if (path.startsWith("/photo/") && req.method === "GET") {
         const id = path.slice(7).replace(/[^\w-]/g, "");

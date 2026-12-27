@@ -335,6 +335,15 @@
         alerts.push({ accountId: acct.id, key: `feed:${f.id}`, kind: `feed-${f.kind || "info"}`, title, body: f.text, url: f.notify === "admin" ? `./?go=admin${f.round ? `&round=${f.round}` : ""}` : f.kind === "scored" ? `./?go=results${f.round ? `&round=${f.round}` : ""}` : "./", tag: f.kind || "feed", badge });
       });
 
+      // A rider they follow has a new story. Never the headline (no spoilers).
+      const follows = (acct.followRiders || []).map(Number);
+      (state.newsAlerts || []).forEach(n => {
+        if (!follows.includes(Number(n.riderId)) || now - Number(n.at) > DAY) return;
+        const r = (state.riders || []).find(x => x.id === Number(n.riderId));
+        if (!r) return;
+        alerts.push({ accountId: acct.id, key: `news:${n.id}`, kind: "rider-news", title: `📰 ${r.name}`, body: n.count > 1 ? `${n.count} new stories. Tap to see his card.` : "New story. Tap to see his card.", url: `./?go=rider&rider=${r.id}`, tag: `news-${r.id}`, badge });
+      });
+
       const LC = root.LeagueCore;
       if (LC && state.season && state.season.key) {
         // Race day → reminder a few hours before, with the wildcard.

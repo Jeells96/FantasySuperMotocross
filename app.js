@@ -806,7 +806,7 @@ const riderInfoCache = {};
 const RI_FRESH = 12 * 3600000;
 function savedRiderInfo(name) {
   try {
-    const saved = JSON.parse(localStorage.getItem(`fsmx_ri3_${name}`) || "null");
+    const saved = JSON.parse(localStorage.getItem(`fsmx_ri4_${name}`) || "null");
     return saved && saved.data ? saved : null;
   } catch (e) { return null; }
 }
@@ -814,7 +814,7 @@ function loadRiderInfo(name) {
   riderInfoCache[name] = Object.assign({}, riderInfoCache[name], { loading: true });
   return fetch(`${PUSH_API}/career?name=${encodeURIComponent(name)}`).then(r => r.json()).then(d => {
     riderInfoCache[name] = { data: d };
-    try { localStorage.setItem(`fsmx_ri3_${name}`, JSON.stringify({ at: Date.now(), data: d })); } catch (e) {}
+    try { localStorage.setItem(`fsmx_ri4_${name}`, JSON.stringify({ at: Date.now(), data: d })); } catch (e) {}
   }).catch(() => {
     const c = riderInfoCache[name];
     riderInfoCache[name] = { data: (c && c.data) || { seasons: [], news: [], failed: true } };
@@ -905,6 +905,51 @@ function careerHtml(r) {
       ${(s.races || []).length ? `<div class="sr-races">${s.races.map(x => `<div><span class="sr-p">${x.p ? "P" + x.p : "–"}</span>${esc(x.name)}<span class="muted"> · ${esc(x.date.replace(/,? \d{4}$/, ""))}</span></div>`).join("")}</div>` : ""}</details>`).join("")
     + (rows.length > 8 ? `<button class="btn sm more-btn" style="margin:8px 0;width:100%" data-act="careerall">${ui.careerAll ? "Show fewer" : `Show all ${rows.length}`}</button>` : "");
 }
+// A story's passage about the rider, inside the app (Racer X's own page jumps
+// back to the top, so a link can't land on the right spot).
+const storyCache = {};
+function showStorySheet(n, name, quote) {
+  ui.storyIdx = 0; ui.storyCount = 1;
+  // Start on the passage for the quote that was showing on the card.
+  const startAt = d => {
+    const q = String(quote || "").replace(/…$/, "").slice(0, 40);
+    const i = q ? (d.sections || []).findIndex(sc => sc[1].includes(q)) : -1;
+    ui.storyIdx = i > 0 ? i : 0;
+  };
+  const key = n.url + "|" + name;
+  if (!storyCache[key]) {
+    storyCache[key] = { loading: true };
+    fetch(`${PUSH_API}/story?url=${encodeURIComponent(n.url)}&name=${encodeURIComponent(name)}`).then(r => r.json())
+      .then(d => { storyCache[key] = d; startAt(d); }).catch(() => { storyCache[key] = { sections: [], failed: true }; })
+      .finally(() => { const top = sheetStack[sheetStack.length - 1]; if (top && top.storyKey === key) paintSheet(); });
+  }
+  const last = name.trim().split(/\s+/).slice(1).join(" ") || name;
+  const mark = t => esc(t).replace(new RegExp(`(${[name, last].map(x => esc(x).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi"), "<mark>$1</mark>");
+  showSheet(esc(name), () => {
+    const d = storyCache[key];
+    const secs = (d && d.sections) || [];
+    ui.storyCount = Math.max(1, secs.length);
+    const sec = secs[ui.storyIdx % ui.storyCount];
+    const body = !d || d.loading
+      ? `<div class="story-sec"><p class="ctx"><i class="sk" style="width:90%"></i></p><p><i class="sk" style="width:100%"></i><br><i class="sk" style="width:80%"></i></p><p class="ctx"><i class="sk" style="width:70%"></i></p></div>`
+      : sec ? `<div class="story-sec">${sec[0] ? `<p class="ctx">${esc(sec[0])}</p>` : ""}<p class="hit">${mark(sec[1])}</p>${sec[2] ? `<p class="ctx">${esc(sec[2])}</p>` : ""}</div>`
+      : `<div class="muted small" style="padding:10px 0">${d.failed ? "Couldn't load the story." : "Couldn't find the part about him."}</div>`;
+    return `<div class="story-head">${n.img ? `<img src="${esc(n.img)}?w=700&h=360&fit=crop&auto=format,compress" alt="" onerror="this.remove()">` : ""}<div class="news-title" style="font-size:18px">${esc(n.title)}</div><div class="row-sub">${esc(fmtNewsDate(n.date))} · Racer X</div></div>
+      ${body}
+      ${secs.length > 1 ? `<div class="story-nav"><button class="btn sm" data-act="storynext" data-d="-1">‹ Prev</button><span class="muted small">Mention ${ui.storyIdx % ui.storyCount + 1} of ${secs.length}</span><button class="btn sm" data-act="storynext" data-d="1">Next ›</button></div>` : ""}
+      <a class="btn primary" style="width:100%;margin-top:12px" href="${esc(n.url)}" target="_blank" rel="noopener">Read the full story on Racer X ↗</a>`;
+  });
+  const top = sheetStack[sheetStack.length - 1]; if (top) top.storyKey = key;
+  if (storyCache[key] && storyCache[key].sections) { startAt(storyCache[key]); paintSheet(); }
+}
+function followsRider(id) { const a = myAccount(); return !!(a && (a.followRiders || []).map(Number).includes(Number(id))); }
+// Opens the article at the line that mentions him (Safari/Chrome text fragments).
+function storyLink(n, text) {
+  if (!text) return n.url;
+  const words = text.replace(/…$/, "").split(/\s+/).filter(Boolean).slice(0, 6).join(" ");
+  const enc = encodeURIComponent(words).replace(/-/g, "%2D");
+  return `${n.url}#:~:text=${enc}`;
+}
 // Drop headlines that only name him as part of another pool rider's name
 // ("Jett Lawrence" on Hunter's card, "Cooper Webb" on Justin Cooper's).
 function newsForRider(items, name) {
@@ -915,7 +960,7 @@ function newsForRider(items, name) {
   const first = fold(name.trim().split(/\s+/)[0]).replace(/[^a-z]/g, "");
   const reFirst = first.length > 2 ? new RegExp(`(^|[^a-z])${first}('s|’s)?([^a-z]|$)`) : null;
   return items.filter(n => {
-    let t = fold(n.title + " · " + (n.mention || ""));
+    let t = fold(n.title + " · " + (n.mentions || [n.mention || ""]).join(" · "));
     others.forEach(o => { t = t.split(o).join(" "); });
     return re.test(t) || (others.length && reFirst && reFirst.test(t));
   }).slice(0, 6);
@@ -925,7 +970,12 @@ function newsHtml(r) {
   if (!info) return `<div class="muted small" style="padding:8px 0">Loading news…</div>`;
   const items = newsForRider(info.news || [], r.name);
   if (!items.length) return `<div class="muted small" style="padding:8px 0">No recent news.</div>`;
-  return items.map(n => `<a class="news-row" href="${esc(n.url)}" target="_blank" rel="noopener">${n.img ? `<img src="${esc(n.img)}?w=200&h=130&fit=crop&auto=format,compress" alt="" loading="lazy" onerror="this.remove()">` : ""}<div><div class="news-title">${esc(n.title)}</div>${n.mention ? `<div class="news-quote">“${esc(n.mention)}”</div>` : ""}<div class="row-sub">${esc(fmtNewsDate(n.date))} · Racer X</div></div></a>`).join("");
+  ui.newsIdx = ui.newsIdx || {};
+  return items.map((n, k) => {
+    const ms = n.mentions || (n.mention ? [n.mention] : []);
+    const i = (ui.newsIdx[n.url] || 0) % (ms.length || 1);
+    return `<div class="news-item" data-nk="${k}"><a class="news-row" href="${esc(n.url)}" target="_blank" rel="noopener"${ms.length ? ` data-act="story" data-url="${esc(n.url)}"` : ""}>${n.img ? `<img src="${esc(n.img)}?w=200&h=130&fit=crop&auto=format,compress" alt="" loading="lazy" onerror="this.remove()">` : ""}<div><div class="news-title">${esc(n.title)}</div>${ms.length ? `<div class="news-quote">“${esc(ms[i])}”</div>` : ""}<div class="row-sub">${esc(fmtNewsDate(n.date))} · Racer X</div></div></a>${ms.length > 1 ? `<button class="btn sm news-next" data-act="nnext" data-url="${esc(n.url)}">Next mention › <span class="muted">${i + 1}/${ms.length}</span></button>` : ""}</div>`;
+  }).join("");
 }
 function fmtNewsDate(d) { const t = Date.parse(d + "T12:00:00"); return isNaN(t) ? d : new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" }); }
 // Has the round-1 entry list been checked against the pool this season?
@@ -1466,6 +1516,37 @@ const ACTIONS = {
     if (top && typeof top.content === "function") top.painted = top.content();
   },
   careerall: () => { ui.careerAll = !ui.careerAll; const h = document.querySelector("#sheetBody [data-rinfo]"); if (h) refreshRiderPanes(h.dataset.rinfo); },
+  story: el => {
+    const h = document.querySelector("#sheetBody [data-rinfo]");
+    const name = h && h.dataset.rinfo, info = name && riderInfoCache[name] && riderInfoCache[name].data;
+    const n = info && (info.news || []).find(x => x.url === el.dataset.url);
+    if (n) { const ms = n.mentions || [n.mention]; showStorySheet(n, name, ms[((ui.newsIdx || {})[n.url] || 0) % ms.length]); }
+  },
+  storynext: el => { ui.storyIdx = (ui.storyIdx + Number(el.dataset.d) + ui.storyCount) % ui.storyCount; paintSheet(); },
+  nnext: el => {
+    const url = el.dataset.url, h = document.querySelector("#sheetBody [data-rinfo]");
+    const info = h && riderInfoCache[h.dataset.rinfo] && riderInfoCache[h.dataset.rinfo].data;
+    const n = info && (info.news || []).find(x => x.url === url);
+    if (!n || !n.mentions) return;
+    ui.newsIdx[url] = ((ui.newsIdx[url] || 0) + 1) % n.mentions.length;
+    const i = ui.newsIdx[url], item = el.closest(".news-item");
+    item.querySelector(".news-quote").textContent = `“${n.mentions[i]}”`;
+    el.querySelector("span").textContent = `${i + 1}/${n.mentions.length}`;
+    const top = sheetStack[sheetStack.length - 1];
+    if (top && typeof top.content === "function") top.painted = top.content();
+  },
+  rfollow: el => {
+    const acct = myAccount(); if (!acct) return;
+    const id = Number(el.dataset.rider), r = (state.riders || []).find(x => x.id === id);
+    const list = (acct.followRiders || []).map(Number);
+    const on = !list.includes(id);
+    acct.followRiders = on ? list.concat(id) : list.filter(x => x !== id);
+    saveAccount(acct);
+    el.classList.toggle("on", on); el.textContent = on ? "🔔" : "🔕";
+    const top = sheetStack[sheetStack.length - 1];
+    if (top && typeof top.content === "function") top.painted = top.content();
+    showToast(on ? `You'll get a buzz when there's news about ${r ? r.name.split(" ").pop() : "him"}.` : "News alerts off.", on ? "success" : "");
+  },
   cseries: el => {
     ui.careerSeries = new Set([el.dataset.v]); // one series at a time
     ui.careerAll = false;
@@ -1648,7 +1729,7 @@ function showTeamSheet(teamId) {
   if (!teamById(teamId)) return;
   showSheet(`${avatar(teamId)} ${esc(L.teamName(state, teamId))}`, () => `<div class="sheet-cards">${teamCard(teamId, { inSheet: true })}${teamRoundsCard(teamId)}</div>`);
 }
-function showRiderSheet(riderId) {
+function showRiderSheet(riderId, opts) {
   const r = L.riderById ? L.riderById(state, riderId) : (state.riders || []).find(x => Number(x.id) === riderId);
   if (!r) return;
   const a = L.riderAvailability(state, riderId);
@@ -1662,13 +1743,13 @@ function showRiderSheet(riderId) {
   const finishes = scored.map(rr => Number((rr.positions || {})[riderId] || 0));
   const raced = finishes.filter(Boolean);
   const avg = raced.length ? (raced.reduce((x, y) => x + y, 0) / raced.length).toFixed(1) : "–";
-  ui.riderTab = "stats"; ui.careerAll = false; ui.careerSeries = null;
+  ui.riderTab = (opts && opts.tab) || "stats"; ui.careerAll = false; ui.careerSeries = null; ui.newsIdx = {};
   showSheet(esc(r.name), () => {
     const rr = (state.riders || []).find(x => Number(x.id) === riderId) || r;
     const tabs = `<div class="seg" style="margin-bottom:12px"><button class="${ui.riderTab !== "news" ? "on" : ""}" data-act="rtab" data-v="stats">Stats</button><button class="${ui.riderTab === "news" ? "on" : ""}" data-act="rtab" data-v="news">News</button></div>`;
     const admin = isAdmin() ? `<div class="sheet-label">Admin</div><div class="hero-row" style="margin-top:0"><button class="btn sm" data-act="riderphoto" data-rider="${riderId}">${rr.photoManual ? "Change photo" : "Upload photo"}</button>${rr.photoManual ? `<button class="btn sm" data-act="riderphotodel" data-rider="${riderId}">Use automatic photo</button>` : ""}${!L.riderInUse(state, riderId) ? `<button class="btn sm red" data-act="removerider" data-rider="${riderId}">Keep out of pool</button>` : ""}</div><div class="tiny muted" style="margin-top:6px">Photo: square, 400 × 400 px, face centered.</div>` : "";
     return `<div data-rinfo="${esc(r.name)}"></div>
-    <div class="rider-hero">${riderPic(riderId, 96)}<div><div class="rider-hero-name">${esc(r.name)}</div>${r.rank ? `<div class="row-sub">Pool rank #${r.rank}</div>` : ""}</div></div>
+    <div class="rider-hero">${riderPic(riderId, 96)}<div style="flex:1;min-width:0"><div class="rider-hero-name">${esc(r.name)}</div>${r.rank ? `<div class="row-sub">Pool rank #${r.rank}</div>` : ""}</div>${myAccount() ? `<button class="rbell ${followsRider(riderId) ? "on" : ""}" data-act="rfollow" data-rider="${riderId}" aria-label="News alerts">${followsRider(riderId) ? "🔔" : "🔕"}</button>` : ""}</div>
     ${tabs}
     <div class="rpane-news ${ui.riderTab === "news" ? "" : "hidden"}"><div id="rnews">${newsHtml(r)}</div></div>
     <div class="rpane-stats ${ui.riderTab === "news" ? "hidden" : ""}">
@@ -3036,6 +3117,13 @@ function routeTo(r, tries){
       if(t) openStandbySheet(t.teamId, t.riderId);
       else { showToast("All set. That's already been covered ✅", "success"); if(r.team) showTeamSheet(r.team); }
     });
+    return;
+  }
+  if(go === "rider" && r.rider){
+    if(!synced && (tries || 0) < 30){ setTimeout(() => routeTo(r, (tries || 0) + 1), 200); return; }
+    const rd = (state.riders || []).find(x => x.id === r.rider);
+    if(!rd){ goTab("home"); return; }
+    after(() => { showRiderSheet(r.rider, { tab: "news" }); loadRiderInfo(rd.name); });
     return;
   }
   if(go === "results" || go === "standings" && r.round){ if(r.round) ui.round = r.round; goTab("results"); return; }
