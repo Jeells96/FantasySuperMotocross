@@ -881,18 +881,23 @@ function careerHtml(r) {
   const rows = (info.seasons || []).filter(s => on.has(s.series));
   if (!rows.length) return chips + `<div class="muted small" style="padding:8px 0">${info.failed ? "Couldn't load past seasons." : (info.seasons || []).length ? "None for the selected series." : "No past seasons found."}</div>`;
   const shown = ui.careerAll ? rows : rows.slice(0, 8);
-  const cls = s => SERIES_SHORT[s.series] ? `${SERIES_SHORT[s.series]} ${s.cls.replace(/(SMX|SX)(?=\s|$)/, "").trim()}` : `${s.series} ${s.cls}`;
+  const cls = s => {
+    const c = s.cls.replace(/\bSX\s+LITES\b|\bLITES\b/i, "250").replace(/(SMX|SX)(?=\s|$)/, "").replace(/\bWest\b/i, "W").replace(/\bEast\b/i, "E").replace(/\s+/g, " ").trim();
+    return SERIES_SHORT[s.series] ? `${SERIES_SHORT[s.series]} ${c}` : `${s.series} ${s.cls}`;
+  };
   const dash = v => v || v === 0 ? v : "–";
-  const raced = rows.filter(s => s.starts);
+  const is450 = s => /450/.test(s.cls);
+  const big = rows.filter(is450);
+  const raced = big.filter(s => s.starts);
   const starts = raced.reduce((a, s) => a + s.starts, 0);
   const tot = {
     starts, wins: raced.reduce((a, s) => a + (s.wins || 0), 0), podiums: raced.reduce((a, s) => a + (s.podiums || 0), 0),
     best: raced.length ? Math.min(...raced.map(s => s.best)) : null,
     avg: starts ? Math.round(raced.reduce((a, s) => a + s.avg * s.starts, 0) / starts * 10) / 10 : null,
-    titles: rows.filter(s => s.pos === 1).length, pts: rows.reduce((a, s) => a + (s.pts || 0), 0)
+    titles: big.filter(s => s.pos === 1).length, pts: big.reduce((a, s) => a + (s.pts || 0), 0)
   };
-  const total = `<div class="cg cg-total"><span class="cg-y">Career<small>${rows.length} season${rows.length === 1 ? "" : "s"}</small></span><span>${dash(tot.starts)}</span><span>${tot.wins}</span><span>${tot.podiums}</span><span>${tot.best ? "P" + tot.best : "–"}</span><span>${tot.avg ? "P" + tot.avg : "–"}</span><span class="cg-f">${tot.titles ? `${tot.titles} title${tot.titles > 1 ? "s" : ""}` : "–"}<small>${tot.pts} pts</small></span></div>`;
-  return chips + head + total + shown.map(s => `<details class="season-row"><summary class="cg">
+  const total = `<div class="cg cg-total"><span class="cg-y">450 career<small>${big.length} season${big.length === 1 ? "" : "s"}</small></span><span>${dash(tot.starts)}</span><span>${tot.wins}</span><span>${tot.podiums}</span><span>${tot.best ? "P" + tot.best : "–"}</span><span>${tot.avg ? "P" + tot.avg : "–"}</span><span class="cg-f">${tot.titles ? `${tot.titles} title${tot.titles > 1 ? "s" : ""}` : "–"}<small>${tot.pts} pts</small></span></div>`;
+  return chips + head + total + shown.map(s => `<details class="season-row${is450(s) ? "" : " not450"}"><summary class="cg">
       <span class="cg-y">${s.year}<small>${esc(cls(s))}</small></span>
       <span>${s.starts ? s.starts : "–"}</span><span>${s.starts ? s.wins || 0 : "–"}</span><span>${s.starts ? s.podiums || 0 : "–"}</span>
       <span>${s.starts ? "P" + s.best : "–"}</span><span>${s.starts ? "P" + s.avg : "–"}</span>

@@ -505,3 +505,5 @@ body { background: var(--bg); background-image: none; }
 .sk-row { padding: 9px 0; }
 @keyframes skp { 50% { opacity: .45; } }
 .news-quote { margin: 4px 0 3px; padding-left: 8px; border-left: 2px solid var(--accent); font-size: 13px; line-height: 1.35; color: var(--text-2, #c9d1d9); }
+.season-row.not450 > summary { opacity: .5; }
+.cg-total .cg-y { font-size: 14px; }
