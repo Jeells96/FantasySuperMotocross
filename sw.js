@@ -1,6 +1,6 @@
 /* Fantasy SMX service worker — installable app shell + push notifications. */
-const VERSION = "fsmx-v32";
-const SHELL = ["./", "./index.html", "./app.js", "./app.css", "./league-core.js", "./notify-core.js", "./manifest.webmanifest",
+const VERSION = "fsmx-v34";
+const SHELL = ["./", "./index.html", "./app.js", "./app.css", "./league-core.js", "./notify-core.js", "./tutorial.js", "./manifest.webmanifest",
   "./icons/icon-192.png", "./icons/icon-512.png", "./icons/apple-touch-icon.png", "./icons/badge-96.png"];
 const PUSH_API = "https://fantasy-smx-push.jarens-contests.workers.dev";
 const META_CACHE = "fsmx-meta";
