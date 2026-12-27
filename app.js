@@ -806,7 +806,7 @@ const riderInfoCache = {};
 const RI_FRESH = 12 * 3600000;
 function savedRiderInfo(name) {
   try {
-    const saved = JSON.parse(localStorage.getItem(`fsmx_ri2_${name}`) || "null");
+    const saved = JSON.parse(localStorage.getItem(`fsmx_ri3_${name}`) || "null");
     return saved && saved.data ? saved : null;
   } catch (e) { return null; }
 }
@@ -814,7 +814,7 @@ function loadRiderInfo(name) {
   riderInfoCache[name] = Object.assign({}, riderInfoCache[name], { loading: true });
   return fetch(`${PUSH_API}/career?name=${encodeURIComponent(name)}`).then(r => r.json()).then(d => {
     riderInfoCache[name] = { data: d };
-    try { localStorage.setItem(`fsmx_ri2_${name}`, JSON.stringify({ at: Date.now(), data: d })); } catch (e) {}
+    try { localStorage.setItem(`fsmx_ri3_${name}`, JSON.stringify({ at: Date.now(), data: d })); } catch (e) {}
   }).catch(() => {
     const c = riderInfoCache[name];
     riderInfoCache[name] = { data: (c && c.data) || { seasons: [], news: [], failed: true } };
@@ -872,13 +872,13 @@ const SERIES_SHORT = { "Supercross": "SX", "Motocross": "MX", "SuperMotocross": 
 function careerHtml(r) {
   const info = riderInfo(r.name);
   const on = careerFilter();
-  const chips = `<div class="chips career-chips">${["Supercross", "Motocross", "SuperMotocross", "Other"].map(k => `<button class="chip ${on.has(k) ? "accent" : ""}" data-act="cseries" data-v="${k}">${k === "Other" ? "Other" : SERIES_SHORT[k]}</button>`).join("")}</div>`;
+  const chips = `<div class="chips career-chips">${["Supercross", "Motocross", "SuperMotocross"].map(k => `<button class="chip ${on.has(k) ? "accent" : ""}" data-act="cseries" data-v="${k}">${SERIES_SHORT[k]}</button>`).join("")}</div>`;
   const head = `<div class="cg cg-head"><span></span><span>Races</span><span>Wins</span><span>Pod</span><span>Best</span><span>Avg</span><span>Finish</span></div>`;
   if (!info) {
     const ph = cls => `<div class="cg ${cls}"><span class="cg-y"><i class="sk"></i><small><i class="sk"></i></small></span>${"<span><i class='sk'></i></span>".repeat(5)}<span class="cg-f"><i class="sk"></i><small><i class="sk"></i></small></span></div>`;
     return chips + head + ph("cg-total") + Array.from({ length: 8 }, () => `<div class="season-row sk-row">${ph("")}</div>`).join("");
   }
-  const rows = (info.seasons || []).filter(s => on.has(SERIES_SHORT[s.series] ? s.series : "Other"));
+  const rows = (info.seasons || []).filter(s => on.has(s.series));
   if (!rows.length) return chips + `<div class="muted small" style="padding:8px 0">${info.failed ? "Couldn't load past seasons." : (info.seasons || []).length ? "None for the selected series." : "No past seasons found."}</div>`;
   const shown = ui.careerAll ? rows : rows.slice(0, 8);
   const cls = s => SERIES_SHORT[s.series] ? `${SERIES_SHORT[s.series]} ${s.cls.replace(/(SMX|SX)(?=\s|$)/, "").trim()}` : `${s.series} ${s.cls}`;
@@ -907,14 +907,20 @@ function newsForRider(items, name) {
   const last = fold(name.trim().split(/\s+/).slice(1).join(" ") || name);
   const others = (state.riders || []).map(x => fold(x.name)).filter(n => n !== fold(name) && n.includes(last));
   const re = new RegExp(`(^|[^a-z])${last.replace(/[^a-z0-9 ]/g, "").replace(/ /g, "\\s+")}(s|'s|’s)?([^a-z]|$)`);
-  return items.filter(n => { let t = fold(n.title); others.forEach(o => { t = t.split(o).join(" "); }); return re.test(t); }).slice(0, 6);
+  const first = fold(name.trim().split(/\s+/)[0]).replace(/[^a-z]/g, "");
+  const reFirst = first.length > 2 ? new RegExp(`(^|[^a-z])${first}('s|’s)?([^a-z]|$)`) : null;
+  return items.filter(n => {
+    let t = fold(n.title + " · " + (n.mention || ""));
+    others.forEach(o => { t = t.split(o).join(" "); });
+    return re.test(t) || (others.length && reFirst && reFirst.test(t));
+  }).slice(0, 6);
 }
 function newsHtml(r) {
   const info = riderInfo(r.name);
   if (!info) return `<div class="muted small" style="padding:8px 0">Loading news…</div>`;
   const items = newsForRider(info.news || [], r.name);
   if (!items.length) return `<div class="muted small" style="padding:8px 0">No recent news.</div>`;
-  return items.map(n => `<a class="news-row" href="${esc(n.url)}" target="_blank" rel="noopener">${n.img ? `<img src="${esc(n.img)}?w=200&h=130&fit=crop&auto=format,compress" alt="" loading="lazy" onerror="this.remove()">` : ""}<div><div class="news-title">${esc(n.title)}</div><div class="row-sub">${esc(fmtNewsDate(n.date))} · Racer X</div></div></a>`).join("");
+  return items.map(n => `<a class="news-row" href="${esc(n.url)}" target="_blank" rel="noopener">${n.img ? `<img src="${esc(n.img)}?w=200&h=130&fit=crop&auto=format,compress" alt="" loading="lazy" onerror="this.remove()">` : ""}<div><div class="news-title">${esc(n.title)}</div>${n.mention ? `<div class="news-quote">“${esc(n.mention)}”</div>` : ""}<div class="row-sub">${esc(fmtNewsDate(n.date))} · Racer X</div></div></a>`).join("");
 }
 function fmtNewsDate(d) { const t = Date.parse(d + "T12:00:00"); return isNaN(t) ? d : new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" }); }
 // Has the round-1 entry list been checked against the pool this season?

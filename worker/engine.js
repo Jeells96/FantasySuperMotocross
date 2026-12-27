@@ -215,11 +215,22 @@ function parseRiderPage(html) {
 function foldName(s) { return String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ø/gi, "o").replace(/æ/gi, "ae").toLowerCase(); }
 // Racer X tags a rider on any story that mentions him. Keep the ones whose
 // headline names him (last name as a word, plural ok: "the Lawrences").
-function newsAboutRider(items, name) {
+function riderNameRe(name) {
   const last = foldName(String(name).trim().split(/\s+/).slice(1).join(" ") || name).replace(/[^a-z0-9 ]/g, "");
-  if (!last) return [];
-  const re = new RegExp(`(^|[^a-z])${last.replace(/ /g, "\\s+")}(s|'s|’s)?([^a-z]|$)`);
-  return items.filter(n => re.test(foldName(n.title)));
+  return last ? new RegExp(`(^|[^a-z])${last.replace(/ /g, "\\s+")}(s|'s|’s)?([^a-z]|$)`) : null;
+}
+// The sentence (plus the next one if it's short) where the article mentions him.
+function mentionSnippet(html, re) {
+  for (const p of String(html || "").matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/g)) {
+    const text = stripTags(p[1]).replace(/\s+/g, " ").trim();
+    if (text.length < 40 || !re.test(foldName(text))) continue;
+    const sents = text.match(/[^.!?]+[.!?]+["”’)]*\s*|[^.!?]+$/g) || [text];
+    const i = sents.findIndex(s => re.test(foldName(s)));
+    let out = (sents[i] || text).trim();
+    if (out.length < 140 && sents[i + 1]) out += " " + sents[i + 1].trim();
+    return out.length > 300 ? out.slice(0, 297).replace(/\s+\S*$/, "") + "…" : out;
+  }
+  return "";
 }
 async function riderNews(name) {
   for (const slug of riderSlugs(name)) {
@@ -231,7 +242,19 @@ async function riderNews(name) {
       const img = (a[3].match(/data-src="([^"]+)"/) || [])[1] || "";
       items.push({ title: stripTags(a[2]).trim(), url: "https://racerxonline.com" + a[1], date, img: img ? (img.startsWith("//") ? "https:" + img : img).split("?")[0] : "" });
     }
-    if (items.length) return newsAboutRider(items, name).slice(0, 10);
+    if (!items.length) continue;
+    // Headlines that name him stand on their own; for stories that only
+    // mention him, pull the line about him from the article.
+    const re = riderNameRe(name);
+    if (!re) return [];
+    const picked = items.slice(0, 12);
+    await Promise.all(picked.map(async n => {
+      if (re.test(foldName(n.title))) return;
+      const html = await getText(n.url, 10000).catch(() => "");
+      n.mention = mentionSnippet(html, re);
+      if (!n.mention) n.drop = true;
+    }));
+    return picked.filter(n => !n.drop).slice(0, 8);
   }
   return [];
 }
@@ -327,7 +350,14 @@ function retireCheck(state, now, note) {
 
 // ─── Rider careers (Racer X: season standings + race-by-race) ───────────────
 // Asked for by the app when someone opens a rider. Cached a week in KV.
-function stripTags(t) { return String(t || "").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim(); }
+const ENT = { nbsp: " ", amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“", ndash: "–", mdash: "—", hellip: "…", eacute: "é", oslash: "ø", Oslash: "Ø", uuml: "ü", ouml: "ö", auml: "ä", aring: "å" };
+function stripTags(t) {
+  return String(t || "").replace(/<[^>]+>/g, " ")
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
+    .replace(/&([a-z]+);/gi, (m, n) => ENT[n] || m)
+    .replace(/\s+/g, " ").replace(/\s+([,.;:!?)’”]|'s\b)/g, "$1").replace(/([(“‘])\s+/g, "$1").trim();
+}
 function parseCareer(pointsHtml, racesHtml) {
   const seasons = [];
   const pi = pointsHtml.indexOf("Overall Season Results");
@@ -365,7 +395,7 @@ function parseCareer(pointsHtml, racesHtml) {
 }
 async function riderInfo(env, name) {
   const career = await riderCareer(env, name);
-  const key = `rnews2:${riderSlugs(name)[0]}`;
+  const key = `rnews4:${riderSlugs(name)[0]}`;
   let news = await kvJson(env, key);
   if (!news) {
     news = { at: Date.now(), items: await riderNews(name).catch(() => []) };
