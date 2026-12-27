@@ -2981,8 +2981,8 @@ function notifSettingsHtml(acct){
   return `<details class="notif-settings" ${ui.openDetails && ui.openDetails.has("notifset") ? "open" : ""} data-key="notifset"><summary class="sheet-section-head"><span>Notification settings</span><span class="muted">›</span></summary>
     ${cats.map(([k, name, sub]) => `<label class="acct-row acct-toggle"><span><b>${name}</b><div class="muted small">${sub}</div></span><input type="checkbox" data-npref="${k}" ${p[k] !== false ? "checked" : ""}></label>`).join("")}
     <div class="acct-label" style="margin-top:12px">Spoilers in notifications</div>
-    <div class="seg"><button class="${p.spoilers !== "full" ? "on" : ""}" data-npref="spoilers" data-v="safe">No spoilers</button><button class="${p.spoilers === "full" ? "on" : ""}" data-npref="spoilers" data-v="full">Show what happened</button></div>
-    <div class="muted small" style="margin-top:6px">${p.spoilers === "full" ? "Recaps say your points, your place and who won the round. Rider news shows the headline." : "Recaps just say results are in. Rider news doesn't show the headline."}</div>
+    <div class="seg"><button class="${p.spoilers !== "safe" ? "on" : ""}" data-npref="spoilers" data-v="full">Show what happened</button><button class="${p.spoilers === "safe" ? "on" : ""}" data-npref="spoilers" data-v="safe">No spoilers</button></div>
+    <div class="muted small" style="margin-top:6px">${p.spoilers !== "safe" ? "Recaps say your points, your place and who won the round. Rider news shows the headline." : "Recaps just say results are in. Rider news doesn't show the headline."}</div>
   </details>`;
 }
 function renderTodoSheet(){

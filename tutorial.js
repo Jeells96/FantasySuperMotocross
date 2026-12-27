@@ -1,154 +1,251 @@
-/* "How it works" — the ❓ button. Walks through a made-up season using the
- * app's real screens: each step builds a demo copy of the league (draft run,
- * races scored…), renders the real page with it, then puts everything back.
+/* "How it works" — the ❓ button. Walks through a pretend season in a fake
+ * 10-team league, using the app's real screens: each step builds the fake
+ * league at a point in the season (draft order drawn, your pick, races
+ * scored…), renders the real page with it, then puts everything back.
  * Nothing here is saved anywhere. */
 (function () {
   const DAY = 86400000, HOUR = 3600000;
+  const ME = 101;
+  const FAKE = [
+    [101, "You"], [102, "Alex", "Whoop Dreams", "img/team/3.jpg", "50% 40%"], [103, "Sam"], [104, "Jordan", "Berm Burners"],
+    [105, "Riley", "Holeshot Hunters", "img/results/2.jpg", "50% 30%"], [106, "Casey"], [107, "Morgan", "Send It"], [108, "Taylor"],
+    [109, "Jamie"], [110, "Drew"]
+  ];
+  // Draft order: you pick 4th in Round 1 (so 7th in Round 2).
+  const ORDER = [105, 102, 108, 101, 103, 110, 104, 107, 106, 109];
 
-  // Same random sequence every time, so the demo season looks the same.
   function seeded(seed) { let s = seed; return () => (s = (s * 16807) % 2147483647) / 2147483647; }
 
-  function myDemoTeam(d) { return (myTeams()[0]) || (d.teams[0] && d.teams[0].id); }
-
-  // A copy of the league, moved to a point in a pretend season.
+  // ─── The fake league at a point in the season ─────────────────────────────
+  // stage: signup | draft-watch | draft-mine | draft-r2 | draft-r3 | season
   function demoLeague(stage) {
-    const d = JSON.parse(JSON.stringify(state));
+    if (!state.season || !(state.season.rounds || []).length || !(state.riders || []).length) return null;
     const now = Date.now();
-    d.teams = (d.teams || []).concat(d.sittingOut || []).sort((a, b) => a.id - b.id);
+    const d = JSON.parse(JSON.stringify(state));
+    d.teams = FAKE.map(([id, name, label, wall, pos]) => Object.assign({ id, name }, label ? { label } : {}, wall ? { wall, wallPos: pos } : {}));
     d.sittingOut = [];
-    d.feed = [];
+    d.accounts = { demo: { id: "demo", name: "You", teamId: ME, prefs: {} } };
+    d.feed = []; d.draftPicks = []; d.roundResults = {}; d.replacements = []; d.preWildcards = {};
+    d.autoResults = {};
     delete d.live;
-    if (!d.meta) d.meta = {};
-    if (!d.season || !(d.season.rounds || []).length) return null;
-    const key = d.season.key;
-    d.rollcall = { season: key, openedAt: now - 30 * DAY, answers: {} };
+    d.meta = Object.assign({}, d.meta);
+    delete d.meta.draftOpenedAt; delete d.meta.draftCompletedAt; delete d.meta.draftOrderDrawnAt;
+    d.season = Object.assign({}, d.season, { key: "demo-" + d.season.key });
+    d.rollcall = { season: d.season.key, openedAt: now - 30 * DAY, answers: {} };
     d.teams.forEach(t => { d.rollcall.answers[t.id] = "in"; });
-    // Schedule: round 1 in 12 days before the season; otherwise 3 races done.
-    const offsets = stage === "signup" || stage === "draft" ? [12] : [-15, -8, -1];
-    d.season.rounds.forEach((r, i) => {
+    const pre = stage === "signup" || stage.startsWith("draft");
+    const offsets = pre ? [12] : [-15, -8, -1];
+    d.season.rounds = d.season.rounds.map((r, i) => {
       const off = i < offsets.length ? offsets[i] : offsets[offsets.length - 1] + 7 * (i - offsets.length + 1);
-      r.startsAt = now + off * DAY + (stage === "live" && i === 3 ? -6.5 * DAY : 0);
+      return Object.assign({}, r, { startsAt: now + off * DAY });
     });
-    d.draftPicks = []; d.roundResults = {}; d.replacements = d.replacements || {};
-    delete d.meta.draftOpenedAt; delete d.meta.draftCompletedAt;
-    d.preWildcards = {};
-    if (stage === "signup") return d;
-
-    // The draft: order drawn, picks made by "best available".
-    const rng = seeded(7);
-    L.openDraft(d, now - 20 * DAY, rng);
-    const me = myDemoTeam(d);
-    let guard = 0;
-    for (;;) {
-      const ds = L.draftStatus(d);
-      if (!ds.next || guard++ > 200) break;
-      if (stage === "draft" && ds.next.teamId === me && ds.made >= 3) break;
-      const id = L.autoPickRider(d, ds.next.teamId, ds.next.round);
-      if (!id) break;
-      L.addPick(d, ds.next.teamId, ds.next.round, id, now - 19 * DAY);
+    const feed = (text, ago) => d.feed.push({ id: "f" + d.feed.length, icon: "", text, at: now - ago });
+    if (stage === "signup") {
+      // A few people still haven't answered.
+      [106, 109, 110].forEach(id => delete d.rollcall.answers[id]);
+      return d;
     }
-    if (stage === "draft") return d;
+
+    // The draft, made "best available" until the step's moment.
+    d.draftOrder = ORDER.slice();
+    d.meta.draftOpenedAt = d.meta.draftOrderDrawnAt = now - (pre ? 3 * HOUR : 20 * DAY);
+    const stopAt = { "draft-watch": [1, 2], "draft-mine": [1, ME], "draft-r2": [2, ME], "draft-r3": [3, ME] }[stage];
+    const rng = seeded(11);
+    for (let guard = 0; guard < 200; guard++) {
+      const ds = L.draftStatus(d);
+      if (!ds.next) break;
+      if (stopAt && ds.next.round === stopAt[0] && (stopAt[1] === ME ? ds.next.teamId === ME : ds.made >= stopAt[1])) break;
+      // A little variety, so it's not purely in ranking order.
+      const ranked = L.rankedRiders(d);
+      const list = ds.next.round === 3 ? ranked.slice().reverse() : ranked;
+      const ok = list.filter(r => !L.validatePick(d, ds.next.teamId, ds.next.round, r.id)).slice(0, ds.next.round === 1 ? 2 : 4);
+      const pick = ok[Math.floor(rng() * ok.length)];
+      if (!pick) break;
+      L.addPick(d, ds.next.teamId, ds.next.round, pick.id, now - (pre ? 2 * HOUR : 19 * DAY));
+      feed(`${L.teamName(d, ds.next.teamId)} took ${L.riderName(d, pick.id)} (${L.pickLabel(ds.next)}).`, (pre ? 2 * HOUR : 19 * DAY) - ds.made * 600000);
+    }
+    if (pre) return d;
     d.meta.draftCompletedAt = now - 19 * DAY;
 
-    // Three races. In the last one, your Round 1 rider doesn't finish.
-    const myR1 = (d.draftPicks.find(p => p.teamId === me && p.round === 1) || {}).riderId;
+    // Three races. In the last one your Round 1 rider misses the main.
+    const myR1 = (d.draftPicks.find(p => p.teamId === ME && p.round === 1) || {}).riderId;
     const ranked = L.rankedRiders(d);
     [1, 2, 3].forEach(round => {
-      const order = ranked.slice(0, 30).map(r => ({ r, k: r.rank + (rng() - 0.5) * 14 })).sort((a, b) => a.k - b.k).map(x => x.r)
+      const order = ranked.slice(0, 32).map(r => ({ r, k: r.rank + (rng() - 0.5) * 12 })).sort((a, b) => a.k - b.k).map(x => x.r)
         .filter(r => !(round === 3 && r.id === myR1)).slice(0, 22);
       const rows = order.map((r, i) => ({ position: i + 1, name: r.name, starts: i === 2 ? [1, 0] : i === 0 ? [0, 1] : [] }));
-      L.applyResults(d, round, rows, { now: now + ([-15, -8, -1][round - 1]) * DAY + 3 * HOUR, rng });
+      L.applyResults(d, round, rows, { now: now + [-15, -8, -1][round - 1] * DAY + 3 * HOUR, rng });
+      feed(`${L.roundName(d, round)} is scored.`, -[-15, -8, -1][round - 1] * DAY - 3 * HOUR);
     });
     L.recalcAll(d);
     return d;
   }
 
-  // Render something with the demo league in place of the real one.
+  // Render with the fake league in place of the real one (and "You" signed in).
   function withDemo(d, fn, extra) {
-    const realState = state, realLive = liveBoard, uiCopy = Object.assign({}, ui), realShow = showSheet;
+    if (!d) return `<div class="card empty">The tour shows up once the season's schedule is set.</div>`;
+    const keep = { state, liveBoard, showSheet, myAccount, accountsMap };
+    const uiCopy = Object.assign({}, ui);
     let captured = null;
     try {
       state = d;
       liveBoard = (extra && extra.live) || null;
+      myAccount = () => d.accounts.demo;
+      accountsMap = () => d.accounts;
       if (extra && extra.ui) Object.assign(ui, extra.ui);
-      // Sheets (rider card, sub picker) are captured instead of opened.
       showSheet = (title, content) => { captured = { title, content }; };
       const out = fn();
       if (captured) return `<div class="tut-sheet"><div class="sheet-title">${captured.title}</div>${typeof captured.content === "function" ? captured.content() : captured.content}</div>`;
       return out;
     } catch (e) {
       console.warn("tutorial", e);
-      return `<div class="card empty">Preview not available yet.</div>`;
+      return `<div class="card empty">Preview not available.</div>`;
     } finally {
-      state = realState; liveBoard = realLive; showSheet = realShow;
+      ({ state, liveBoard, showSheet, myAccount, accountsMap } = keep);
       Object.keys(ui).forEach(k => { if (!(k in uiCopy)) delete ui[k]; });
       Object.assign(ui, uiCopy);
     }
   }
 
   const page = html => `<section class="page active">${html}</section>`;
+  const openDetails = html => html.replace(/<details class="admin" data-key="fin-/g, '<details open class="admin" data-key="fin-');
   const note = (title, body) => `<div class="tut-push"><img src="icons/icon-192.png" alt=""><div><div class="tut-push-app">FANTASY SMX · now</div><b>${title}</b><div>${body}</div></div></div>`;
+  const confirmBox = msg => `<div class="tut-dialog"><div class="dialog-card"><h4>Are you sure?</h4><p>${msg}</p><div class="inline" style="justify-content:flex-end;gap:8px"><button class="btn">Cancel</button><button class="btn primary">OK</button></div></div></div>`;
+  // Highlight the first element whose text matches.
+  const rowWith = (sel, re) => scr => [...scr.querySelectorAll(sel)].find(el => re.test(el.textContent));
 
-  // The steps. `screen` returns the preview; `spot` is highlighted in it.
   function steps() {
     const cache = {};
-    const league = st => cache[st] || (cache[st] = demoLeague(st));
-    const me = () => myDemoTeam(league("season"));
+    const lg = st => (st in cache ? cache[st] : (cache[st] = demoLeague(st)));
+    const other = 105; // Riley: has a team name and photo
     return [
-      { eyebrow: "Welcome", title: "Your season, start to finish",
-        text: "This walks through a pretend season using the real screens. Nothing you see here is real or saved.",
-        screen: () => withDemo(league("signup"), () => page(renderHome())) },
-      { eyebrow: "Before the season", title: "Say you're in, invite anyone",
-        text: "When a new season is coming, the app asks if you're in. Only teams that say yes are in the draft. Use <b>Share app link</b> to invite people.",
+      { eyebrow: "Welcome", title: "A pretend season",
+        text: "This is a made-up league with 10 teams. You're <b>You</b>. Every screen is the real app, so this is exactly what you'll see. Nothing here is saved.",
+        screen: () => withDemo(lg("signup"), () => page(renderHome())) },
+
+      { eyebrow: "Before the season", title: "Say you're in",
+        text: "Before each season the app asks <b>Are you in?</b> Only teams that say yes are in the draft. <b>Who's in</b> at the bottom of Home shows who's still deciding.",
+        spot: "details[data-key='whosin']",
+        screen: () => withDemo(lg("signup"), () => page(renderHome().replace('<details class="admin" data-key="whosin">', '<details open class="admin" data-key="whosin">'))) },
+
+      { eyebrow: "Before the season", title: "Invite anyone",
+        text: "Tap <b>Share app link</b> to text the app to anyone who wants to play. It's there until the draft starts.",
         spot: ".share-card",
-        screen: () => withDemo(league("signup"), () => page(renderHome())) },
-      { eyebrow: "The draft", title: "You get a buzz when it's your turn",
-        text: "Jaren starts the draft. There's no timer. <b>Round 1</b> snakes, one team per rider. <b>Round 2</b> runs in reverse, and up to two teams can share a rider. Tap a rider to see their stats; only the <b>Pick</b> button picks.",
-        spot: "[data-act='pick'], .pick-btn, .btn.primary",
-        screen: () => withDemo(league("draft"), () => page(renderDraft())) },
-      { eyebrow: "The draft", title: "Reverse Pick: points for doing badly",
-        text: "Your third pick is a <b>Reverse Pick</b>. The worse that rider finishes, the more points you get, but he still has to finish the main event to score.",
-        screen: () => withDemo(league("draft"), () => page(reverseExplainer().replace(/<button[^>]*data-act="revack"[^>]*>Got it<\/button>/, ""))) },
-      { eyebrow: "Points", title: "How points work",
-        text: "Your riders score by where they finish. The <b>League</b> tab always has the full scoring table, the rules and the schedule.",
-        screen: () => withDemo(league("season"), () => page(renderLeague())) },
-      { eyebrow: "Riders", title: "Tap any rider for his card",
-        text: "Stats from this season and past seasons (SX, MX or SMX, one at a time), plus news. Tap the <b>bell</b> on his card to get a buzz when there's a new story about him.",
-        spot: ".rbell, .seg",
-        screen: () => withDemo(league("season"), () => { const r = L.rankedRiders(state)[0]; showRiderSheet(r.id); return ""; }) },
+        screen: () => withDemo(lg("signup"), () => page(renderHome())) },
+
+      { eyebrow: "The draft · 1 of 7", title: "The order is drawn",
+        text: "Jaren starts the draft and the order is drawn at random. The strip at the top shows who's up and who's next. <b>There's no timer.</b>",
+        spot: "#orderStrip",
+        screen: () => withDemo(lg("draft-watch"), () => page(renderDraft()), { ui: { draftView: "riders" } }) },
+
+      { eyebrow: "The draft · 2 of 7", title: "Your turn",
+        text: "You get a notification when you're up. Riders are listed best first. Tap a <b>name</b> to see his stats; tap <b>Pick</b> to take him.",
+        spot: "[data-act='pick']",
+        screen: () => withDemo(lg("draft-mine"), () => page(renderDraft()), { ui: { draftView: "riders" } }) },
+
+      { eyebrow: "The draft · 3 of 7", title: "Confirm your pick",
+        text: "The app double-checks before it locks in. Tap <b>OK</b> and it's the next person's turn.",
+        screen: () => withDemo(lg("draft-mine"), () => { const r = L.rankedRiders(state).find(x => !L.validatePick(state, ME, 1, x.id));
+          return page(renderDraft()) + confirmBox(`${esc(r ? r.name : "Your rider")} → You.`); }, { ui: { draftView: "riders" } }) },
+
+      { eyebrow: "The draft · 4 of 7", title: "The draft board",
+        text: "Tap <b>Board</b> to see every pick so far, round by round.",
+        spot: ".seg",
+        screen: () => withDemo(lg("draft-r2"), () => page(renderDraft()), { ui: { draftView: "board" } }) },
+
+      { eyebrow: "The draft · 5 of 7", title: "Round 2 goes backwards",
+        text: "Round 2 runs in reverse order. Round 1 riders are off limits, but <b>two teams can pick the same Round 2 rider</b>. \"R2 Sam\" under a name means Sam has him and you can still take him too.",
+        spot: rowWith(".row", /R2 /),
+        screen: () => withDemo(lg("draft-r2"), () => page(renderDraft()), { ui: { draftView: "riders" } }) },
+
+      { eyebrow: "The draft · 6 of 7", title: "Round 3: the Reverse Pick",
+        text: "Your last pick is a <b>Reverse Pick</b>: the worse he finishes, the more points you get. He still has to make the main event. You can pick any drafted rider, even one of yours.",
+        screen: () => withDemo(lg("draft-r3"), () => page(renderDraft()), { ui: { draftView: "riders" } }) },
+
+      { eyebrow: "The draft · 7 of 7", title: "Draft done",
+        text: "When every pick is in, the Draft tab goes away until next season. Your riders are on <b>My team</b>.",
+        screen: () => withDemo(lg("season"), () => page(renderDraft())) },
+
+      { eyebrow: "The season", title: "Home: how you're doing",
+        text: "After each race, Home shows your points, where you finished that race and where you are for the season.",
+        spot: ".tiles",
+        screen: () => withDemo(lg("season"), () => page(renderHome())) },
+
+      { eyebrow: "The season", title: "The leaderboard",
+        text: "Season standings, with each team's riders and how many points they got last race. Arrows show who moved up or down. <b>Tap any team</b> to see it.",
+        spot: ".board",
+        screen: () => withDemo(lg("season"), () => page(standingsCard())) },
+
+      { eyebrow: "The season", title: "Someone else's team",
+        text: "Tapping a team shows its riders, its points each round, and its team name and photo.",
+        screen: () => withDemo(lg("season"), () => { showTeamSheet(other); return ""; }) },
+
+      { eyebrow: "Results", title: "Every round's results",
+        text: "The <b>Results</b> tab has each round: the wildcard, the holeshot, and every team's points. Swipe the strip at the top to pick a round.",
+        spot: ".board",
+        screen: () => withDemo(lg("season"), () => page(renderResults()), { ui: { round: 3 } }) },
+
+      { eyebrow: "Results", title: "The full finishing order",
+        text: "Below that is the whole main event, with who owns each rider. <b>WC</b> marks the wildcard spot, <b>HS</b> the holeshot.",
+        spot: "details[open]",
+        screen: () => withDemo(lg("season"), () => page(openDetails(renderResults())), { ui: { round: 3 } }) },
+
+      { eyebrow: "Results", title: "Where the points came from",
+        text: "Tap a team on Results to see what each of its riders scored.",
+        screen: () => withDemo(lg("season"), () => { showBreakdown(2, ME); return ""; }) },
+
       { eyebrow: "Race day", title: "Points update live",
-        text: "During the main event your points update as the race runs. The <b>wildcard</b> is a finishing position that pays bonus points, and there's a <b>holeshot</b> bonus too.",
-        screen: () => { const d = league("season"); const lv = { round: 4, positions: Object.assign({}, (d.roundResults[3] || {}).positions), at: Date.now() };
+        text: "During the main event, Home shows live points as the race runs. The <b>wildcard</b> is a random finishing spot worth bonus points; it's announced before the race.",
+        screen: () => { const d = lg("season"); const lv = { round: 4, positions: Object.assign({}, (d.roundResults[3] || {}).positions), at: Date.now() };
           return withDemo(d, () => page(renderHome()), { live: lv }); } },
-      { eyebrow: "After the race", title: "Results and standings",
-        text: "Each round shows everyone's points and the full finishing order. Tap a team to see where its points came from.",
-        screen: () => withDemo(league("season"), () => page(renderResults()), { ui: { round: 3 } }) },
+
       { eyebrow: "Rider out", title: "Missed a race? Pick a sub",
-        text: "If one of your riders misses a race you get a buzz. Tap <b>Pick a sub</b>, then <b>Use</b> next to the rider you want. Once a sub has scored for you he's locked in; you can still sub for the sub.",
-        spot: ".sub-alert .btn",
-        screen: () => withDemo(league("season"), () => page(renderMyTeam()), { ui: { team: me(), teamView: "mine" } }) },
+        text: "If one of your riders misses the main event, you get a notification and this shows up on Home. Tap <b>Pick a sub</b>.",
+        spot: ".sub-alert",
+        screen: () => withDemo(lg("season"), () => page(renderHome())) },
+
       { eyebrow: "Rider out", title: "Choosing the sub",
-        text: "Best choices are at the top. Tap a name for his card. Only <b>Use</b> makes him your sub.",
+        text: "The best choices are at the top. Tap a name for his card. Only <b>Use</b> makes him your sub. Once a sub scores for you he stays.",
         spot: "[data-act='sbpick']",
-        screen: () => withDemo(league("season"), () => { const t = me(); const out = riderOutTodos().find(x => x.teamId === t); if (out) openStandbySheet(out.teamId, out.riderId); return ""; }) },
-      { eyebrow: "Your team", title: "Name it, add a photo",
-        text: "On <b>My team</b>, set a team name and a team photo that everyone sees. Use <b>All teams ▾</b> to look at anyone else's team.",
-        spot: ".team-wall, .team-seg",
-        screen: () => { const d = JSON.parse(JSON.stringify(league("season"))); const t = d.teams.find(x => x.id === me());
-          if (t && !t.wall) { t.wall = "img/results/5.jpg"; t.wallPos = "50% 35%"; } if (t && !t.label) t.label = "Holeshot Hunters";
-          return withDemo(d, () => page(renderMyTeam()), { ui: { team: me(), teamView: "mine" } }); } },
-      { eyebrow: "Notifications", title: "No spoilers, unless you want them",
-        text: "Notifications never give away results, so you can watch later. If you'd rather know right away, tap <b>🔔 → Notification settings → Show what happened</b>. You can also turn off any kind of alert there.",
+        screen: () => withDemo(lg("season"), () => { const out = riderOutTodos()[0]; if (out) openStandbySheet(out.teamId, out.riderId); return ""; }) },
+
+      { eyebrow: "My team", title: "Your riders",
+        text: "<b>My team</b> shows your riders, their last finish and your points every round.",
+        screen: () => withDemo(lg("season"), () => page(renderMyTeam()), { ui: { team: ME, teamView: "mine" } }) },
+
+      { eyebrow: "My team", title: "Name it, add a photo",
+        text: "Give your team a name and a photo. Everyone sees them, on your team page and in the standings.",
+        spot: rowWith(".card", /^Customize/),
+        screen: () => withDemo(lg("season"), () => page(renderMyTeam()), { ui: { team: ME, teamView: "mine" } }) },
+
+      { eyebrow: "Other teams", title: "Look at anyone's team",
+        text: "Tap <b>All teams ▾</b> on My team and choose a team. You can look but not change anything.",
+        spot: ".team-seg",
+        screen: () => withDemo(lg("season"), () => page(renderMyTeam()), { ui: { team: other, teamView: "all" } }) },
+
+      { eyebrow: "Riders", title: "Rider cards",
+        text: "Tap any rider's name, anywhere, for his card: this season, past seasons, and news about him. Tap the <b>bell</b> to get a notification when there's a new story.",
+        spot: ".rbell",
+        screen: () => withDemo(lg("season"), () => { const r = L.rankedRiders(state)[0]; showRiderSheet(r.id); return ""; }) },
+
+      { eyebrow: "Points", title: "How points work",
+        text: "The <b>League</b> tab has the scoring table, the rules and the schedule anytime you need them.",
+        screen: () => withDemo(lg("season"), () => page(renderLeague())) },
+
+      { eyebrow: "Notifications", title: "Notifications tell you what happened",
+        text: "Notifications say how you did. If you'd rather watch the race later without spoilers, tap <b>🔔 → Notification settings → No spoilers</b>. You can turn off any kind of alert there too.",
         spot: ".notif-settings .seg", noScroll: true,
-        screen: () => page(`<div class="tut-pushes"><div class="sheet-label">No spoilers (default)</div>${note("🏁 Anaheim 2 is scored", "Results are in. Tap when you're ready to see how everyone did.")}
-          <div class="sheet-label">Show what happened</div>${note("🏁 Anaheim 2 is scored", "You: 24 pts (2nd) · 3rd overall. Top: Jaycee 29.")}</div>
-          <div class="card">${notifSettingsHtml({ id: "demo", name: "You", prefs: { spoilers: "full" } }).replace("<details", "<details open")}</div>`) },
+        screen: () => page(`<div class="tut-pushes"><div class="sheet-label">Normal</div>${note("🏁 Anaheim 2 is scored", "You: 24 pts (2nd) · 3rd overall. Top: Riley 29.")}
+          <div class="sheet-label">With No spoilers on</div>${note("🏁 Anaheim 2 is scored", "Results are in. Tap when you're ready to see how everyone did.")}</div>
+          <div class="card">${notifSettingsHtml({ id: "demo", name: "You", prefs: {} }).replace("<details", "<details open")}</div>`) },
+
       { eyebrow: "Season's over", title: "In for next season?",
-        text: "A couple of days after the last race, the app asks if you're in for next season. Say no and your notifications turn off until then. Your team, name and photo carry over.",
+        text: "After the last race, the app asks if you're in for next season. Your team, name and photo carry over.",
         screen: () => page(`<div class="card" style="text-align:center;padding:26px 18px"><div style="font-size:40px">🏁</div><div class="hero-title" style="font-size:30px;margin:6px 0">Next season</div><div class="row-sub wrap" style="margin-bottom:14px">Are you in?</div><div class="inline" style="justify-content:center;gap:10px"><button class="btn primary">I'm in</button><button class="btn">No thanks</button></div></div>`) },
-      { eyebrow: "That's it", title: "Questions? Tap ❓ anytime",
-        text: "Everything else happens on its own: results come in automatically, the wildcard is drawn for you, and you get a buzz when you need to do something.",
-        screen: () => withDemo(league("season"), () => page(renderHome())) }
+
+      { eyebrow: "That's it", title: "Tap ❓ anytime",
+        text: "Results come in on their own and the wildcard is drawn for you. You'll get a notification whenever you need to do something.",
+        screen: () => withDemo(lg("season"), () => page(renderHome())) }
     ];
   }
 
@@ -176,32 +273,25 @@
       <div class="tut-top"><span class="tut-head">How it works</span><span class="muted small">${tut.i + 1} / ${n}</span><button class="icon-btn" data-tut="close" aria-label="Close">✕</button></div>
       <div class="tut-frame"><div class="tut-screen">${s.screen()}</div></div>
       <div class="tut-card">
+        <div class="tut-bar"><i style="width:${((tut.i + 1) / n) * 100}%"></i></div>
         <div class="eyebrow">${s.eyebrow}</div>
         <div class="tut-title">${s.title}</div>
         <div class="tut-text">${s.text}</div>
         <div class="tut-nav">
           <button class="btn" data-tut="prev" ${tut.i ? "" : "disabled"}>‹ Back</button>
-          <div class="tut-dots">${tut.steps.map((_, k) => `<i class="${k === tut.i ? "on" : ""}"></i>`).join("")}</div>
           <button class="btn primary" data-tut="next">${tut.i === n - 1 ? "Done" : "Next ›"}</button>
         </div>
       </div>`;
-    // Fit the 390px-wide screen into the frame, and highlight what matters.
     const frame = host.querySelector(".tut-frame"), scr = host.querySelector(".tut-screen");
-    const k = Math.min(1, (frame.clientWidth - 2) / 390);
     scr.style.width = "390px";
-    scr.style.zoom = k;
-    frame.style.setProperty("--k", k);
+    scr.style.zoom = Math.min(1, (frame.clientWidth - 2) / 390);
     if (typeof tickCountdowns === "function") tickCountdowns();
     requestAnimationFrame(() => {
-      frame.style.height = "";
-      if (s.spot) {
-        const el = scr.querySelector(s.spot);
-        if (el) {
-          el.classList.add("tut-spot");
-          const top = el.getBoundingClientRect().top - scr.getBoundingClientRect().top;
-          if (!s.noScroll) frame.scrollTop = Math.max(0, top - 60);
-        }
-      }
+      if (!s.spot) return;
+      const el = typeof s.spot === "function" ? s.spot(scr) : scr.querySelector(s.spot);
+      if (!el) return;
+      el.classList.add("tut-spot");
+      if (!s.noScroll) frame.scrollTop = Math.max(0, el.getBoundingClientRect().top - scr.getBoundingClientRect().top - 60);
     });
   }
   document.addEventListener("click", e => {
@@ -212,7 +302,12 @@
     if (a === "prev" && tut.i > 0) { tut.i--; paint(); }
     if (a === "next") { if (tut.i >= tut.steps.length - 1) closeTutorial(); else { tut.i++; paint(); } }
   });
-  document.addEventListener("keydown", e => { if (tut && e.key === "Escape") closeTutorial(); });
+  document.addEventListener("keydown", e => {
+    if (!tut) return;
+    if (e.key === "Escape") closeTutorial();
+    if (e.key === "ArrowRight" && tut.i < tut.steps.length - 1) { tut.i++; paint(); }
+    if (e.key === "ArrowLeft" && tut.i > 0) { tut.i--; paint(); }
+  });
   const hb = document.getElementById("helpBtn");
   if (hb) {
     hb.addEventListener("click", openTutorial);

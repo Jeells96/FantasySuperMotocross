@@ -226,7 +226,7 @@
     });
     return list;
   }
-  // `push`: the wording for a notification, which must not spoil a race.
+  // `push`: vague wording for people who chose No spoilers.
   function describeTodo(state, t, push) {
     const who = t.kid ? t.teamName : "You";
     const whose = t.kid ? `${t.teamName}'s` : "Your";
@@ -294,7 +294,8 @@
       }
 
       todos.forEach(t => {
-        const d = describeTodo(state, t, true);
+        // Spoilers on (the default): name the rider. No spoilers: keep it vague.
+        const d = describeTodo(state, t, (acct.prefs || {}).spoilers === "safe");
         alerts.push({
           accountId: acct.id,
           key: t.key,
@@ -335,13 +336,13 @@
         alerts.push({ accountId: acct.id, key: `feed:${f.id}`, kind: `feed-${f.kind || "info"}`, title, body: f.text, url: f.notify === "admin" ? `./?go=admin${f.round ? `&round=${f.round}` : ""}` : f.kind === "scored" ? `./?go=results${f.round ? `&round=${f.round}` : ""}` : "./", tag: f.kind || "feed", badge });
       });
 
-      // A rider they follow has a new story. Never the headline (no spoilers).
+      // A rider they follow has a new story (headline unless they chose No spoilers).
       const follows = (acct.followRiders || []).map(Number);
       (state.newsAlerts || []).forEach(n => {
         if (!follows.includes(Number(n.riderId)) || now - Number(n.at) > DAY) return;
         const r = (state.riders || []).find(x => x.id === Number(n.riderId));
         if (!r) return;
-        const full = prefs.spoilers === "full" && n.title;
+        const full = prefs.spoilers !== "safe" && n.title;
         alerts.push({ accountId: acct.id, key: `news:${n.id}`, kind: "rider-news", title: `📰 ${r.name}`, body: full ? `${n.title}${n.count > 1 ? ` (+${n.count - 1} more)` : ""}` : n.count > 1 ? `${n.count} new stories. Tap to see his card.` : "New story. Tap to see his card.", url: `./?go=rider&rider=${r.id}`, tag: `news-${r.id}`, badge });
       });
 
@@ -370,7 +371,7 @@
           title: `🏁 ${shortRoundName(state, last.round)} is scored`,
           round: Number(last.round),
           // Spoiler-free unless they asked for the details (people watch races later).
-          body: prefs.spoilers === "full" ? resultsDetail(state, last, teamsForAccount(acct)) : "Results are in. Tap when you're ready to see how everyone did.",
+          body: prefs.spoilers !== "safe" ? resultsDetail(state, last, teamsForAccount(acct)) : "Results are in. Tap when you're ready to see how everyone did.",
           url: `./?go=results&round=${last.round}`,
           tag: "results",
           badge
