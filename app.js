@@ -425,7 +425,7 @@ function renderHome() {
   if (lv) out.push(liveCard(lv));
   else if (L.scoredRounds(state).length) out.push(myTilesCard());
   if (ph.phase === "draft") out.push(draftPulseCard(ph));
-  if ((ph.phase === "signup" || ph.phase === "setup") && !(state.draftPicks || []).length && !L.draftStatus(state).open) out.push(`<div class="card share-card"><div class="grow"><div class="card-title" style="font-size:18px">Get the family in</div><div class="row-sub wrap">Send the app link before the draft.</div></div><button class="btn primary" data-act="share">Share app link</button></div>`);
+  if ((ph.phase === "signup" || ph.phase === "setup") && !(state.draftPicks || []).length && !L.draftStatus(state).open) out.push(`<div class="card share-card"><div class="grow"><div class="card-title" style="font-size:18px">Invite anyone!</div></div><button class="btn primary" data-act="share">Share app link</button></div>`);
   if (!lv && state.teams.length) out.push(standingsCard());
   if (L.scoredRounds(state).length) out.push(lastRaceCard());
   if ((state.feed || []).length) out.push(feedCard(5));
