@@ -220,8 +220,8 @@
     if (t.kind === "rider-out") {
       return {
         title: `🤕 ${riderName(state, t.riderId)} missed ${shortRoundName(state, t.round)}`,
-        body: `${whose} rider wasn't in the main event (hurt or didn't qualify) and has no standby who was. Add a standby so ${who === "You" ? "you don't" : `${t.teamName} doesn't`} score zero.`,
-        action: "Add standby"
+        body: `${whose} rider wasn't in the main event (hurt or didn't qualify) and has no standby who was. Tap to pick a sub so ${who === "You" ? "you don't" : `${t.teamName} doesn't`} score zero.`,
+        action: "Pick a sub"
       };
     }
     return { title: "Fantasy SMX", body: "Something needs your attention.", action: "Open" };
@@ -253,7 +253,7 @@
           kind: t.kind,
           title: d.title,
           body: d.body,
-          url: t.go === "swap" ? `./?go=swap&team=${t.teamId}` : `./?go=${t.go}`,
+          url: t.kind === "rider-out" ? `./?go=sub&team=${t.teamId}&rider=${t.riderId}` : t.kind === "draft-turn" ? `./?go=pick&team=${t.teamId}` : `./?go=${t.go}`,
           tag: t.kind === "draft-turn" ? "draft-turn" : t.key,
           repeat: t.kind === "draft-turn" ? "daytime:6" : (t.kind === "rider-out" ? "weekend" : "hours:24"),
           badge
@@ -289,16 +289,6 @@
 
       const LC = root.LeagueCore;
       if (LC && state.season && state.season.key) {
-        // Draft opens tomorrow → heads-up to everyone.
-        const opensAt = LC.draftOpensAt(state);
-        if (!ds.open && !ds.started && opensAt && opensAt - now < DAY && opensAt > now + HOUR) {
-          alerts.push({
-            accountId: acct.id, key: `soon:${sk}:${opensAt}`, kind: "draft-soon",
-            title: "📅 The draft opens tomorrow",
-            body: `It starts ${dueText(opensAt)} with a random order. There's no pick timer — you'll get a buzz when you're up.`,
-            url: "./?go=draft", tag: "draft-soon", badge
-          });
-        }
         // Race day → reminder a few hours before, with the wildcard.
         const nr = LC.nextRound(state, now);
         if (nr && ds.complete && prefs.results !== false && Number(nr.startsAt) - now < 4 * HOUR && Number(nr.startsAt) > now) {
@@ -336,10 +326,11 @@
           key: `res:${sk}:${last.round}`,
           kind: "results",
           title: `🏁 ${shortRoundName(state, last.round)} is scored`,
+          round: Number(last.round),
           body: lines.length
             ? `${lines.join(" | ")}${leader ? ` — ${leader.name} leads with ${leader.total}` : ""}`
             : `Standings updated${leader ? ` — ${leader.name} leads with ${leader.total}` : ""}.`,
-          url: "./?go=standings",
+          url: `./?go=results&round=${last.round}`,
           tag: "results",
           badge
         });

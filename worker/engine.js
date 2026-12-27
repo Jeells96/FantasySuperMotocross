@@ -6,8 +6,8 @@
      • New season on the official schedule (Supercross → Pro Motocross → SMX
        Playoffs) → archive the old one, build the rider pool from last year's
        results, set up all the rounds.
-     • Draft time (6 days before round 1, 6 PM Pacific) → draw a random order
-       and open the draft. Joining the league closes. No pick timer, ever.
+     • The draft is started by Jaren (Admin → Draft); a week before round 1
+       he gets a reminder if he hasn't. No pick timer, ever.
      • Race over → score it from the official results, draw/reshuffle the
        wildcard, announce next week's wildcard. If results are late, Jaren
        gets a heads-up (and they can be entered by hand in Admin).
@@ -206,7 +206,7 @@ async function runEngine(env, state, now, opts = {}) {
     if (plan) {
       const pool = await buildPool(env, plan, now);
       L.startSeason(state, plan, pool);
-      note("🆕", `${L.seasonTitle(state)} is set up — ${plan.rounds.length} rounds starting with ${plan.rounds[0].name}. The draft opens ${fmtWhen(L.draftOpensAt(state))}.`, { kind: "season", notify: "all" });
+      note("🆕", `${L.seasonTitle(state)} is set up — ${plan.rounds.length} rounds starting with ${plan.rounds[0].name} on ${fmtWhen(L.firstRaceAt(state))}. Joining is open until Jaren starts the draft.`, { kind: "season", notify: "all" });
     }
   } else {
     const plan = plans.find(p => p.key === curKey);
@@ -220,7 +220,7 @@ async function runEngine(env, state, now, opts = {}) {
         L.archiveSeason(state, now);
         const pool = await buildPool(env, next, now);
         L.startSeason(state, next, pool);
-        note("🏆", `${oldTitle} is in the books${champ && champ.total ? ` — ${champ.name} wins with ${champ.total}` : ""}! ${L.seasonTitle(state)} is set up and the draft opens ${fmtWhen(L.draftOpensAt(state))}. Joining is open.`, { kind: "season", notify: "all" });
+        note("🏆", `${oldTitle} is in the books${champ && champ.total ? ` — ${champ.name} wins with ${champ.total}` : ""}! ${L.seasonTitle(state)} is set up — first gate drop ${fmtWhen(L.firstRaceAt(state))}. Joining is open until Jaren starts the draft.`, { kind: "season", notify: "all" });
       }
     }
   }
@@ -237,11 +237,13 @@ async function runEngine(env, state, now, opts = {}) {
 
   // 2) Draft ──────────────────────────────────────────────────────────────
   let ph = L.phase(state, now);
-  if (ph.phase === "signup" && ph.draftOpensAt && now >= ph.draftOpensAt && state.teams.length >= 2) {
-    L.openDraft(state, now);
-    const first = L.draftStatus(state).next;
-    note("📣", `The draft is open! Order drawn: ${state.draftOrder.map(id => L.teamName(state, id)).join(", ")}. ${L.teamName(state, first.teamId)} is on the clock.`, { kind: "draft-open", notify: "none" });
-    ph = L.phase(state, now);
+  // The draft is started by hand (Admin → Draft). A week before round 1, if it
+  // hasn't been, Jaren gets one reminder.
+  const first = L.firstRaceAt(state);
+  const lead = (Number(L.settings(state).draftLeadDays) || 6) * L.DAY;
+  if (ph.phase === "signup" && first && now > first - lead && !state.meta.draftReminded) {
+    state.meta.draftReminded = true;
+    note("🎲", `${L.schedule(state)[0].name} is ${fmtWhen(first)} — time to start the draft (${state.teams.length} teams in). Tap to open Admin → Draft.`, { kind: "admin", notify: "admin" });
   }
   if (ph.phase === "draft") {
     // No pick timer. If the draft still isn't finished a day before round 1,
@@ -333,7 +335,6 @@ function refreshSchedule(state, plan) {
     state.season.rounds = cur.sort((a, b) => a.round - b.round);
     state.meta.totalRounds = state.season.rounds.length;
     state.autoResults.roundNames = Object.fromEntries(state.season.rounds.map(r => [r.round, r.name]));
-    if (!state.meta.draftOpenedAt) state.meta.draftOpensAt = L.autoDraftOpensAt(state);
   }
 }
 

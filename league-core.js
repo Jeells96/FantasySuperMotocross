@@ -27,7 +27,7 @@
     wildcardMin: 10,
     wildcardMax: 18,
     standbyPercent: 75,
-    draftLeadDays: 6             // draft opens this many days before round 1
+    draftLeadDays: 6             // when Jaren gets the "time to start the draft" reminder
   };
   const SERIES_LABEL = { sx: "Supercross", mx: "Pro Motocross", smx: "SMX Playoffs" };
 
@@ -402,8 +402,20 @@
     return "";
   }
   // Remove a standby (and anything chained below it).
+  // Has this sub actually filled in (scored) for the team in any race? Then it's locked.
+  function standbyUsed(state, teamId, riderId) {
+    riderId = Number(riderId);
+    return scoredRounds(state).some(rr => effectiveSlots(state, teamId, rr.positions).some(sl => sl.usedStandby && Number(sl.riderId) === riderId));
+  }
+  // Removes a sub (and anyone below them in the chain). Returns an error string
+  // if any of them has already been used.
   function removeStandby(state, teamId, repRiderId) {
     teamId = Number(teamId);
+    for (let c = Number(repRiderId), g = 0; c && g < 20; g++) {
+      if (standbyUsed(state, teamId, c)) return `${riderName(state, c)} has already scored as a sub, so they're locked in.`;
+      const nx = (state.replacements || []).find(r => Number(r.teamId) === teamId && r.active !== false && Number(r.originalRiderId) === c);
+      c = nx ? Number(nx.replacementRiderId) : 0;
+    }
     let cur = Number(repRiderId);
     for (let guard = 0; guard < 20; guard++) {
       const link = (state.replacements || []).find(r => Number(r.teamId) === teamId && r.active !== false && Number(r.replacementRiderId) === cur);
@@ -413,6 +425,7 @@
       cur = Number(below.replacementRiderId);
     }
     state.replacements = (state.replacements || []).filter(r => r.active !== false);
+    return "";
   }
 
   // ─── Season timeline ──────────────────────────────────────────────────────
@@ -442,10 +455,9 @@
     const z = zoned(first - lead * DAY, LEAGUE_TZ);
     return zonedToUtc(z.y, z.mo, z.d, 18, 0, LEAGUE_TZ);
   }
-  function draftOpensAt(state) {
-    const m = state.meta || {};
-    return Number(m.draftOpensAtManual) || Number(m.draftOpensAt) || autoDraftOpensAt(state);
-  }
+  // The draft is never scheduled — Jaren starts it by hand. (Kept as a function
+  // so older code paths simply see "no date".)
+  function draftOpensAt(state) { return 0; }
   // The league's phase drives what every screen shows and what's automatic:
   //   setup   — no season known yet
   //   signup  — season set up, draft not open (joining is open)
@@ -557,7 +569,8 @@
     state.meta.currentRound = 1;
     delete state.meta.draftOpenedAt;
     delete state.meta.draftOpensAtManual;
-    state.meta.draftOpensAt = autoDraftOpensAt(state);
+    delete state.meta.draftOpensAt;
+    delete state.meta.draftReminded;
     if (pool && pool.length) applyPool(state, pool);
   }
   // Merge a ranked rider list into the pool. Riders keep their ids (so aliases
@@ -977,7 +990,7 @@
     normName, resolveRider, titleCaseName, addRider,
     pointsForFinish, reversePointsForFinish, wildcardPositions, standbyChain, teamSlots, reversePick,
     effectiveSlots, scoreRound, recalcAll, wildcardPaid, scoredRounds, standings,
-    pickNumbers, slotFor, standbyPool, addStandby, removeStandby,
+    pickNumbers, slotFor, standbyPool, addStandby, removeStandby, standbyUsed,
     announceFirstWildcard, draftSequence, draftStatus, pickLabel, validatePick, riderAvailability, rankedRiders, autoPickRider,
     daytimeDeadline, schedule, roundInfo, roundName, totalRounds, firstRaceAt, lastRaceAt, seasonOver,
     autoDraftOpensAt, draftOpensAt, turnSince, phase, nextRound, seriesLabel, seasonTitle,

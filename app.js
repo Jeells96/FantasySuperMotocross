@@ -284,7 +284,7 @@ function goTab(name, opts) {
   renderAll(true);
   window.scrollTo(0, 0);
 }
-function goToPage(id) { goTab({ standingsPage: "home", draftPage: "draft", swapPage: "teams", resultsPage: "results", settingsPage: "admin" }[id] || id); }
+function goToPage(id) { goTab({ standingsPage: "home", draftPage: "draft", swapPage: "team", resultsPage: "results", settingsPage: "admin" }[id] || id); }
 function scheduleRender() {
   if (renderQueued) return;
   renderQueued = true;
@@ -302,7 +302,7 @@ function renderAll(force) {
   const topSheet = sheetStack[sheetStack.length - 1];
   if (topSheet && typeof topSheet.content === "function" && document.getElementById("sheet").classList.contains("show")) paintSheet(true);
   const page = document.getElementById(`page-${tab}`);
-  const fn = { home: renderHome, draft: renderDraft, teams: renderTeams, results: renderResults, league: renderLeague, admin: renderAdmin }[tab];
+  const fn = { home: renderHome, draft: renderDraft, team: renderMyTeam, results: renderResults, league: renderLeague, admin: renderAdmin }[tab];
   if (page && fn) {
     page.innerHTML = fn();
     page.querySelectorAll("details[data-key]").forEach(d => {
@@ -348,7 +348,7 @@ function renderHeader() {
   const lv = liveNow();
   let label = "Fantasy SMX";
   if (lv) label = `🔴 Live · ${L.roundName(state, lv.round)}`;
-  else if (ph.phase === "signup") label = `Draft opens ${fmtShort(ph.draftOpensAt)}`;
+  else if (ph.phase === "signup") label = `First race ${fmtShort(ph.firstRaceAt)}`;
   else if (ph.phase === "draft") label = "Draft is live";
   else if (ph.phase === "season") { const n = L.nextRound(state); label = n ? `Rd ${n.round}/${L.totalRounds(state)} · ${n.name}` : "Season"; }
   else if (ph.phase === "done") label = "Season complete";
@@ -374,7 +374,7 @@ function riderOutTodos() {
 }
 function renderTabDots() {
   document.querySelector('.tab[data-tab="draft"]').classList.toggle("alert", !!onClockMine());
-  document.querySelector('.tab[data-tab="teams"]').classList.toggle("alert", riderOutTodos().length > 0);
+  document.querySelector('.tab[data-tab="team"]').classList.toggle("alert", riderOutTodos().length > 0);
 }
 
 // ═══ HOME ═══════════════════════════════════════════════════════════════════
@@ -384,9 +384,11 @@ function renderHome() {
   const out = [heroHtml(ph)];
   const lv = liveNow();
   if (lv) out.push(liveCard(lv));
+  const outs = riderOutTodos();
+  if (outs.length) out.splice(1, 0, subAlertCard(outs));
   if (ph.phase === "draft") out.push(draftPulseCard(ph));
-  if (state.draftPicks.length && myTeams().length) out.push(myTeamsCard());
-  if (L.scoredRounds(state).length) out.push(lastRaceCard(), standingsCard());
+  if (L.scoredRounds(state).length) out.push(lastRaceCard());
+  if (L.scoredRounds(state).length || ph.draft.complete) out.push(standingsCard());
   if (ph.phase === "signup" || ph.phase === "setup") out.push(whosInCard(ph));
   if ((state.feed || []).length) out.push(feedCard(6));
   return out.join("");
@@ -401,12 +403,12 @@ function heroHtml(ph) {
   }
   if (ph.phase === "signup") {
     const first = L.schedule(state)[0];
-    const opens = ph.draftOpensAt;
+    const gate = ph.firstRaceAt;
     const champ = lastChampion();
-    return `<div class="hero"><div class="eyebrow">${opens > now ? "Draft opens in" : "Draft opening…"}</div>
-      <div class="hero-title">${esc(title)}</div>
-      <div class="hero-sub">${L.totalRounds(state)} rounds, starting with <b>${esc(first ? first.name : "")}</b> on ${esc(fmtDay(first && first.startsAt))}. The draft order is drawn at random when it opens on <b>${esc(fmtWhen(opens))}</b>.</div>
-      ${opens > now ? cdBoxes(opens) : ""}
+    return `<div class="hero"><div class="eyebrow">${gate > now ? "Gate drop in" : "Racing has started"}</div>
+      <div class="hero-title">${esc(first ? first.name : title)}</div>
+      <div class="hero-sub">${esc(title)} · round 1 of ${L.totalRounds(state)} · ${esc(fmtWhen(gate))}. Jaren starts the draft before then — the order is drawn at random and everyone gets a notification.</div>
+      ${gate > now ? cdBoxes(gate) : ""}
       <div class="hero-row"><span class="chip">👥 ${state.teams.length} teams</span><span class="chip">🐍 3-round snake draft</span>${champ ? `<span class="chip gold">🏆 Last: ${esc(champ)}</span>` : ""}</div></div>`;
   }
   if (ph.phase === "draft") {
@@ -451,30 +453,6 @@ function heroHtml(ph) {
   return `<div class="hero gold"><div class="eyebrow">🏆 Season complete</div>
     <div class="hero-title">${top ? `${esc(top.name)} wins ${esc(title)}` : esc(title)}</div>
     <div class="hero-sub">${top ? `${top.total} points. ` : ""}The next season sets itself up as soon as its schedule is out — joining reopens then.</div></div>`;
-}
-// Home: one compact row per team you run (full details live on the Teams tab).
-function myTeamsCard() {
-  const table = L.standings(state);
-  const scored = L.scoredRounds(state);
-  const last = scored[scored.length - 1];
-  const outs = riderOutTodos();
-  const acct = myAccount();
-  const ids = myTeams();
-  return `<div class="card flush"><div class="card-head"><div class="card-title">${ids.length > 1 ? "My teams" : "My team"}</div><button class="card-link" data-act="go" data-tab="teams">Details →</button></div>
-    ${ids.map(id => {
-      const row = table.find(r => r.teamId === id);
-      const riders = [...L.teamSlots(state, id).map(sl => {
-        const eff = last ? L.effectiveSlots(state, id, last.positions).find(e => e.originalRiderId === sl.riderId) : null;
-        return `${shortName(L.riderName(state, sl.riderId))}${eff && eff.finish ? ` P${eff.finish}` : ""}`;
-      })];
-      const rv = L.reversePick(state, id);
-      if (rv) riders.push(`↩ ${shortName(L.riderName(state, rv.riderId))}${last && last.positions[rv.riderId] ? ` P${last.positions[rv.riderId]}` : ""}`);
-      const out = outs.filter(o => o.teamId === id);
-      return `<div class="row tap" data-act="team" data-team="${id}">${avatar(id)}
-        <div class="row-main"><div class="row-title"><span class="t">${esc(L.teamName(state, id))}</span>${acct && Number(acct.teamId) !== id ? `<span class="pill">kid</span>` : ""}${out.length ? `<span class="pill red">🤕 needs standby</span>` : ""}</div>
-        <div class="row-sub clamp2">${esc(riders.join(" · ") || "No riders yet")}</div></div>
-        ${row && scored.length ? `<div class="row-end"><div class="num">${row.total}</div><div class="delta">${ordinal(row.rank)}</div></div>` : ""}</div>`;
-    }).join("")}</div>`;
 }
 function lastChampion() {
   const h = (state.seasonHistory || []).slice(-1)[0];
@@ -554,16 +532,32 @@ function standingsCard() {
   const rows = L.standings(state);
   const last = L.scoredRounds(state).slice(-1)[0];
   const mine = new Set(myTeams());
-  return `<div class="card flush"><div class="card-head"><div class="card-title">Standings</div><span class="muted small">after ${esc(L.roundName(state, last.round))}</span></div>
+  const acct = myAccount();
+  const needSub = new Set(riderOutTodos().map(t => t.teamId));
+  const riders = id => {
+    const parts = L.teamSlots(state, id).map(sl => shortName(L.riderName(state, sl.riderId)));
+    const rv = L.reversePick(state, id);
+    if (rv) parts.push(`↩ ${shortName(L.riderName(state, rv.riderId))}`);
+    return parts.join(" · ");
+  };
+  return `<div class="card flush"><div class="card-head"><div class="card-title">Standings</div><span class="muted small">${last ? `after ${esc(L.roundName(state, last.round))}` : "tap a team to see its riders"}</span></div>
     ${rows.map(r => `<div class="row tap ${mine.has(r.teamId) ? "me" : ""}" data-act="team" data-team="${r.teamId}">
-      <span class="rank ${r.rank <= 3 ? "r" + r.rank : ""}">${r.rank}</span>${avatar(r.teamId)}
-      <div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span>${r.move ? `<span class="move ${r.move > 0 ? "up" : "down"}">${r.move > 0 ? "▲" : "▼"}${Math.abs(r.move)}</span>` : ""}</div>
-      <div class="row-sub">+${r.last} last round</div></div>
+      <span class="rank ${last && r.rank <= 3 ? "r" + r.rank : ""}">${last ? r.rank : "–"}</span>${avatar(r.teamId)}
+      <div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span>${mine.has(r.teamId) ? `<span class="pill ${acct && Number(acct.teamId) === r.teamId ? "accent" : ""}">${acct && Number(acct.teamId) === r.teamId ? "you" : "kid"}</span>` : ""}${needSub.has(r.teamId) ? `<span class="pill red">🤕 needs a sub</span>` : ""}${r.move ? `<span class="move ${r.move > 0 ? "up" : "down"}">${r.move > 0 ? "▲" : "▼"}${Math.abs(r.move)}</span>` : ""}</div>
+      <div class="row-sub clamp2">${last ? `+${r.last} last round · ` : ""}${esc(riders(r.teamId))}</div></div>
       <div class="row-end"><div class="num">${r.total}</div></div></div>`).join("")}</div>`;
+}
+// Home, top: a rider of yours (or your kid's) missed the race → one tap to fix.
+function subAlertCard(outs) {
+  return `<div class="card sub-alert">${outs.map(o => `<div class="needs-row">
+      <span class="needs-icon">🤕</span>
+      <div class="grow"><b>${esc(L.riderName(state, o.riderId))}</b> missed ${esc(L.roundName(state, o.round))}${o.kid ? ` <span class="muted">(${esc(o.teamName)})</span>` : ""}
+        <div class="row-sub wrap">Pick a sub so ${o.kid ? esc(o.teamName) + " still scores" : "you still score"}.</div></div>
+      <button class="btn primary" data-act="standby" data-team="${o.teamId}" data-rider="${o.riderId}">Pick a sub</button></div>`).join("")}</div>`;
 }
 
 function whosInCard(ph) {
-  const joinTxt = ph.joinOpen ? "Anyone not listed can join from the sign-in screen until the draft opens — just send them the app link." : "";
+  const joinTxt = ph.joinOpen ? "Anyone not listed can join from the sign-in screen until the draft starts — just send them the app link." : "";
   return `<div class="card"><div class="card-head"><div class="card-title">Who's in</div><span class="pill green">Joining open</span></div>
     <div class="chips">${state.teams.map(t => `<button class="chip" data-act="team" data-team="${t.id}">${avatar(t.id, null, "sm")} ${esc(t.name)}</button>`).join("")}</div>
     <div class="row-sub wrap" style="margin-top:12px">${esc(joinTxt)}</div>
@@ -602,9 +596,9 @@ function teamCard(teamId, opts) {
     const f = fin(s.riderId);
     return `<div class="slot"><span class="slot-tag">R${s.round}</span>
       <div class="row-main tap" data-act="rider" data-rider="${s.riderId}"><div class="row-title"><span class="t">${esc(L.riderName(state, s.riderId))}</span></div>
-      ${subs.length ? `<div class="chain">${subs.map(id => `↳ <b>${esc(L.riderName(state, id))}</b>${mine && !opts.readonly ? ` <a href="#" data-act="unsub" data-team="${teamId}" data-rider="${id}" title="Remove standby">✕</a>` : ""}`).join(" ")}</div>` : ""}</div>
+      ${subs.length ? `<div class="chain">${subs.map(id => `↳ <b>${esc(L.riderName(state, id))}</b>${L.standbyUsed(state, teamId, id) ? " 🔒" : mine && !opts.readonly ? ` <a href="#" data-act="unsub" data-team="${teamId}" data-rider="${id}" title="Remove sub">✕</a>` : ""}`).join(" ")}</div>` : ""}</div>
       ${last ? `<span class="fin">${f ? "P" + f : `<span class="muted">—</span>`}</span>` : ""}
-      ${mine && !opts.readonly ? `<button class="btn sm" data-act="standby" data-team="${teamId}" data-rider="${tail}">${subs.length ? "+" : "Standby"}</button>` : ""}</div>`;
+      ${mine && !opts.readonly ? `<button class="btn sm" data-act="standby" data-team="${teamId}" data-rider="${tail}">${subs.length ? "+ Sub" : "Sub"}</button>` : ""}</div>`;
   }).join("");
   const revHtml = rev ? `<div class="slot"><span class="slot-tag rev">REV</span>
       <div class="row-main tap" data-act="rider" data-rider="${rev.riderId}"><div class="row-title"><span class="t">${esc(L.riderName(state, rev.riderId))}</span></div><div class="chain">Reverse Pick — scores more the further back they finish</div></div>
@@ -614,7 +608,6 @@ function teamCard(teamId, opts) {
       <div class="row-sub${opts.inSheet ? " wrap" : ""}" ${opts.inSheet ? 'style="font-size:14px"' : ""}>${own ? "Your team" : mine ? "You run this team" : managers.length ? `Run by ${esc(managers.join(" & "))}` : "&nbsp;"}</div></div></div>
       ${row && scored.length ? `<div class="row-end"><div class="num">${row.total}</div><div class="delta">${ordinal(row.rank)} place</div></div>` : ""}</div>
     ${slotHtml || `<div class="muted small">No riders yet — they'll show up here after the draft.</div>`}${revHtml}
-    ${outs.map(o => `<div class="warn-row">🤕 <div class="grow">${esc(L.riderName(state, o.riderId))} missed ${esc(L.roundName(state, o.round))}. Add a standby so this slot still scores.</div><button class="btn sm red" data-act="standby" data-team="${teamId}" data-rider="${o.riderId}">Fix</button></div>`).join("")}
     ${opts.compact ? `<div class="hero-row" style="margin-top:10px"><button class="btn sm" data-act="team" data-team="${teamId}">Round by round →</button></div>` : ""}
     ${slots.length ? `<div class="tiny muted" style="margin-top:10px">Tap a rider to see their races and who else has them.</div>` : ""}</div>`;
 }
@@ -625,11 +618,9 @@ function renderDraft() {
   const ds = ph.draft;
   const out = [`<div class="page-title">Draft</div>`];
   if (ph.phase === "setup" || ph.phase === "signup" || (!ds.open && !ds.started && !ds.complete)) {
-    const opens = ph.draftOpensAt;
-    out.push(`<div class="hero"><div class="eyebrow">${opens ? "Draft opens" : "Draft"}</div>
-      <div class="hero-title">${opens ? esc(fmtWhen(opens)) : "Date coming soon"}</div>
-      <div class="hero-sub">The order is drawn at random the moment it opens and everyone gets a notification. You'll get another buzz when it's your pick.</div>
-      ${opens && opens > Date.now() ? cdBoxes(opens) : ""}</div>`);
+    out.push(`<div class="hero"><div class="eyebrow">Draft</div>
+      <div class="hero-title">Starts soon</div>
+      <div class="hero-sub">Jaren starts the draft before the first race. The order is drawn at random and everyone gets a notification — then another when it's your pick.</div></div>`);
     out.push(rulesCard());
     out.push(poolCard());
     return out.join("");
@@ -644,7 +635,7 @@ function renderDraft() {
     out.push(ui.draftView === "board" ? boardCard(ds) : pickList(ds, mine));
     return out.join("");
   }
-  if (ds.complete) out.push(`<div class="hero good"><div class="eyebrow">✅ Draft complete</div><div class="hero-title">Every pick is in</div><div class="hero-sub">Standbys can be added any time from the Teams tab if a rider gets hurt.</div></div>`);
+  if (ds.complete) out.push(`<div class="hero good"><div class="eyebrow">✅ Draft complete</div><div class="hero-title">Every pick is in</div><div class="hero-sub">Your roster is on the My team tab, and any other team is a tap away in the standings. If one of your riders gets hurt, you'll get a notification that takes you straight to picking a sub.</div></div>`);
   out.push(boardCard(ds));
   return out.join("");
 }
@@ -721,18 +712,20 @@ function poolCard() {
 }
 
 // ═══ TEAMS ══════════════════════════════════════════════════════════════════
-function renderTeams() {
-  if (!state.teams.length) return `<div class="page-title">Teams</div><div class="card empty">No teams yet.</div>`;
+// ═══ MY TEAM ════════════════════════════════════════════════════════════════
+// Roster management for the teams you run (yours + any kids'). Everyone
+// else's teams are a tap away in the standings.
+function renderMyTeam() {
   const mine = myTeams();
-  if (!ui.team || !teamById(ui.team)) ui.team = mine[0] || state.teams[0].id;
-  const ordered = [...state.teams.filter(t => mine.includes(t.id)), ...state.teams.filter(t => !mine.includes(t.id))];
-  const out = [`<div class="page-title">Teams</div>`];
-  out.push(`<div class="team-tabs">${ordered.map(t => `<button class="chip ${t.id === ui.team ? "accent" : ""}" data-act="pickteam" data-team="${t.id}">${avatar(t.id, null, "sm")} ${esc(t.name)}</button>`).join("")}</div>`);
+  const out = [`<div class="page-title">${mine.length > 1 ? "My teams" : "My team"}</div>`];
+  if (!mine.length) return out.concat(`<div class="card empty">You don't run a team. Add a kid's team from your account (tap your picture, top right).</div>`).join("");
+  if (!mine.includes(ui.team)) ui.team = mine[0];
+  if (mine.length > 1) out.push(`<div class="team-tabs">${mine.map(id => `<button class="chip ${id === ui.team ? "accent" : ""}" data-act="myteam" data-team="${id}">${avatar(id, null, "sm")} ${esc(L.teamName(state, id))}${riderOutTodos().some(t => t.teamId === id) ? " 🤕" : ""}</button>`).join("")}</div>`);
+  const outs = riderOutTodos().filter(t => t.teamId === ui.team);
+  if (outs.length) out.push(subAlertCard(outs));
   out.push(teamCard(ui.team));
+  if (state.draftPicks.length) out.push(`<div class="card"><div class="card-title" style="margin-bottom:6px">How subs work</div><div class="row-sub wrap" style="font-size:14px">If one of your riders misses a race, you'll get a notification. Tap it, pick a sub, done. The sub scores ${L.settings(state).standbyPercent}% of their points whenever your rider misses — your rider stays on your team. Once a sub has scored they're locked in 🔒, but you can always add a sub for your sub.</div></div>`);
   out.push(teamRoundsCard(ui.team));
-  if (mine.includes(ui.team) && state.draftPicks.length) {
-    out.push(`<div class="card"><div class="card-title" style="margin-bottom:6px">Standbys</div><div class="row-sub wrap">If a rider gets hurt or misses a main event, add a standby. The standby only scores when the rider above them didn't race, at ${L.settings(state).standbyPercent}% points. You can only use undrafted riders or riders drafted after that pick.</div></div>`);
-  }
   return out.join("");
 }
 function teamRoundsCard(teamId) {
@@ -823,10 +816,10 @@ function renderLeague() {
   out.push(rulesCard());
   out.push(`<div class="card"><div class="card-head"><div class="card-title">Runs itself</div></div><div class="kv">
     <dt>📅</dt><dd>Supercross, Pro Motocross and the SMX Playoffs are three separate seasons, each with its own draft and champion. Each one sets itself up from the official schedule — rounds, rider pool and draft date.</dd>
-    <dt>🎲</dt><dd>The draft opens ${s.draftLeadDays} days before round 1 at 6 PM Pacific with a random order.</dd>
+    <dt>🎲</dt><dd>Jaren starts the draft before round 1; the order is drawn at random.</dd>
     <dt>🔴</dt><dd>Open the app during the main event (or motos) to watch live points.</dd>
     <dt>🏁</dt><dd>Official results are scored automatically once they're posted, usually within a couple of hours of the race.</dd>
-    <dt>➕</dt><dd>New people can join until the draft opens; joining reopens after the season's last race.</dd></div></div>`);
+    <dt>➕</dt><dd>New people can join until the draft starts; joining reopens after the season's last race.</dd></div></div>`);
   const sched = L.schedule(state);
   if (sched.length) {
     const scored = new Set(L.scoredRounds(state).map(r => Number(r.round)));
@@ -866,15 +859,14 @@ function renderAdmin() {
   out.push(`<details class="admin" data-key="auto"><summary>🤖 Automation</summary><div class="body">
     <dl class="kv"><dt>League bot</dt><dd>${es && es.status ? `Last run ${esc(timeAgo(es.status.at))}${es.status.engine && es.status.engine.error ? ` · ⚠️ ${esc(es.status.engine.error)}` : " · OK"}` : "Checking…"}</dd>
     <dt>Season</dt><dd>${esc(L.seasonTitle(state) || "not set up")} (${esc(ph.phase)})</dd>
-    <dt>Draft opens</dt><dd>${esc(fmtWhen(ph.draftOpensAt) || "—")}</dd>
+    <dt>First race</dt><dd>${esc(fmtWhen(ph.firstRaceAt) || "—")}</dd>
     <dt>Next results check</dt><dd>${esc(nextResultsText())}</dd></dl>
     <div class="hero-row"><button class="btn sm primary" data-act="runbot">Run the league bot now</button></div>
     <div class="row-sub wrap" style="margin-top:8px">It runs after every save in the app, once an hour, and every 10 minutes while a race's results are due. If results still aren't posted 12 hours after a race, you (only you) get a notification. "Run now" retries straight away.</div></div></details>`);
 
   out.push(`<details class="admin" data-key="draft"><summary>🎲 Draft</summary><div class="body">
-    <div class="field"><label>Draft opens (your time)</label><div class="inline"><input class="input grow" type="datetime-local" id="adOpens" value="${ph.draftOpensAt ? toLocalInput(ph.draftOpensAt) : ""}"><button class="btn sm" data-act="setopens">Save</button>${state.meta.draftOpensAtManual ? `<button class="btn sm" data-act="clearopens">Auto</button>` : ""}</div></div>
     <div class="hero-row">
-      ${!ds.open && !ds.started && !ds.complete ? `<button class="btn sm green" data-act="opennow">Open the draft now</button>` : ""}
+      ${!ds.open && !ds.started && !ds.complete ? `<button class="btn green" data-act="opennow">🎲 Start the draft</button>` : ""}
       ${ds.open && !ds.started ? `<button class="btn sm" data-act="reshuffle">Redraw order</button>` : ""}
       ${ds.started ? `<button class="btn sm" data-act="undopick">Undo last pick</button>` : ""}
       <button class="btn sm red" data-act="resetdraft">Reset draft…</button></div>
@@ -907,7 +899,7 @@ function renderAdmin() {
     <div class="grid-inputs" style="grid-template-columns:repeat(auto-fill,minmax(100px,1fr))">
       <label>Wildcard +<input type="number" id="adWcB" value="${s.wildcardBonus}"></label><label>Wildcard from P<input type="number" id="adWcMin" value="${s.wildcardMin}"></label><label>to P<input type="number" id="adWcMax" value="${s.wildcardMax}"></label>
       <label>Holeshot +<input type="number" id="adHsB" value="${s.holeshotBonus}"></label><label>Standby %<input type="number" id="adSb" value="${s.standbyPercent}"></label>
-      <label>Draft lead (days)<input type="number" id="adLead" value="${s.draftLeadDays}"></label></div>
+      <label>Remind me to start the draft (days before round 1)<input type="number" id="adLead" value="${s.draftLeadDays}"></label></div>
     <div class="hero-row"><button class="btn sm primary" data-act="savesettings">Save & rescore</button></div></div></details>`);
 
   out.push(`<details class="admin" data-key="accounts"><summary>🔑 Accounts</summary><div class="body">
@@ -929,6 +921,9 @@ function needsYouCard(ph, ds, es) {
     L.schedule(state).filter(r => !scored.has(Number(r.round)) && now - Number(r.startsAt) > 12 * 3600000).forEach(r => {
       items.push({ icon: "🏁", text: `<b>${esc(r.name)}</b> results haven't posted on the official site.`, btn: "Enter results", act: `data-act="adfocus" data-key="results" data-round="${r.round}"` });
     });
+  }
+  if (ph.phase === "signup" && ph.firstRaceAt && ph.firstRaceAt - now < (Number(L.settings(state).draftLeadDays) || 6) * 86400000) {
+    items.push({ icon: "🎲", text: `<b>${esc(L.schedule(state)[0].name)}</b> is ${esc(fmtWhen(ph.firstRaceAt))} — time to start the draft (${state.teams.length} teams in).`, btn: "Start the draft", act: `data-act="opennow"` });
   }
   if (ds.open && ds.next && ph.turnSince && now - ph.turnSince > 12 * 3600000) {
     items.push({ icon: "⏳", text: `<b>${esc(L.teamName(state, ds.next.teamId))}</b> has been up for ${esc(timeAgo(ph.turnSince).replace(/ ago$/, ""))}.`, btn: "Pick for them", act: `data-act="adfocus" data-key="draft"` });
@@ -998,12 +993,11 @@ const ACTIONS = {
     try { await navigator.clipboard.writeText(url); showToast("Link copied — send it to whoever's joining.", "success"); } catch (e) { prompt("Copy this link:", url); }
   },
   feed: () => showSheet("League activity", `<div class="card flush" style="border:0;background:none">${(state.feed || []).slice().sort((a, b) => b.at - a.at).map(feedItem).join("")}</div>`),
-  team: el => showTeamSheet(Number(el.dataset.team)),
+  team: el => { const id = Number(el.dataset.team); if (myTeams().includes(id) && !el.closest(".sheet")) { ui.team = id; goTab("team"); } else showTeamSheet(id); },
+  myteam: el => { ui.team = Number(el.dataset.team); renderAll(true); },
   lastrace: el => { ui.round = Number(el.dataset.round); goTab("results"); },
   rider: el => showRiderSheet(Number(el.dataset.rider)),
   sheetback: () => sheetBack(),
-  teampage: el => { ui.team = Number(el.dataset.team); closeSheet("sheet"); goTab("teams"); },
-  pickteam: el => { ui.team = Number(el.dataset.team); renderAll(true); },
   round: el => { ui.round = Number(el.dataset.round); renderAll(true); },
   dfilter: el => { ui.draftFilter = el.dataset.f; renderAll(true); },
   dview: el => { ui.draftView = el.dataset.v; renderAll(true); },
@@ -1012,7 +1006,11 @@ const ACTIONS = {
   history: el => showHistory(Number(el.dataset.i)),
   pick: el => makePick(Number(el.dataset.rider)),
   standby: el => openStandbySheet(Number(el.dataset.team), Number(el.dataset.rider)),
-  sbpick: el => addStandbyFor(Number(el.dataset.team), Number(el.dataset.out), Number(el.dataset.rider)),
+  sbpick: el => {
+    const team = Number(el.dataset.team), out = Number(el.dataset.out), rep = Number(el.dataset.rider);
+    customConfirm(`${L.riderName(state, rep)} fills in whenever ${L.riderName(state, out)} misses a race. Once he scores, he’s locked in.`, () => addStandbyFor(team, out, rep),
+      { title: `Use ${L.riderName(state, rep)}?`, okText: "Yes, use him" });
+  },
   unsub: (el, e) => { e.preventDefault(); removeStandbyFor(Number(el.dataset.team), Number(el.dataset.rider)); },
   // Admin
   adfocus: el => {
@@ -1035,20 +1033,13 @@ const ACTIONS = {
     const r = await workerCall("/run", { rebuildPool: true }).catch(() => null);
     showToast(r && r.ok ? "Rider pool rebuilt." : "Couldn't reach the league bot.", r && r.ok ? "success" : "error");
   }, { title: "Rebuild rider pool", okText: "Rebuild" }),
-  setopens: () => {
-    const v = document.getElementById("adOpens").value;
-    const ms = v ? new Date(v).getTime() : 0;
-    if (!ms) return showToast("Pick a date and time.", "error");
-    commit("draft-time", cur => { cur.meta.draftOpensAtManual = ms; pushFeed(cur, "📅", `The draft now opens ${fmtWhen(ms)}.`); }).then(r => r.ok && showToast("Draft time saved.", "success"));
-  },
-  clearopens: () => commit("draft-time", cur => { delete cur.meta.draftOpensAtManual; }),
-  opennow: () => customConfirm("Open the draft right now? The order is drawn at random and everyone gets notified.", () =>
+  opennow: () => customConfirm(`Start the draft now with ${state.teams.length} teams? The order is drawn at random, everyone gets notified, and joining closes.`, () =>
     commit("open-draft", cur => {
       const ds = L.draftStatus(cur);
       if (ds.open || ds.started) fail("The draft is already open.");
       L.openDraft(cur, Date.now());
       pushFeed(cur, "📣", `The draft is open! Order: ${cur.draftOrder.map(id => L.teamName(cur, id)).join(", ")}.`);
-    }).then(r => r.ok && showToast("Draft opened! 🏁", "success")), { title: "Open the draft", okText: "Open it" }),
+    }).then(r => r.ok && showToast("Draft opened! 🏁", "success")), { title: "Start the draft", okText: "Start it" }),
   reshuffle: () => commit("reshuffle", cur => {
     if (cur.draftPicks.length) fail("Picks have been made already.");
     cur.draftOrder = L.shuffle(cur.teams.map(t => t.id));
@@ -1168,7 +1159,6 @@ const ACTIONS = {
     commit("settings", cur => {
       cur.settings = Object.assign({}, cur.settings, next);
       L.recalcAll(cur);
-      if (!cur.meta.draftOpenedAt && cur.season && cur.season.key) cur.meta.draftOpensAt = L.autoDraftOpensAt(cur);
     }).then(r => r.ok && showToast("Saved — all rounds rescored.", "success"));
   },
   resetpin: el => {
@@ -1255,14 +1245,40 @@ function makePick(riderId, asAdmin) {
 }
 
 // ─── Standbys ───────────────────────────────────────────────────────────────
+// A rider's form in one short line: last race, season average, races run.
+function riderStatsLine(r) {
+  const scored = L.scoredRounds(state);
+  if (!scored.length) return r.rank ? `Ranked #${r.rank} from last season` : "";
+  const fin = scored.map(rr => Number((rr.positions || {})[r.id] || 0));
+  const raced = fin.filter(Boolean);
+  const lastF = fin[fin.length - 1];
+  const avg = raced.length ? (raced.reduce((x, y) => x + y, 0) / raced.length).toFixed(1) : "";
+  return [lastF ? `Last race P${lastF}` : "Missed last race", avg ? `Avg P${avg}` : "", `Raced ${raced.length} of ${scored.length}`, raced.length ? `Best P${Math.min(...raced)}` : ""].filter(Boolean).join(" · ");
+}
+// The "pick a sub" screen — built to be one obvious tap: the best choice on
+// top, everyone else underneath. Riders who actually raced last time first
+// (they're healthy), then by ranking.
 function openStandbySheet(teamId, outRiderId) {
-  const pool = L.rankedRiders(state).filter(r => L.standbyPool(state, teamId, outRiderId).some(p => p.id === r.id));
-  showSheet(`Standby for ${esc(L.riderName(state, outRiderId))}`,
-    `<div class="row-sub wrap" style="margin-bottom:10px">Scores ${L.settings(state).standbyPercent}% of the points in any race ${esc(L.riderName(state, outRiderId))} misses. Only undrafted riders or riders drafted after this pick can be used.</div>
-     <input class="search" id="sbSearch" placeholder="Search riders" autocomplete="off" style="margin-bottom:6px">
-     <div id="sbList">${pool.map(r => `<div class="row tap" data-act="sbpick" data-team="${teamId}" data-out="${outRiderId}" data-rider="${r.id}" data-name="${esc(L.normName(r.name))}"><span class="rank">${r.rank || "–"}</span><div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span></div><div class="row-sub">${esc(availText(r.id) || "Undrafted")}</div></div><span class="btn sm">Use</span></div>`).join("") || `<div class="empty small">No eligible riders.</div>`}</div>`);
+  const last = L.scoredRounds(state).slice(-1)[0];
+  const lastPos = id => last ? Number((last.positions || {})[id] || 0) : 0;
+  const pool = L.rankedRiders(state).filter(r => L.standbyPool(state, teamId, outRiderId).some(p => p.id === r.id))
+    .sort((a, b) => (lastPos(a.id) || 99) - (lastPos(b.id) || 99) || (a.rank || 999) - (b.rank || 999));
+  const own = myAccount() && Number(myAccount().teamId) === teamId;
+  const outName = L.riderName(state, outRiderId);
+  const pct = L.settings(state).standbyPercent;
+  const why = r => riderStatsLine(r);
+  const best = pool[0];
+  const row = r => `<div class="row tap" data-act="sbpick" data-team="${teamId}" data-out="${outRiderId}" data-rider="${r.id}" data-name="${esc(L.normName(r.name))}"><div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span></div><div class="row-sub wrap">${esc(why(r))}</div></div><span class="btn sm">Use</span></div>`;
+  showSheet(`Pick a sub`, `
+    <div class="sub-explain"><b>${esc(outName)}</b> missed ${last ? esc(L.roundName(state, last.round)) : "the last race"}. Choose a rider to fill in for ${own ? "you" : esc(L.teamName(state, teamId))}.
+      <div class="row-sub wrap" style="margin-top:6px">Your sub scores ${pct}% of their points in any race ${esc(shortName(outName))} misses. ${esc(shortName(outName))} stays on your team.</div></div>
+    ${best ? `<div class="sub-best"><div class="sub-best-k">⭐ Best choice</div><div class="sub-best-name">${esc(best.name)}</div><div class="row-sub wrap">${esc(why(best))}</div>
+      <button class="btn primary sub-go" data-act="sbpick" data-team="${teamId}" data-out="${outRiderId}" data-rider="${best.id}">Use ${esc(best.name)}</button></div>
+      ${pool.length > 1 ? `<div class="sheet-label">Or pick someone else</div>
+      <input class="search" id="sbSearch" placeholder="Search riders" autocomplete="off" style="margin-bottom:6px">
+      <div id="sbList">${pool.slice(1).map(row).join("")}</div>` : ""}` : `<div class="empty small">No riders are available to sub in.</div>`}`);
   const s = document.getElementById("sbSearch");
-  s.oninput = () => { const q = L.normName(s.value); document.querySelectorAll("#sbList [data-name]").forEach(r => { r.style.display = !q || r.dataset.name.includes(q) ? "" : "none"; }); };
+  if (s) s.oninput = () => { const q = L.normName(s.value); document.querySelectorAll("#sbList [data-name]").forEach(r => { r.style.display = !q || r.dataset.name.includes(q) ? "" : "none"; }); };
 }
 function addStandbyFor(teamId, outId, repId) {
   sheetDone();
@@ -1271,11 +1287,11 @@ function addStandbyFor(teamId, outId, repId) {
     if (e) fail(e);
     L.recalcAll(cur);
     pushFeed(cur, "🤕", `${L.teamName(cur, teamId)}: ${L.riderName(cur, repId)} is standing by for ${L.riderName(cur, outId)}.`);
-  }).then(r => r.ok && showToast("Standby added.", "success"));
+  }).then(r => r.ok && showToast(`Done ✅ ${shortName(L.riderName(state, repId))} fills in for ${shortName(L.riderName(state, outId))}.`, "success"));
 }
 function removeStandbyFor(teamId, repId) {
   customConfirm(`Remove ${L.riderName(state, repId)} as a standby?`, () =>
-    commit("standby-remove", cur => { L.removeStandby(cur, teamId, repId); L.recalcAll(cur); }).then(r => r.ok && showToast("Standby removed.", "success")),
+    commit("standby-remove", cur => { const e = L.removeStandby(cur, teamId, repId); if (e) fail(e); L.recalcAll(cur); }).then(r => r.ok && showToast("Standby removed.", "success")),
     { title: "Remove standby", okText: "Remove" });
 }
 
@@ -1830,7 +1846,7 @@ function joinBlock(){
   if(ph.joinOpen){
     return `<button class="gate-team-btn wide join" data-gate="join">
       <span class="gt-name">➕ I'm new — add me to the league</span>
-      <span class="gt-meta">Not on the list? Join any time before the draft${ph.draftOpensAt ? ` (opens ${escHtml(fmtWhen(ph.draftOpensAt))})` : ""}.</span></button>`;
+      <span class="gt-meta">Not on the list? Join any time before the draft starts.</span></button>`;
   }
   return `<div class="gate-note warn">🔒 New players can't join right now — the ${escHtml(L.seasonTitle(state))} ${ph.phase === "draft" ? "draft is underway" : "season is underway"}. Joining reopens after the last race. Ask ${escHtml(adminName())} if you need in.</div>`;
 }
@@ -2464,8 +2480,8 @@ function renderTodoSheet(){
     btn.onclick = () => {
       const t = todos[Number(btn.dataset.todo)];
       closeSheet("todoSheet");
-      if(t.kind === "draft-turn") goTab("draft");
-      else if(t.kind === "rider-out"){ ui.team = t.teamId; goTab("teams"); setTimeout(() => openStandbySheet(t.teamId, t.riderId), 150); }
+      if(t.kind === "draft-turn") routeTo({ go: "pick", team: t.teamId });
+      else if(t.kind === "rider-out") routeTo({ go: "sub", team: t.teamId, rider: t.riderId });
     };
   });
 }
@@ -2576,15 +2592,50 @@ function handleDeepLink(href){
   if(!appReady){ pendingDeepLink = href; return; }
   let url;
   try { url = new URL(href, location.href); } catch(e){ return; }
-  const go = url.searchParams.get("go");
-  const map = { standings: "home", home: "home", draft: "draft", swap: "teams", teams: "teams", results: "results", league: "league", settings: "admin", admin: "admin" };
-  if(url.searchParams.get("team")) ui.team = Number(url.searchParams.get("team"));
-  if(url.searchParams.get("round")){
-    ui.round = Number(url.searchParams.get("round"));
-    if(go === "admin"){ ui.adminRound = ui.round; ui.openDetails.add("results"); }
-  }
-  if(map[go]) goTab(map[go]);
+  const q = k => url.searchParams.get(k);
   try { history.replaceState({ tab }, "", location.pathname); } catch(e){}
+  routeTo({ go: q("go"), team: Number(q("team")) || 0, rider: Number(q("rider")) || 0, round: Number(q("round")) || 0 });
+}
+// Every notification lands exactly where the job is:
+//   pick → Draft, on the rider list (or the board if it's no longer your turn)
+//   sub  → the "pick a sub" screen for that rider (old "swap" links too)
+//   results / admin (+round) → that round; team → that team's card
+function routeTo(r, tries){
+  const go = r.go || "home";
+  // Opened from a notification before the league has loaded? Wait for it (up to ~6s).
+  if((go === "sub" || go === "swap" || go === "pick") && !synced && (tries || 0) < 30){ setTimeout(() => routeTo(r, (tries || 0) + 1), 200); return; }
+  if(document.querySelector(".sheet.show")) document.querySelectorAll(".sheet.show").forEach(sh => closeSheet(sh.id));
+  const after = fn => setTimeout(fn, 120);
+  if(go === "pick" || go === "draft"){
+    ui.draftQuery = ""; ui.draftFilter = "avail";
+    ui.draftView = go === "pick" && onClockMine() ? "riders" : (go === "pick" ? "board" : ui.draftView);
+    goTab("draft");
+    if(go === "pick" && !onClockMine() && L.draftStatus(state).open) after(() => showToast("Someone already picked — here's the board.", ""));
+    return;
+  }
+  if(go === "sub" || go === "swap"){
+    if(r.team) ui.team = r.team;
+    goTab("team");
+    const outs = riderOutTodos().filter(t => !r.team || t.teamId === r.team);
+    const t = outs.find(x => !r.rider || x.riderId === r.rider || x.originalRiderId === r.rider) || outs[0];
+    after(() => {
+      if(t) openStandbySheet(t.teamId, t.riderId);
+      else { showToast("All set — that's already been covered ✅", "success"); if(r.team) showTeamSheet(r.team); }
+    });
+    return;
+  }
+  if(go === "results" || go === "standings" && r.round){ if(r.round) ui.round = r.round; goTab("results"); return; }
+  if(go === "admin" || go === "settings"){
+    if(r.round){ ui.adminRound = r.round; ui.openDetails.add("results"); }
+    goTab("admin");
+    return;
+  }
+  if(go === "team" || go === "teams"){
+    if(r.team && !myTeams().includes(r.team)){ goTab("home"); after(() => showTeamSheet(r.team)); return; }
+    if(r.team) ui.team = r.team;
+    goTab("team"); return;
+  }
+  goTab({ league: "league", home: "home", standings: "home" }[go] || "home");
 }
 
 // ─── Boot ───────────────────────────────────────────────────────────────────
@@ -2638,10 +2689,6 @@ setInterval(() => {
   const ph = phaseNow();
   const key = `${ph.phase}|${(L.nextRound(state) || {}).round}|${!!liveNow()}|${ph.draft && ph.draft.made}`;
   if (key !== lastPhaseKey) { lastPhaseKey = key; scheduleRender(); }
-  // Draft time reached with the app open → wake the league bot now rather
-  // than at the top of the next hour.
-  if (ph.phase === "signup" && ph.draftOpensAt && Date.now() >= ph.draftOpensAt && !draftKicked) { draftKicked = true; kickPushWorker(); }
 }, 1000);
-let draftKicked = false;
 setInterval(() => { if (!document.hidden && !isEditing()) scheduleRender(); }, 60000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { livePollAt = 0; pollLive(); } });
