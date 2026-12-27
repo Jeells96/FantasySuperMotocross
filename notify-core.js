@@ -1,0 +1,328 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   Fantasy SMX — shared alert logic
+   ---------------------------------------------------------------------------
+   Pure functions over the league state. Loaded by the app (to show the to-do
+   list and the bell badge) AND by the Cloudflare push worker (to decide which
+   notifications to send), so both always agree on what needs doing.
+   No DOM, no network — just state in, alerts out.
+   ═══════════════════════════════════════════════════════════════════════════ */
+(function (root) {
+  "use strict";
+
+  const HOUR = 3600000;
+  // The league has exactly one admin: whoever signs in as the Jaren team.
+  const ADMIN_TEAM_ID = 1;
+  function isAdminAccount(acct) { return !!acct && Number(acct.teamId) === ADMIN_TEAM_ID; }
+  const DAY = 24 * HOUR;
+
+  // ─── Accounts ─────────────────────────────────────────────────────────────
+  function accountsList(state) {
+    const a = state && state.accounts;
+    if (!a || typeof a !== "object") return [];
+    return Object.values(a).filter(x => x && x.id && !x.deleted);
+  }
+  function accountById(state, id) {
+    return accountsList(state).find(a => a.id === id) || null;
+  }
+  // Teams an account looks after: their own team plus any kids they manage.
+  function teamsForAccount(acct) {
+    if (!acct) return [];
+    const ids = [];
+    if (acct.teamId != null && acct.teamId !== "") ids.push(Number(acct.teamId));
+    (acct.kidTeamIds || []).forEach(t => { if (t != null && !ids.includes(Number(t))) ids.push(Number(t)); });
+    return ids;
+  }
+  function ownerOfTeam(state, teamId) {
+    return accountsList(state).find(a => Number(a.teamId) === Number(teamId)) || null;
+  }
+  function managersOfTeam(state, teamId) {
+    return accountsList(state).filter(a => teamsForAccount(a).includes(Number(teamId)));
+  }
+  function isKidTeamFor(acct, teamId) {
+    return !!acct && Number(acct.teamId) !== Number(teamId) && (acct.kidTeamIds || []).map(Number).includes(Number(teamId));
+  }
+
+  // ─── Lookups ──────────────────────────────────────────────────────────────
+  function team(state, id) { return (state.teams || []).find(t => t.id === Number(id)) || null; }
+  function teamName(state, id) { const t = team(state, id); return t ? t.name : `Team ${id}`; }
+  function riderName(state, id) {
+    const r = (state.riders || []).find(x => x.id === Number(id));
+    return r ? r.name : "a rider";
+  }
+  function shortRoundName(state, n) {
+    const names = (state.autoResults && state.autoResults.roundNames) || {};
+    const nm = names[n] || names[String(n)];
+    if (!nm) return `Round ${n}`;
+    return String(nm).split(/\s+[-–—]\s+/)[0].replace(/\s+(National|Supercross|SX|MX)$/i, "").trim() || `Round ${n}`;
+  }
+  function seasonKey(state) {
+    return (state.autoResults && state.autoResults.seasonKey) || `${(state.meta && state.meta.season) || ""}`;
+  }
+
+  // ─── Draft ────────────────────────────────────────────────────────────────
+  // Mirrors the Draft Board: R1 in order, R2 snakes back, R3 (Reverse Pick)
+  // stays reversed so the original last pick goes first again.
+  function draftStatus(state) {
+    const order = (state.draftOrder || []).map(Number).filter(id => team(state, id));
+    const n = order.length;
+    const picks = state.draftPicks || [];
+    const full = [...order, ...order.slice().reverse(), ...order.slice().reverse()];
+    let next = null;
+    for (let i = 0; i < full.length; i++) {
+      const round = Math.floor(i / Math.max(1, n)) + 1;
+      const teamId = full[i];
+      if (!picks.some(p => Number(p.teamId) === teamId && Number(p.round) === round)) {
+        next = { index: i, round, pickInRound: (i % n) + 1, teamId };
+        break;
+      }
+    }
+    const meta = state.meta || {};
+    const made = picks.length;
+    // Once races are being scored the draft is over, even if a slot was never
+    // filled (e.g. a season drafted before the Reverse Pick round existed).
+    const seasonUnderway = scoredRounds(state).length > 0;
+    return {
+      teams: n,
+      total: full.length,
+      made,
+      complete: n > 0 && !next,
+      started: made > 0,
+      // A draft counts as "live" once the commissioner opens it, or as soon as
+      // the first pick lands. Before that nobody gets nagged about pick 1.
+      open: n > 0 && !!next && !seasonUnderway && (made > 0 || !!meta.draftOpenedAt),
+      openedAt: meta.draftOpenedAt || 0,
+      seasonUnderway,
+      next
+    };
+  }
+  function pickLabel(ds) {
+    if (!ds.next) return "";
+    return ds.next.round === 3 ? `Reverse Pick 3.${ds.next.pickInRound}` : `Pick ${ds.next.round}.${ds.next.pickInRound}`;
+  }
+
+  // ─── Standby chains (same rules as the Rider Swap page) ───────────────────
+  function standbyChain(state, teamId, draftedRiderId) {
+    const chain = [Number(draftedRiderId)];
+    const reps = (state.replacements || []).filter(r => Number(r.teamId) === Number(teamId) && r.active !== false);
+    const seen = new Set(chain);
+    let cur = Number(draftedRiderId);
+    for (;;) {
+      const nx = reps.find(r => Number(r.originalRiderId) === cur);
+      if (!nx || seen.has(Number(nx.replacementRiderId))) break;
+      cur = Number(nx.replacementRiderId);
+      chain.push(cur);
+      seen.add(cur);
+    }
+    return chain;
+  }
+  function teamSlots(state, teamId) {
+    return (state.draftPicks || [])
+      .filter(p => Number(p.teamId) === Number(teamId) && Number(p.round) <= 2)
+      .sort((a, b) => a.round - b.round)
+      .slice(0, 2)
+      .map(p => ({ riderId: Number(p.riderId), chain: standbyChain(state, teamId, p.riderId) }));
+  }
+
+  // ─── Results ──────────────────────────────────────────────────────────────
+  function scoredRounds(state) {
+    const rr = state.roundResults || {};
+    return Object.keys(rr)
+      .map(k => rr[k])
+      .filter(r => r && r.submitted && r.positions && Object.keys(r.positions).length)
+      .sort((a, b) => Number(a.round) - Number(b.round));
+  }
+  function latestScoredRound(state) {
+    const all = scoredRounds(state);
+    return all.length ? all[all.length - 1] : null;
+  }
+  function standingsTable(state) {
+    const totals = {};
+    (state.teams || []).forEach(t => { totals[t.id] = 0; });
+    scoredRounds(state).forEach(r => {
+      Object.keys(r.teamPoints || {}).forEach(tid => { totals[tid] = (totals[tid] || 0) + Number(r.teamPoints[tid] || 0); });
+    });
+    const rows = (state.teams || []).map(t => ({ teamId: t.id, name: t.name, total: totals[t.id] || 0 }))
+      .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
+    rows.forEach((r, i) => { r.rank = i + 1; });
+    return rows;
+  }
+  function ordinal(n) {
+    const s = ["th", "st", "nd", "rd"], v = n % 100;
+    return n + (s[(v - 20) % 10] || s[v] || s[0]);
+  }
+
+  // ─── To-dos ───────────────────────────────────────────────────────────────
+  // Things a team actually has to DO. Each has a stable key so the worker can
+  // notify once and the app can show it until it's done.
+  function todosForTeam(state, teamId) {
+    teamId = Number(teamId);
+    const out = [];
+    const ds = draftStatus(state);
+    if (ds.open && ds.next && ds.next.teamId === teamId) {
+      out.push({
+        kind: "draft-turn",
+        teamId,
+        key: `turn:${seasonKey(state)}:${ds.openedAt || "d"}:${ds.next.index}`,
+        label: pickLabel(ds),
+        round: ds.next.round,
+        go: "draft"
+      });
+    }
+    // Riders who weren't in the latest main event, with nobody behind them in
+    // the standby chain who was. One more no-show and the slot scores zero.
+    const last = latestScoredRound(state);
+    const totalRounds = Number((state.meta && state.meta.totalRounds) || 0);
+    const seasonOver = totalRounds && last && Number(last.round) >= totalRounds;
+    // Rounds scored before alerts existed carry no timestamp — treat as history.
+    const stale = last && (!last.submittedAt || Date.now() - Number(last.submittedAt) > 30 * DAY);
+    if (last && !ds.open && !seasonOver && !stale) {
+      const raced = last.positions || {};
+      teamSlots(state, teamId).forEach(slot => {
+        if (slot.chain.some(rid => raced[rid])) return;
+        const outId = slot.chain[slot.chain.length - 1];
+        out.push({
+          kind: "rider-out",
+          teamId,
+          riderId: outId,
+          originalRiderId: slot.riderId,
+          round: Number(last.round),
+          key: `out:${seasonKey(state)}:${last.round}:${teamId}:${slot.riderId}:${slot.chain.length}`,
+          go: "swap"
+        });
+      });
+    }
+    return out;
+  }
+  function todosForAccount(state, accountId) {
+    const acct = accountById(state, accountId);
+    if (!acct) return [];
+    const list = [];
+    teamsForAccount(acct).forEach(tid => {
+      todosForTeam(state, tid).forEach(t => list.push(Object.assign({ kid: isKidTeamFor(acct, tid), teamName: teamName(state, tid) }, t)));
+    });
+    if (isAdminAccount(acct) && state.autoResults && state.autoResults.pendingSeason) {
+      list.push({ kind: "season", key: `season:${state.autoResults.pendingSeason}`, season: state.autoResults.pendingSeason, go: "settings" });
+    }
+    return list;
+  }
+  function describeTodo(state, t) {
+    const who = t.kid ? t.teamName : "You";
+    const whose = t.kid ? `${t.teamName}'s` : "Your";
+    if (t.kind === "draft-turn") {
+      return {
+        title: t.kid ? `🏍️ ${t.teamName} is on the clock` : "🏍️ You're on the clock!",
+        body: `${t.label} — ${t.round === 3 ? "make the Reverse Pick from the drafted riders" : "make your pick"}${t.kid ? ` for ${t.teamName}` : ""}.`,
+        action: "Make pick"
+      };
+    }
+    if (t.kind === "rider-out") {
+      return {
+        title: `🚑 ${riderName(state, t.riderId)} missed ${shortRoundName(state, t.round)}`,
+        body: `${whose} rider wasn't in the main event (hurt or didn't qualify) and has no standby who was. Add a standby so ${who === "You" ? "you don't" : `${t.teamName} doesn't`} score zero.`,
+        action: "Add standby"
+      };
+    }
+    if (t.kind === "season") {
+      const [yr, s] = String(t.season).split("-");
+      return {
+        title: `🆕 ${yr} ${s === "mx" ? "Pro Motocross" : "Supercross"} is here`,
+        body: "Archive last season and reset for the new draft in Settings.",
+        action: "Open Settings"
+      };
+    }
+    return { title: "Fantasy SMX", body: "Something needs your attention.", action: "Open" };
+  }
+
+  // ─── Alerts (what the push worker sends) ──────────────────────────────────
+  // Every alert: { accountId, key, kind, title, body, url, tag, repeat? }
+  //   repeat: "hours:4"   → re-send while still true, at most every 4 hours
+  //           "weekend"   → one extra nudge Fri evening + Sat morning (race weekend)
+  function computeAlerts(state, now) {
+    now = now || Date.now();
+    const alerts = [];
+    const accounts = accountsList(state);
+    const ds = draftStatus(state);
+    const last = latestScoredRound(state);
+    const sk = seasonKey(state);
+
+    accounts.forEach(acct => {
+      const prefs = acct.prefs || {};
+      const todos = todosForAccount(state, acct.id);
+      const badge = todos.length;
+
+      todos.forEach(t => {
+        const d = describeTodo(state, t);
+        alerts.push({
+          accountId: acct.id,
+          key: t.key,
+          kind: t.kind,
+          title: d.title,
+          body: d.body,
+          url: t.go === "swap" ? `./?go=swap&team=${t.teamId}` : `./?go=${t.go}`,
+          tag: t.kind === "draft-turn" ? "draft-turn" : t.key,
+          repeat: t.kind === "draft-turn" ? "hours:4" : (t.kind === "rider-out" ? "weekend" : "hours:24"),
+          badge
+        });
+      });
+
+      // Draft just opened → everyone hears about it once.
+      if (ds.open && ds.openedAt && now - ds.openedAt < 2 * DAY && ds.next && !teamsForAccount(acct).includes(ds.next.teamId)) {
+        alerts.push({
+          accountId: acct.id,
+          key: `open:${ds.openedAt}`,
+          kind: "draft-open",
+          title: "🏁 The draft is open!",
+          body: `${teamName(state, ds.next.teamId)} is on the clock for ${pickLabel(ds)}. You'll get a buzz when it's your turn.`,
+          url: "./?go=draft",
+          tag: "draft-open",
+          badge
+        });
+      }
+
+      // A round was just scored → personal results recap.
+      const submittedAt = last && Number(last.submittedAt || 0);
+      if (last && submittedAt && now - submittedAt < 2 * DAY && prefs.results !== false) {
+        const table = standingsTable(state);
+        const prevTable = standingsTable(Object.assign({}, state, {
+          roundResults: Object.fromEntries(Object.entries(state.roundResults || {}).filter(([, r]) => Number(r.round) !== Number(last.round)))
+        }));
+        const mine = teamsForAccount(acct);
+        const lines = mine.map(tid => {
+          const row = table.find(r => r.teamId === tid);
+          if (!row) return null;
+          const prev = prevTable.find(r => r.teamId === tid);
+          const pts = Number((last.teamPoints || {})[tid] || 0);
+          const move = prev && scoredRounds(state).length > 1 ? prev.rank - row.rank : 0;
+          const arrow = move > 0 ? ` ▲${move}` : move < 0 ? ` ▼${-move}` : "";
+          const nm = Number(acct.teamId) === tid ? "You" : row.name;
+          return `${nm}: ${pts} pts · ${ordinal(row.rank)}${arrow}`;
+        }).filter(Boolean);
+        const leader = table[0];
+        alerts.push({
+          accountId: acct.id,
+          key: `res:${sk}:${last.round}`,
+          kind: "results",
+          title: `🏁 ${shortRoundName(state, last.round)} is scored`,
+          body: lines.length
+            ? `${lines.join(" | ")}${leader ? ` — ${leader.name} leads with ${leader.total}` : ""}`
+            : `Standings updated${leader ? ` — ${leader.name} leads with ${leader.total}` : ""}.`,
+          url: "./?go=standings",
+          tag: "results",
+          badge
+        });
+      }
+    });
+    return alerts;
+  }
+
+  const api = {
+    HOUR, DAY, ADMIN_TEAM_ID, isAdminAccount,
+    accountsList, accountById, teamsForAccount, ownerOfTeam, managersOfTeam, isKidTeamFor,
+    teamName, riderName, shortRoundName, seasonKey,
+    draftStatus, pickLabel, standbyChain, teamSlots,
+    scoredRounds, latestScoredRound, standingsTable, ordinal,
+    todosForTeam, todosForAccount, describeTodo, computeAlerts
+  };
+  root.FSMXCore = api;
+  if (typeof module === "object" && module.exports) module.exports = api;
+})(typeof globalThis !== "undefined" ? globalThis : this);

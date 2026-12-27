@@ -2,8 +2,18 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Fantasy SuperMotocross League</title>
+  <!-- Installable app (PWA) -->
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="theme-color" content="#080a0d">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Fantasy SMX">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+  <script src="notify-core.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;700;900&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
 
@@ -270,7 +280,8 @@
     /* ─── RIDER CARDS ─── */
     .card-grid {
       display: grid;
-      grid-template-columns: repeat(3, 1fr);
+      /* minmax(0,…) so a long rider name wraps instead of widening the page */
+      grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 8px;
     }
     .rider-card {
@@ -1274,6 +1285,124 @@
       .alias-row .remove-btn { grid-column: 1 / -1; }
       .alias-add-form { grid-template-columns: 1fr 1fr; }
     }
+
+    /* ═══ APP SHELL: install gate · sign-in · notifications · bell · account ═══ */
+    .app { padding-top: calc(20px + env(safe-area-inset-top)); padding-bottom: calc(40px + env(safe-area-inset-bottom)); }
+    .settings-gear { top: calc(12px + env(safe-area-inset-top)); }
+    html.gate-open, html.gate-open body { overflow: hidden; }
+    html.gate-open #riderPopup, html.gate-open #confirmPopup { z-index: 20010; }
+    #toastContainer { z-index: 20020; top: calc(16px + env(safe-area-inset-top)); }
+
+    #appGate {
+      position: fixed; inset: 0; z-index: 20000; display: none; overflow-y: auto; -webkit-overflow-scrolling: touch;
+      background: radial-gradient(ellipse 90% 50% at 50% 0%, rgba(255,77,26,.16) 0%, transparent 60%), var(--bg);
+      padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    }
+    #appGate.show { display: block; }
+    @keyframes gateIn { from { opacity: 0; } to { opacity: 1; } }
+    .gate-wrap { max-width: 520px; margin: 0 auto; padding: 26px 18px 120px; }
+    .gate-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 22px; }
+    .gate-logo { width: 64px; height: 64px; border-radius: 16px; box-shadow: 0 10px 30px rgba(255,77,26,.25), 0 0 0 1px rgba(255,255,255,.06); }
+    .gate-progress { display: flex; gap: 6px; }
+    .gate-dot { width: 26px; height: 6px; border-radius: 3px; background: var(--border); transition: background .2s; }
+    .gate-dot.on { background: var(--accent); }
+    .gate-dot.done { background: var(--green); }
+    .gate-title { font-family: 'Barlow Condensed', sans-serif; font-size: 34px; font-weight: 900; line-height: 1.05; letter-spacing: .2px; margin-bottom: 8px; }
+    .gate-sub { color: #b4c0cc; font-size: 15px; line-height: 1.45; margin-bottom: 16px; }
+    .gate-steps { list-style: none; display: flex; flex-direction: column; gap: 10px; margin: 6px 0 18px; }
+    .gate-step { display: flex; gap: 12px; align-items: flex-start; padding: 14px; background: var(--panel); border: 1px solid var(--border); border-radius: 14px; font-size: 15px; line-height: 1.5; }
+    .gate-step-num { flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 900; display: flex; align-items: center; justify-content: center; font-family: 'Barlow Condensed', sans-serif; font-size: 16px; }
+    .gate-tip { margin-top: 6px; font-size: 13px; color: var(--muted); }
+    .gate-tip-inline { font-size: 13px; color: var(--muted); }
+    .gk { display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 26px; padding: 0 6px; margin: 0 2px; vertical-align: middle; border-radius: 7px; background: var(--panel-3); border: 1px solid var(--border); color: var(--blue); font-weight: 800; font-size: 14px; line-height: 1; }
+    .gk .gi, .gi { width: 18px; height: 18px; }
+    .gate-big-btn { display: block; width: 100%; padding: 16px; margin: 8px 0 10px; border: 0; border-radius: 14px; background: linear-gradient(180deg, #ff6a35, var(--accent)); color: #fff; font-size: 18px; font-weight: 800; letter-spacing: .2px; cursor: pointer; box-shadow: 0 10px 26px rgba(255,77,26,.28); }
+    .gate-big-btn:active { transform: scale(.985); }
+    .gate-big-btn.gate-btn-secondary { background: var(--panel-2); border: 1px solid var(--border); box-shadow: none; color: var(--text); }
+    .gate-or { text-align: center; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 1px; margin: 4px 0 8px; }
+    .gate-note { font-size: 13px; color: var(--muted); line-height: 1.5; padding: 12px 14px; border-radius: 12px; background: rgba(61,184,245,.06); border: 1px solid rgba(61,184,245,.18); margin-top: 6px; }
+    .gate-link { display: block; margin: 18px auto 0; background: none; border: 0; color: var(--muted); font-size: 13px; text-decoration: underline; cursor: pointer; }
+    .gate-back { background: none; border: 0; color: var(--blue); font-size: 16px; font-weight: 600; cursor: pointer; padding: 4px 0; margin-bottom: 8px; }
+    .gate-arrow { position: fixed; left: 50%; bottom: calc(10px + env(safe-area-inset-bottom)); transform: translateX(-50%); font-size: 34px; color: var(--accent); animation: gateBounce 1.1s ease-in-out infinite; text-shadow: 0 0 18px rgba(255,77,26,.6); pointer-events: none; }
+    @keyframes gateBounce { 0%,100% { transform: translate(-50%, 0); } 50% { transform: translate(-50%, 8px); } }
+    .gate-spinner { width: 34px; height: 34px; margin: 26px auto; border-radius: 50%; border: 3px solid var(--border); border-top-color: var(--accent); animation: spin .8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .gate-team-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 12px; }
+    .gate-team-btn { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 14px; text-align: left; background: var(--panel); border: 1px solid var(--border); border-radius: 14px; color: var(--text); cursor: pointer; transition: border-color .15s, transform .1s; }
+    .gate-team-btn:active { transform: scale(.98); }
+    .gate-team-btn.wide { width: 100%; margin-bottom: 10px; }
+    .gate-team-btn.claimed { border-color: rgba(45,212,110,.3); }
+    .gate-team-btn.sel { border-color: var(--green); background: rgba(45,212,110,.08); }
+    .gt-avatar { width: 34px; height: 34px; border-radius: 50%; background: var(--panel-3); border: 1px solid var(--border); display: flex; align-items: center; justify-content: center; font-weight: 900; font-family: 'Barlow Condensed', sans-serif; font-size: 18px; color: var(--accent); }
+    .gt-check { position: absolute; top: 10px; right: 12px; color: var(--green); font-weight: 900; }
+    .gt-name { font-weight: 700; font-size: 16px; }
+    .gt-meta { font-size: 12px; color: var(--muted); }
+    .gate-input { width: 100%; padding: 14px; font-size: 18px; border-radius: 12px; background: var(--panel); border: 1px solid var(--border); color: var(--text); margin-bottom: 6px; }
+    .gate-perks { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+    .gate-perks > div { padding: 12px 14px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; font-size: 15px; }
+    .pin-dots { display: flex; gap: 16px; justify-content: center; margin: 22px 0 8px; }
+    .pin-dots span { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--muted); transition: all .12s; }
+    .pin-dots span.on { background: var(--accent); border-color: var(--accent); transform: scale(1.1); }
+    .pin-dots.shake { animation: shake .35s; }
+    @keyframes shake { 0%,100% { transform: translateX(0); } 25% { transform: translateX(-8px); } 75% { transform: translateX(8px); } }
+    .pin-error { min-height: 20px; text-align: center; color: var(--red); font-size: 14px; margin-bottom: 8px; }
+    .pin-pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; max-width: 300px; margin: 0 auto; }
+    .pin-pad button { height: 64px; border-radius: 50%; width: 64px; justify-self: center; background: var(--panel-2); border: 1px solid var(--border); color: var(--text); font-size: 26px; font-weight: 600; cursor: pointer; }
+    .pin-pad button:active { background: var(--panel-3); transform: scale(.95); }
+
+    /* Header: bell + account */
+    .bell-btn { position: fixed; top: calc(12px + env(safe-area-inset-top)); right: 60px; width: 40px; height: 40px; border-radius: 50%; background: var(--panel); border: 1px solid var(--border); color: var(--text); font-size: 18px; cursor: pointer; z-index: 100; display: none; align-items: center; justify-content: center; }
+    .bell-btn.has-todos { border-color: rgba(255,77,26,.6); box-shadow: 0 0 0 3px rgba(255,77,26,.12); animation: bellPulse 2.4s ease-in-out infinite; }
+    @keyframes bellPulse { 0%,100% { box-shadow: 0 0 0 3px rgba(255,77,26,.12); } 50% { box-shadow: 0 0 0 7px rgba(255,77,26,.05); } }
+    .bell-badge { position: absolute; top: -5px; right: -5px; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 10px; background: var(--red); color: #fff; font-size: 11px; font-weight: 800; display: none; align-items: center; justify-content: center; border: 2px solid var(--bg); }
+    .acct-chip { display: none; align-items: center; gap: 7px; height: 30px; padding: 0 10px 0 3px; border-radius: 16px; background: var(--panel-2); border: 1px solid var(--border); color: var(--text); font-size: 13px; font-weight: 600; cursor: pointer; }
+    .acct-avatar { width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-weight: 900; font-size: 13px; font-family: 'Barlow Condensed', sans-serif; }
+    .acct-avatar.big { width: 52px; height: 52px; font-size: 26px; }
+    .acct-kids { font-size: 11px; color: var(--gold); font-weight: 800; }
+    .team-pick-btn.team-pick-mine { box-shadow: 0 0 0 2px rgba(232,183,48,.5); }
+
+    /* Bottom sheets */
+    .sheet { position: fixed; inset: 0; z-index: 9500; background: rgba(0,0,0,.62); display: none; align-items: flex-end; justify-content: center; backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
+    .sheet.show { display: flex; animation: gateIn .18s ease-out; }
+    .sheet-card { width: min(560px, 100%); max-height: 88vh; overflow-y: auto; background: var(--panel); border: 1px solid var(--border); border-bottom: 0; border-radius: 22px 22px 0 0; padding: 10px 16px calc(20px + env(safe-area-inset-bottom)); animation: sheetUp .22s ease-out; }
+    @keyframes sheetUp { from { transform: translateY(40px); } to { transform: translateY(0); } }
+    @media (min-width: 700px){ .sheet { align-items: center; } .sheet-card { border-radius: 22px; border-bottom: 1px solid var(--border); } }
+    .sheet-grab { width: 40px; height: 5px; border-radius: 3px; background: var(--border); margin: 0 auto 12px; }
+    .sheet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+    .sheet-head h3 { font-family: 'Barlow Condensed', sans-serif; font-size: 24px; font-weight: 900; }
+    .sheet-x { background: var(--panel-2); border: 1px solid var(--border); color: var(--text); width: 32px; height: 32px; border-radius: 50%; cursor: pointer; font-size: 16px; }
+    .todo-item { display: flex; gap: 12px; align-items: center; padding: 14px; border-radius: 14px; background: var(--panel-2); border: 1px solid var(--border); margin-bottom: 10px; }
+    .todo-item.todo-draft-turn { border-color: rgba(255,77,26,.5); background: rgba(255,77,26,.08); }
+    .todo-item.todo-rider-out { border-color: rgba(240,69,69,.45); background: rgba(240,69,69,.07); }
+    .todo-item.todo-season { border-color: rgba(232,183,48,.45); background: rgba(232,183,48,.07); }
+    .todo-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+    .card-grid .rider-name { overflow-wrap: anywhere; }
+    .todo-title { font-weight: 800; font-size: 15px; margin-bottom: 3px; }
+    .todo-body { font-size: 13px; color: #b4c0cc; line-height: 1.4; }
+    .todo-empty { text-align: center; padding: 18px 10px 8px; }
+    .todo-empty-icon { font-size: 38px; margin-bottom: 6px; }
+    .todo-pulse { margin-top: 14px; padding: 12px 14px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--border-2); font-size: 13px; color: #b4c0cc; display: flex; flex-direction: column; gap: 6px; }
+    .acct-hero { display: flex; gap: 14px; align-items: center; margin-bottom: 14px; }
+    .acct-hero-name { font-family: 'Barlow Condensed', sans-serif; font-size: 26px; font-weight: 900; }
+    .acct-section { padding: 12px 0; border-top: 1px solid var(--border-2); }
+    .acct-label { font-size: 11px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); margin-bottom: 8px; font-weight: 700; }
+    .acct-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; font-size: 15px; }
+    .acct-toggle input { width: 22px; height: 22px; accent-color: var(--green); }
+    .acct-admin-row { display: flex; justify-content: space-between; gap: 10px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--border-2); }
+    .draft-open-card { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 12px 14px; margin-bottom: 12px; border-radius: 12px; background: rgba(232,183,48,.07); border: 1px solid rgba(232,183,48,.35); font-size: 14px; }
+    .admin-only-notice { display: none; text-align: center; padding: 26px 18px; margin-bottom: 14px; background: var(--panel); border: 1px solid var(--border); border-radius: 14px; line-height: 1.5; }
+    #settingsPage.not-admin .admin-only-notice { display: block; }
+    #settingsPage.not-admin > :not(.admin-only-notice) { display: none !important; }
+    .notif-item { display: flex; gap: 10px; padding: 10px 2px; border-bottom: 1px solid var(--border-2); cursor: pointer; }
+    .notif-item:last-child { border-bottom: 0; }
+    .notif-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; margin-top: 7px; background: transparent; }
+    .notif-item.unread .notif-dot { background: var(--accent); }
+    .notif-title { font-weight: 700; font-size: 14px; }
+    .notif-body { font-size: 13px; color: #b4c0cc; line-height: 1.4; }
+    .notif-time { font-size: 11px; color: var(--muted); margin-top: 2px; }
+    .sheet-section-head { display: flex; align-items: center; justify-content: space-between; margin: 16px 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); font-weight: 700; }
+    .bell-dot { position: absolute; top: -2px; right: -2px; width: 11px; height: 11px; border-radius: 50%; background: var(--gold); border: 2px solid var(--bg); display: none; }
+    .draft-open-card.on { background: rgba(45,212,110,.07); border-color: rgba(45,212,110,.35); display: block; }
   </style>
 </head>
 <body>
@@ -1296,6 +1425,23 @@
       <div class="boot-chooser-note" id="bootChooserNote" style="display:none;"></div>
     </div>
   </div>
+<!-- Install → sign in → notifications (shown until all three are done) -->
+<div id="appGate" role="dialog" aria-modal="true"></div>
+
+<!-- To-do sheet (bell) -->
+<div class="sheet" id="todoSheet"><div class="sheet-card">
+  <div class="sheet-grab"></div>
+  <div class="sheet-head"><h3>🔔 Notifications</h3><button class="sheet-x" data-close-sheet="todoSheet" aria-label="Close">✕</button></div>
+  <div id="todoSheetBody"></div>
+</div></div>
+
+<!-- Account sheet -->
+<div class="sheet" id="acctSheet"><div class="sheet-card">
+  <div class="sheet-grab"></div>
+  <div class="sheet-head"><h3>My Account</h3><button class="sheet-x" data-close-sheet="acctSheet" aria-label="Close">✕</button></div>
+  <div id="acctSheetBody"></div>
+</div></div>
+
 <div id="toastContainer"></div>
 <div class="app">
 
@@ -1309,7 +1455,8 @@
           <div style="margin-top:8px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
             <span class="conn-dot" id="connDot"></span>
             <span class="conn-label" id="connLabel">Connecting…</span>
-            <span class="version-badge" id="versionBadge">v9.17</span>
+            <span class="version-badge" id="versionBadge">v10.0</span>
+            <button class="acct-chip" id="acctChip" title="My account"></button>
           </div>
         </div>
       </div>
@@ -1334,6 +1481,7 @@
 
   <!-- Settings gear (floats top-right; click → Settings page) -->
   <button id="settingsGearBtn" class="settings-gear" title="Settings" aria-label="Settings">⚙</button>
+  <button id="bellBtn" class="bell-btn" title="Notifications & to-dos" aria-label="Notifications">🔔<span class="bell-badge" id="bellBadge">0</span><span class="bell-dot" id="bellDot"></span></button>
 
   <!-- ═══ STANDINGS PAGE ═══ -->
   <section id="standingsPage" class="page active">
@@ -1400,6 +1548,7 @@
   <section id="draftPage" class="page">
     <div class="panel">
       <h2>Draft Board</h2>
+      <div id="draftOpenCard" style="display:none;"></div>
       <div id="nowPickingBanner" style="display:none;margin-bottom:12px;padding:10px 14px;background:rgba(255,77,26,.10);border:1px solid rgba(255,77,26,.35);border-radius:10px;">
         <div style="font-family:'Barlow Condensed',sans-serif;font-size:12px;letter-spacing:.8px;text-transform:uppercase;color:var(--muted);margin-bottom:2px;" id="nowPickingPick"></div>
         <div style="font-family:'Barlow Condensed',sans-serif;font-size:22px;font-weight:900;color:var(--accent);" id="nowPickingName"></div>
@@ -1488,10 +1637,10 @@
             <span style="font-size:18px;">🔒</span>
             <strong style="font-size:14px;">Editing Locked</strong>
           </div>
-          <div class="small muted" style="margin-bottom:10px;">Enter the PIN to submit or change results. You can still view past results below without it.</div>
+          <div class="small muted" style="margin-bottom:10px;" id="resultsLockNote">Results are scored automatically. Only Jaren (admin) can submit or change them by hand. You can still view past results below.</div>
           <div style="display:flex;gap:8px;align-items:center;">
-            <input type="password" id="resultsPinInput" inputmode="numeric" placeholder="PIN" style="max-width:120px;letter-spacing:3px;" />
-            <button class="btn green" id="resultsPinBtn" type="button">Unlock</button>
+            <input type="hidden" id="resultsPinInput" />
+            <button class="btn green" id="resultsPinBtn" type="button">🔓 Unlock editing</button>
           </div>
           <div class="small" id="resultsPinMsg" style="margin-top:6px;"></div>
         </div>
@@ -1591,6 +1740,11 @@
 
   <!-- ═══ SETTINGS PAGE ═══ -->
   <section id="settingsPage" class="page">
+    <div class="admin-only-notice" id="settingsAdminNotice">
+      <div style="font-size:30px;">🔒</div>
+      <div><b>Settings are admin-only.</b></div>
+      <div class="small muted">Only Jaren can change league settings, teams, scoring and accounts. Your own sign-in, kids' teams and notifications live in <b>My Account</b> (tap your name at the top).</div>
+    </div>
 
     <details class="settings-panel" open>
       <summary>
@@ -1605,6 +1759,20 @@
           <input id="userNameInput" placeholder="Your name (e.g. Jaren)" />
           <button class="btn green btn-mini" id="saveUserNameBtn">Save</button>
         </div>
+      </div>
+    </details>
+
+    <details class="settings-panel">
+      <summary>
+        <span>Accounts &amp; Sign-ins</span>
+        <span class="chev">▼</span>
+      </summary>
+      <div class="settings-body">
+        <div class="small" style="margin-bottom:10px;">
+          Everyone signs in once per phone and can only change their own team (plus kids' teams they run).
+          Reset a forgotten PIN or remove an account here. Jaren is the league's only admin.
+        </div>
+        <div id="accountsAdminList"></div>
       </div>
     </details>
 
@@ -1971,6 +2139,10 @@ const DEFAULT_STATE = {
   // roundNames: { "1": "Anaheim 1", ... } so the UI can show real race names
   // ingested: { [eventId]: { round, name, at, done?, skipped?, attempts? } }
   autoResults: { enabled: true, series: "auto", seasonKey: "", pendingSeason: "", roundNames: {}, ingested: {} },
+  // Sign-in accounts, keyed by id: { id, name, salt, pinHash, teamId, kidTeamIds[],
+  //   commissioner, prefs{results}, tz, createdAt, updatedAt }. Kids don't need
+  //   devices — their teams are listed in a parent's kidTeamIds.
+  accounts: {},
   riderAliases: [
     { pdfName: "R.J. Hampshire",   riderId: 19 },
     { pdfName: "RJ Hampshire",     riderId: 19 }
@@ -2033,6 +2205,7 @@ function migrateState(merged){
   if(!Array.isArray(merged.seasonHistory)) merged.seasonHistory = [];
   if(typeof merged.preWildcards !== "object" || merged.preWildcards === null) merged.preWildcards = {};
   if(typeof merged.randomizedWildcards !== "object" || merged.randomizedWildcards === null) merged.randomizedWildcards = {};
+  if(typeof merged.accounts !== "object" || merged.accounts === null || Array.isArray(merged.accounts)) merged.accounts = {};
   if(typeof merged.autoResults !== "object" || merged.autoResults === null) merged.autoResults = deepClone(DEFAULT_STATE.autoResults);
   if(merged.autoResults.enabled === undefined) merged.autoResults.enabled = true;
   if(!merged.autoResults.series) merged.autoResults.series = "auto";
@@ -2219,6 +2392,8 @@ function renderUndoRedoBar(){
   const undoLabel = document.getElementById("undoLabel");
   if(!undoBtn) return;
 
+  const bar = undoBtn.closest(".undo-bar");
+  if(bar) bar.style.display = (typeof isAdmin === "function" && isAdmin()) ? "" : "none";
   undoBtn.disabled = undoStack.length === 0;
   redoBtn.disabled = redoStack.length === 0;
 
@@ -2252,6 +2427,9 @@ function applyResultsLockState(){
   const editArea = document.getElementById("resultsEditArea");
   const banner = document.getElementById("resultsLockBanner");
   if(!editArea || !banner) return;
+  if(resultsUnlocked && !isAdmin()) resultsUnlocked = false;
+  const unlockBtn = document.getElementById("resultsPinBtn");
+  if(unlockBtn) unlockBtn.style.display = isAdmin() ? "" : "none";
   if(resultsUnlocked){
     editArea.style.display = "block";
     banner.style.display = "none";
@@ -2267,15 +2445,14 @@ function unlockResults(){
   vlog(`unlockResults attempt`);
   const input = document.getElementById("resultsPinInput");
   const msg = document.getElementById("resultsPinMsg");
-  const val = (input?.value || "").trim();
-  if(val === RESULTS_PIN){
+  if(isAdmin()){
     resultsUnlocked = true;
     if(input) input.value = "";
     if(msg) msg.textContent = "";
     applyResultsLockState();
     logMessage("Results editing unlocked.", "success");
   } else {
-    if(msg){ msg.textContent = "Incorrect PIN."; msg.style.color = "var(--red)"; }
+    if(msg){ msg.textContent = "Only Jaren (admin) can edit results — Auto-Results scores races on its own."; msg.style.color = "var(--muted)"; }
   }
 }
 
@@ -2288,8 +2465,20 @@ function lockResults(){
 
 // Run a destructive action only after the user enters the PIN.
 // Uses a custom inline modal so we can capture a password input.
+// Admin actions belong to ONE account: Jaren (team 1). Signed in as Jaren you
+// just confirm; anyone else is told it's admin-only — knowing the old league
+// PIN no longer grants anything. The raw PIN prompt (options.leaguePin) is kept
+// only to protect setting up / recovering the admin account itself.
 function requirePin(promptMsg, onSuccess, options){
   options = options || {};
+  if(!options.leaguePin){
+    if(isAdmin()){
+      customConfirm(String(promptMsg || "Are you sure?"), onSuccess, { title: options.title || "Confirm", okText: options.okText || "Confirm", okClass: options.okClass || "green" });
+    } else {
+      showAdminOnly(options.denyMsg);
+    }
+    return;
+  }
   // Reuse the rider popup modal as a generic dialog
   document.getElementById("popupRiderName").textContent = options.title || "Enter PIN";
   document.getElementById("popupRiderTeam").textContent = promptMsg || "Action requires the league PIN.";
@@ -2374,6 +2563,10 @@ let redoStack = [];
 // the user can set in Settings. Defaults to browser fingerprint.
 function getUserName(){
   try {
+    const acct = (typeof myAccount === "function") ? myAccount() : null;
+    if(acct && acct.name) return acct.name;
+  } catch(e){}
+  try {
     const saved = localStorage.getItem(STORAGE_KEY + "_username");
     if(saved) return saved;
   } catch(e){}
@@ -2435,8 +2628,13 @@ function saveState(reason, options){
     __lastSavedReason: reason
   });
 
-  LEAGUE_DOC.set(stamped)
+  // Accounts are written field-by-field (saveAccount) so a league save from a
+  // device with a slightly stale copy can never wipe someone's sign-in. Every
+  // other top-level field is replaced wholesale, exactly like a full set().
+  delete stamped.accounts;
+  LEAGUE_DOC.set(stamped, { mergeFields: Object.keys(stamped) })
     .then(() => {
+      kickPushWorker();
       localWritePending = false;
       // Now that the save is committed, update the snapshot
       lastCommittedSnapshot = captureSnapshot();
@@ -2504,6 +2702,7 @@ function startFirestoreListener(){
 
       if(doc.exists){
         const data = doc.data();
+        if(!fromCache) onAccountsSnapshot(data);
         const fp = stateFingerprint(data);
         const hasRealData = fp.picks > 0 || fp.rounds > 0 || fp.reps > 0;
 
@@ -2950,6 +3149,18 @@ function renderAll(){
   renderSettingsPage();
   renderMessageLog();
   renderUndoRedoBar();
+  // App shell bits (account chip, to-do bell, open-draft card, account admin)
+  try {
+    document.getElementById("settingsPage")?.classList.toggle("not-admin", !isAdmin());
+    renderAccountChip();
+    renderBell();
+    renderDraftOpenCard();
+    renderAccountsAdmin();
+  } catch(e){ console.warn("app shell render:", e); }
+  if(pendingDeepLink && appReady && bootChoiceMade){
+    const link = pendingDeepLink; pendingDeepLink = null;
+    setTimeout(() => handleDeepLink(link), 0);
+  }
 }
 
 function renderNav(){
@@ -3345,11 +3556,11 @@ function renderTeamSwapList(){
       const teamId = Number(btn.dataset.teamId);
       const origId = Number(btn.dataset.origId);
       const subName = riderById(Number(btn.dataset.subId))?.name || "sub";
-      requirePin(
-        `Removing ${subName} from this chain is PIN-protected.`,
-        () => restoreOriginalRider(teamId, origId),
-        { title: "Remove Sub" }
-      );
+      if(!canEditTeam(teamId)){
+        showAdminOnly(`Only ${teamById(teamId)?.name || "this team"}'s owner or ${adminName()} (admin) can change its standbys.`, "Not your team");
+        return;
+      }
+      customConfirm(`Remove ${subName} from this standby chain?`, () => restoreOriginalRider(teamId, origId), { title: "Remove Sub", okText: "Remove" });
     };
   });
 }
@@ -3396,7 +3607,13 @@ function buildRiderSwapRow(teamId, slot){
   return buildChainRow(teamId, slot);
 }
 
-function openSubPicker(teamId, injuredRiderId){
+function openSubPicker(teamId, injuredRiderId, opts){
+  if(!(opts && opts.authorized) && !canEditTeam(teamId)){
+    const t = teamById(teamId);
+    const managers = FSMXCore.managersOfTeam(state, teamId).map(a => a.name);
+    showAdminOnly(`Only ${managers.length ? managers.join(" or ") : `${t?.name || "this team"}'s owner`}${FSMXCore.managersOfTeam(state, teamId).some(m => FSMXCore.isAdminAccount(m)) ? "" : ` or ${adminName()} (admin)`} can add standbys for ${t?.name || "this team"}.`, "Not your team");
+    return;
+  }
   subPickerState = { teamId, injuredRiderId, selectedReplacementId: null };
   const team = teamById(teamId);
   const injured = riderById(injuredRiderId);
@@ -3567,7 +3784,7 @@ function resetAllSubs(){
     return;
   }
   requirePin(
-    `Clearing ALL ${count} active sub${count>1?'s':''} is PIN-protected. This cannot be undone except via Undo.`,
+    `Clear ALL ${count} active sub${count>1?'s':''} for every team? This can only be undone with Undo.`,
     () => {
       state.replacements = [];
       saveState("clear-all-subs");
@@ -3621,7 +3838,7 @@ function diagnoseSubs(){
 
   customConfirm(
     lines.join("\n"),
-    () => { cleanupOrphanReplacements(); saveState("manual-cleanup"); recalcAllRoundPoints(); renderAll(); logMessage("Cleanup run.", "success"); },
+    () => { if(!isAdmin()){ showAdminOnly(); return; } cleanupOrphanReplacements(); saveState("manual-cleanup"); recalcAllRoundPoints(); renderAll(); logMessage("Cleanup run.", "success"); },
     { title: "Sub Diagnostic", okText: "Run Cleanup", okClass: "secondary", monospace: true }
   );
 }
@@ -3773,7 +3990,9 @@ function openRiderPopup(riderId){
   // Build team picker section
   let pickSection = "";
   if(pickable){
-    pickSection = `<div class="small" style="margin-bottom:8px;"><strong>Pick for which team?</strong></div>`;
+    const dsNow = FSMXCore.draftStatus(state);
+    const enforceTurn = !!dsNow.next && !dsNow.seasonUnderway;
+    pickSection = `<div class="small" style="margin-bottom:8px;"><strong>Pick for which team?</strong>${enforceTurn ? ` <span class="muted">· ${escHtml(teamById(dsNow.next.teamId)?.name || "")} is on the clock</span>` : ""}</div>`;
     pickSection += `<div class="team-pick-grid">`;
     state.teams.forEach(team => {
       const teamPicks = state.draftPicks.filter(p => p.teamId === team.id);
@@ -3805,8 +4024,14 @@ function openRiderPopup(riderId){
         }
       }
 
-      pickSection += `<button class="btn ${cls} team-pick-btn" ${disabled?'disabled':''} data-team-id="${team.id}" data-rider-id="${riderId}">
-        <span class="team-name">${escHtml(team.name)}</span>
+      // Teams you can't pick for stay tappable (league PIN override) but look locked.
+      const mineTeam = myTeamIds().includes(team.id);
+      if(!disabled && !commissionerMode()){
+        if(!canEditTeam(team.id)){ sub = `🔒 ${sub}`; cls = "secondary"; }
+        else if(enforceTurn && dsNow.next.teamId !== team.id){ sub = `⏳ not on the clock`; cls = "secondary"; }
+      }
+      pickSection += `<button class="btn ${cls} team-pick-btn ${mineTeam ? 'team-pick-mine' : ''}" ${disabled?'disabled':''} data-team-id="${team.id}" data-rider-id="${riderId}">
+        <span class="team-name">${mineTeam ? '★ ' : ''}${escHtml(team.name)}</span>
         <span class="team-sub">${sub}</span>
       </button>`;
     });
@@ -3865,11 +4090,32 @@ function openRiderPopup(riderId){
   });
 }
 
-function pickRiderForTeam(riderId, teamId){
+function pickRiderForTeam(riderId, teamId, opts){
   const rider = riderById(riderId);
   const team = teamById(teamId);
   vlog(`pickRiderForTeam`, { rider: rider?.name, team: team?.name });
   if(!rider || !team) return;
+  // Only the team's owner (or a parent managing a kid) picks, and only when
+  // that team is on the clock. The league PIN overrides for draft-night help.
+  if(!(opts && opts.authorized)){
+    const ds = FSMXCore.draftStatus(state);
+    // Turn order applies during the draft; once races are scored it's moot.
+    const onClock = !ds.next || ds.seasonUnderway || ds.next.teamId === teamId;
+    if(!canEditTeam(teamId)){
+      showAdminOnly(`${team.name} isn't your team — only its owner or ${adminName()} (admin) can pick for it.`, "Not your team");
+      return;
+    }
+    if(!onClock){
+      const up = teamById(ds.next.teamId)?.name || "another team";
+      if(isAdmin()){
+        customConfirm(`It's not ${team.name}'s turn — ${up} is on the clock. Make this pick anyway?`,
+          () => pickRiderForTeam(riderId, teamId, { authorized: true }), { title: "Out-of-turn pick", okText: "Pick anyway" });
+      } else {
+        showAdminOnly(`Hang tight — ${up} is on the clock. You'll get a notification the moment it's ${team.name === myAccount()?.name ? "your" : `${team.name}'s`} turn.`, "Not your turn yet");
+      }
+      return;
+    }
+  }
   const teamPicks = state.draftPicks.filter(p => p.teamId === teamId);
   const nextRound = [1,2,3].find(r => !teamPicks.some(p => p.round === r));
   if(!nextRound){ logMessage(`${team.name} already has all 3 picks.`, "error"); return; }
@@ -3889,10 +4135,14 @@ function pickRiderForTeam(riderId, teamId){
   closePopup();
 }
 
-function unassignPick(riderId, teamId, round){
+function unassignPick(riderId, teamId, round, opts){
   const rider = riderById(riderId);
   const team = teamById(teamId);
   if(!rider || !team) return;
+  if(!(opts && opts.authorized) && !canEditTeam(teamId)){
+    showAdminOnly(`${team.name} isn't your team — only its owner or ${adminName()} (admin) can remove this pick.`, "Not your team");
+    return;
+  }
 
   // Check if this team has a higher round pick — those should go too (can't have R2 without R1)
   const teamPicks = state.draftPicks.filter(p => p.teamId === teamId);
@@ -4266,6 +4516,7 @@ function finalizeEndSeason(year, type){
   state.preWildcards = {};
   state.randomizedWildcards = {};
   state.meta.currentRound = 1;
+  delete state.meta.draftOpenedAt; // a new draft gets opened (and announced) fresh
   state.meta.viewerWildcardRound = 1;
 
   // Archiving intentionally empties picks/results, so opt past the
@@ -4302,6 +4553,7 @@ function clearDraftOnly(){
     "Clear all draft picks and injury replacements? Race results and team names will be kept.",
     () => {
       state.draftPicks = []; state.replacements = [];
+      if(state.meta) delete state.meta.draftOpenedAt;
       saveState("clear-draft"); recalcAllRoundPoints(); renderAll();
       logMessage("Draft cleared.", "warn");
     },
@@ -5426,6 +5678,7 @@ function applySeasonRollover(plan){
   state.meta.season = plan.year;
   state.meta.totalRounds = plan.rounds.length;
   state.meta.currentRound = 1;
+  delete state.meta.draftOpenedAt; // a new draft gets opened (and announced) fresh
   state.meta.viewerWildcardRound = 1;
 }
 
@@ -5721,7 +5974,8 @@ function autoPilotApply(round, event, res, opts){
     holeshotRiderId: hsIds[0], holeshotRiderId2: hsIds[1],
     wildcardPosition: wildcard, wildcardReshuffle: 0,
     teamPoints: {}, unmatchedRiders: [],
-    autoSubmitted: true, sourceEventId: event.id, sourceEventName: event.name
+    autoSubmitted: true, sourceEventId: event.id, sourceEventName: event.name,
+    submittedAt: Date.now()
   };
   if(state.preWildcards && state.preWildcards[round]) delete state.preWildcards[round];
   recalcAllRoundPoints();
@@ -6067,7 +6321,9 @@ function submitResults(){
     positions, holeshotRiderId, holeshotRiderId2, wildcardPosition:wildcard, teamPoints: {},
     wildcardReshuffle: carriedReshuffle,
     // Riders parsed from the paste but not in the pool — persisted for display only
-    unmatchedRiders: pendingUnmatchedRiders.slice()
+    unmatchedRiders: pendingUnmatchedRiders.slice(),
+    // First scoring time drives the "round is scored" push; corrections keep it
+    submittedAt: existing?.submittedAt || Date.now()
   };
 
   // Pre-wildcard is now superseded by saved result
@@ -6505,6 +6761,7 @@ function clearAllData(){
           state.draftOrder = savedDraftOrder;
           state.meta = savedMeta;
           state.meta.currentRound = 1;
+          delete state.meta.draftOpenedAt; // a new draft gets opened (and announced) fresh
           saveState("clear-all-data"); renderAll();
           logMessage("League data reset. Settings preserved.", "warn");
         },
@@ -6654,6 +6911,7 @@ function customConfirm(message, onConfirm, options){
   const cancelBtn = document.getElementById("confirmCancelBtn");
 
   titleEl.textContent = options.title || "Confirm";
+  cancelBtn.style.display = "";
   msgEl.textContent = message;
   msgEl.style.whiteSpace = "pre-wrap";
   msgEl.style.fontFamily = options.monospace ? "monospace" : "";
@@ -6853,8 +7111,8 @@ function wireEvents(){
   document.getElementById("riderPopup").addEventListener("click", e=>{ if(e.target.id==="riderPopup") closePopup(); });
 
   // Undo/Redo
-  document.getElementById("undoBtn").onclick = doUndo;
-  document.getElementById("redoBtn").onclick = doRedo;
+  document.getElementById("undoBtn").onclick = () => isAdmin() ? doUndo() : showAdminOnly("Undo changes the whole league, so only Jaren (admin) can use it. To fix your own pick or standby, open it and remove it.");
+  document.getElementById("redoBtn").onclick = () => isAdmin() ? doRedo() : showAdminOnly();
 
   // Wildcard viewer dropdown
   // Wildcard viewer is now read-only — pinned via the Display Wildcard button on Race Results.
@@ -6891,6 +7149,7 @@ function wireEvents(){
 
   // Auto-Results autopilot card
   document.getElementById("autoPilotToggleBtn").onclick = () => {
+    if(!isAdmin()){ showAdminOnly(); return; }
     if(!state.autoResults) state.autoResults = { enabled: true, series: "auto", ingested: {} };
     state.autoResults.enabled = !state.autoResults.enabled;
     saveState("auto-results-toggle", { skipUndo: true });
@@ -6899,6 +7158,7 @@ function wireEvents(){
     if(state.autoResults.enabled) autoPilotCheck({ manual: true });
   };
   document.getElementById("autoPilotSeries").onchange = (e) => {
+    if(!isAdmin()){ e.target.value = state.autoResults?.series || "auto"; showAdminOnly(); return; }
     if(!state.autoResults) state.autoResults = { enabled: true, series: "auto", ingested: {} };
     state.autoResults.series = e.target.value;
     saveState("auto-results-series", { skipUndo: true });
@@ -7264,6 +7524,1246 @@ function cleanupOrphanReplacements(){
 }
 
 // ═══════════════════════════════════════════════════
+//  APP SHELL — install as an app → sign in → notifications on
+// ═══════════════════════════════════════════════════
+// The league runs as an installed app so every phone can get push alerts
+// (iPhones only allow web push for Home Screen apps). Each device signs in to
+// one family account; that account can edit its own team plus any kids'
+// teams it manages. Alerts come from the Cloudflare worker (worker/worker.js),
+// which reads the same league document and uses the same notify-core.js rules.
+const PUSH_API = "https://fantasy-smx-push.jarens-contests.workers.dev";
+const VAPID_PUBLIC_KEY = "BCS-NAOjbx_Pf2fDQ3qZfjq4ddm3pM18PHp7lDt6D-ys2kMK1npI8pTzM3ecctfJI8wHv-itFuo5XXr8CS__6o8";
+const SESSION_KEY = STORAGE_KEY + "_session";
+const PUSH_SYNC_KEY = STORAGE_KEY + "_pushsync";
+const BROWSER_PASS_KEY = "fsmx_browser_pass";
+const APP_URL = "https://jeells96.github.io/FantasySuperMotocross/";
+
+let remoteAccounts = null;        // accounts from the latest server snapshot
+let remoteTeams = null;
+let remoteLoaded = false;
+let deferredInstallPrompt = null;
+let commissionerOverrideUntil = 0;
+let gateState = { step: null, view: null, teamId: null, accountId: null, pin: "", pin1: "", error: "", creating: null };
+let pendingDeepLink = null;
+let swRegistration = null;
+let appReady = false;
+
+// ─── Accounts ───────────────────────────────────────────────────────────────
+function accountsMap(){ return remoteAccounts || state.accounts || {}; }
+function allAccounts(){ return FSMXCore.accountsList({ accounts: accountsMap() }); }
+function gateTeams(){ return (remoteTeams && remoteTeams.length ? remoteTeams : state.teams) || []; }
+function getSession(){ try { return JSON.parse(localStorage.getItem(SESSION_KEY) || "null"); } catch(e){ return null; } }
+function setSession(accountId){
+  const copy = accountsMap()[accountId] || null;
+  try { localStorage.setItem(SESSION_KEY, JSON.stringify({ accountId, at: Date.now(), copy })); } catch(e){}
+  tellServiceWorkerAccount(accountId);
+}
+function clearSession(){ try { localStorage.removeItem(SESSION_KEY); localStorage.removeItem(PUSH_SYNC_KEY); } catch(e){} }
+function myAccount(){
+  const s = getSession();
+  if(!s) return null;
+  const live = allAccounts().find(a => a.id === s.accountId);
+  if(live) return live;
+  // Not in the league copy (yet, or it got lost) — use this phone's own copy
+  // unless the commissioner deliberately removed the account.
+  const raw = accountsMap()[s.accountId];
+  if(raw && raw.deleted) return null;
+  return s.copy && s.copy.id === s.accountId ? s.copy : null;
+}
+function myTeamIds(){ return FSMXCore.teamsForAccount(myAccount()); }
+// Jaren is the league's one and only admin.
+function isAdmin(){ return FSMXCore.isAdminAccount(myAccount()); }
+function adminName(){ return teamById(FSMXCore.ADMIN_TEAM_ID)?.name || "Jaren"; }
+function commissionerMode(){ return isAdmin(); }
+function grantCommissionerOverride(){ /* admin rights come from the account now */ }
+function canEditTeam(teamId){ return isAdmin() || myTeamIds().includes(Number(teamId)); }
+function showAdminOnly(msg, title){
+  customConfirm(msg || `Only ${adminName()} (admin) can do this.`, () => {}, { title: title || "🔒 Admin only", okText: "OK", okClass: "secondary" });
+  const cancel = document.getElementById("confirmCancelBtn");
+  if(cancel) cancel.style.display = "none";
+}
+
+function onAccountsSnapshot(data){
+  remoteAccounts = (data && typeof data.accounts === "object" && data.accounts) || {};
+  remoteTeams = Array.isArray(data?.teams) ? data.teams : null;
+  remoteLoaded = true;
+  const s = getSession();
+  if(s){
+    const raw = remoteAccounts[s.accountId];
+    if(raw && raw.deleted){
+      // The commissioner removed this account → sign this phone out.
+      clearSession();
+      showToast("You've been signed out on this device.", "warn");
+    } else if(!raw && s.copy && s.copy.id === s.accountId){
+      // Account missing from the league copy → put it back from this phone.
+      saveAccount(Object.assign({}, s.copy));
+    } else if(raw){
+      try { localStorage.setItem(SESSION_KEY, JSON.stringify(Object.assign({}, s, { copy: raw }))); } catch(e){}
+    }
+  }
+  // Re-evaluate the steps (e.g. "loading" → "sign in"), but don't yank someone
+  // out of the middle of typing a PIN or choosing kids.
+  if(gateVisible()){
+    if(gateState.view) renderGate();
+    else runGates();
+  }
+  renderAccountChip();
+  renderBell();
+}
+
+async function hashPin(pin, salt){
+  const bytes = new TextEncoder().encode(`fsmx:${salt}:${pin}`);
+  const d = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(d)).map(b => b.toString(16).padStart(2, "0")).join("");
+}
+function newId(prefix){ return `${prefix}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`; }
+function deviceTz(){ try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch(e){ return ""; } }
+
+// Accounts are merged field-by-field so two people setting up at once never
+// overwrite each other, and league saves (which skip this field) never touch them.
+function saveAccount(acct){
+  acct.updatedAt = Date.now();
+  const clean = JSON.parse(JSON.stringify(acct));
+  state.accounts = Object.assign({}, state.accounts || {}, { [acct.id]: clean });
+  remoteAccounts = Object.assign({}, remoteAccounts || {}, { [acct.id]: clean });
+  if(bootChooserPending?.remoteState){
+    bootChooserPending.remoteState.accounts = Object.assign({}, bootChooserPending.remoteState.accounts || {}, { [acct.id]: clean });
+  }
+  writeLocalCache();
+  const sess = getSession();
+  if(sess && sess.accountId === acct.id){
+    try { localStorage.setItem(SESSION_KEY, JSON.stringify(Object.assign({}, sess, { copy: clean }))); } catch(e){}
+  }
+  renderAccountChip();
+  renderBell();
+  return LEAGUE_DOC.set({ accounts: { [acct.id]: clean } }, { merge: true })
+    .then(() => { kickPushWorker(); return true; })
+    .catch(err => {
+      console.error("Account save failed:", err);
+      showToast("Couldn't save — check your connection and try again.", "error");
+      return false;
+    });
+}
+
+// ─── Platform detection (for install / notification instructions) ─────────
+function detectPlatform(){
+  const ua = navigator.userAgent || "";
+  const isIPadOS = navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1;
+  const ios = /iPad|iPhone|iPod/.test(ua) || isIPadOS;
+  const android = /Android/i.test(ua);
+  const ipad = /iPad/.test(ua) || isIPadOS;
+  let os = ios ? "ios" : android ? "android" : /Mac OS X/.test(ua) ? "mac" : /Windows/.test(ua) ? "windows" : /CrOS/.test(ua) ? "chromeos" : /Linux/.test(ua) ? "linux" : "other";
+  let iosVersion = null, iosVersionText = "";
+  if(ios){
+    const m = ua.match(/OS (\d+)[_.](\d+)/) || ua.match(/Version\/(\d+)\.(\d+)/);
+    if(m){ iosVersion = Number(m[1]) + Number(m[2]) / 100; iosVersionText = `${m[1]}.${m[2]}`; }
+  }
+  const inAppMatch = ua.match(/FBAN|FBAV|FB_IAB|Instagram|Messenger|Snapchat|TikTok|musical_ly|LinkedInApp|Pinterest|Line\/|MicroMessenger|Twitter|GSA\//);
+  const androidWebView = android && /; wv\)/.test(ua);
+  let browser = "other";
+  if(inAppMatch || androidWebView) browser = "inapp";
+  else if(/Ddg\/|DuckDuckGo/.test(ua)) browser = "duckduckgo";
+  else if(/SamsungBrowser/.test(ua)) browser = "samsung";
+  else if(/EdgiOS|EdgA|Edg\//.test(ua)) browser = "edge";
+  else if(/OPiOS|OPT\/|OPR\/|Opera/.test(ua)) browser = "opera";
+  else if(/FxiOS|Firefox\//.test(ua)) browser = "firefox";
+  else if(navigator.brave) browser = "brave";
+  else if(/CriOS|Chrome\//.test(ua)) browser = "chrome";
+  else if(/Safari\//.test(ua) && (ios || os === "mac")) browser = "safari";
+  let inAppName = "";
+  if(inAppMatch){
+    const n = inAppMatch[0];
+    inAppName = /FB|Messenger/.test(n) ? "Facebook" : /Instagram/.test(n) ? "Instagram" : /Snapchat/.test(n) ? "Snapchat" : /TikTok|musical/.test(n) ? "TikTok" : /GSA/.test(n) ? "Google" : /Twitter/.test(n) ? "X" : n.replace(/\W/g, "");
+  }
+  let safariVersion = null;
+  if(browser === "safari"){ const m = ua.match(/Version\/(\d+)/); if(m) safariVersion = Number(m[1]); }
+  return { os, ios, android, ipad, iosVersion, iosVersionText, browser, inAppName, safariVersion, mobile: ios || android };
+}
+
+function isStandalone(){
+  try {
+    if(navigator.standalone === true) return true;
+    return ["standalone", "fullscreen", "minimal-ui", "window-controls-overlay"].some(m => window.matchMedia(`(display-mode: ${m})`).matches);
+  } catch(e){ return false; }
+}
+function browserPassRequested(){ try { return sessionStorage.getItem(BROWSER_PASS_KEY) === "1"; } catch(e){ return false; } }
+// Only the admin may use the league in a plain browser tab (e.g. on a laptop).
+function hasBrowserPass(){ return !isStandalone() && browserPassRequested() && isAdmin(); }
+function pushSupported(){ return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window; }
+
+// ─── Gate flow ──────────────────────────────────────────────────────────────
+function gateVisible(){ return document.getElementById("appGate")?.classList.contains("show"); }
+function currentGateStep(){
+  const standalone = isStandalone();
+  if(!standalone && !browserPassRequested()) return "install";
+  if(!myAccount()) return (remoteLoaded || allAccounts().length || getSession()) ? "signin" : "loading";
+  if(!myAccount().kidsAsked) return "kids";          // one yes/no: do you run any kids' teams?
+  if(!standalone){
+    if(isAdmin()) return null;                       // admin in a browser tab: no install / push needed
+    try { sessionStorage.removeItem(BROWSER_PASS_KEY); } catch(e){}
+    showToast(`Only ${adminName()} can use the league in a browser — install the app instead.`, "warn");
+    return "install";
+  }
+  if(!pushSupported()) return "nopush";
+  if(Notification.permission !== "granted") return "notify";
+  return null;
+}
+function runGates(){
+  const step = currentGateStep();
+  const gate = document.getElementById("appGate");
+  if(!step){
+    if(gate.classList.contains("show")){
+      gate.classList.remove("show");
+      document.documentElement.classList.remove("gate-open");
+    }
+    gateState.step = null;
+    onAppReady();
+    return;
+  }
+  if(gateState.step !== step){
+    gateState = Object.assign(gateState, { step, view: null, pin: "", pin1: "", error: "", kidSel: null });
+  }
+  gate.classList.add("show");
+  document.documentElement.classList.add("gate-open");
+  renderGate();
+}
+
+function onAppReady(){
+  const first = !appReady;
+  appReady = true;
+  renderAccountChip();
+  renderBell();
+  // Cheap when nothing changed; also covers signing in as someone else.
+  syncPushSubscription(false);
+  fetchInbox();
+  if(first) refreshAccountTz();
+  if(pendingDeepLink && bootChoiceMade){ const l = pendingDeepLink; pendingDeepLink = null; handleDeepLink(l); }
+}
+
+const SHARE_ICON = `<svg class="gi" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7.5 7.5 12 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 10H6a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1h-2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`;
+const ADD_ICON = `<svg class="gi" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 8v8M8 12h8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`;
+const DOTS_V = `<b class="gk">⋮</b>`;
+const DOTS_H = `<b class="gk">•••</b>`;
+const MENU_ICON = `<b class="gk">☰</b>`;
+const k = (t) => `<b class="gk">${t}</b>`;
+
+function stepsHtml(steps){
+  return `<ol class="gate-steps">${steps.map((s, i) => `<li class="gate-step"><span class="gate-step-num">${i + 1}</span><div>${s}</div></li>`).join("")}</ol>`;
+}
+
+function installInstructions(p){
+  const openFromHome = p.os === "mac" ? `Open <b>Fantasy SMX</b> from your Dock or Launchpad.`
+    : p.mobile ? `Close this browser and open <b>Fantasy SMX</b> from your Home Screen.` : `Open <b>Fantasy SMX</b> from your desktop, Start menu, or app launcher.`;
+  const copyLink = `<button class="btn secondary btn-mini" data-gate="copy">📋 Copy link</button>`;
+
+  if(p.browser === "inapp"){
+    const where = p.ios ? "Safari" : "Chrome";
+    return {
+      heading: `Open this page in ${where} first`,
+      intro: `You're viewing this inside ${p.inAppName ? `the ${p.inAppName} app` : "another app"}, which can't install apps.`,
+      steps: [
+        p.ios ? `Tap ${DOTS_H} or the ${k("🧭")} compass/share button in the corner and choose <b>Open in Safari</b> (or <b>Open in browser</b>).`
+              : `Tap ${DOTS_V} in the corner and choose <b>Open in Chrome</b> (or <b>Open in browser</b>).`,
+        `No option? ${copyLink} and paste it into ${where}'s address bar.`,
+        `Then follow the install steps shown there.`
+      ]
+    };
+  }
+
+  if(p.ios){
+    // iosVersion = major + minor/100, so iOS 16.4 is 16.04
+    if(p.iosVersion && p.iosVersion < 16.04){
+      return {
+        heading: "Update your iPhone first",
+        intro: `App notifications need iOS 16.4 or newer — this ${p.ipad ? "iPad" : "iPhone"} is on iOS ${p.iosVersionText}.`,
+        steps: [
+          `Open the <b>Settings</b> app → <b>General</b> → <b>Software Update</b>.`,
+          `Install the update, then come back to this page in Safari.`,
+          `Can't update (iPhone 7 or older)? Ask a parent or Jaren to manage your team from their phone — they can add you as a kid's team.`
+        ]
+      };
+    }
+    if(p.browser === "safari"){
+      const shareWhere = p.ipad ? "at the top right of the address bar" : "in the toolbar at the bottom of the screen";
+      return {
+        heading: `Add Fantasy SMX to your Home Screen`,
+        intro: `Takes 15 seconds. ${p.ipad ? "iPads" : "iPhones"} only send notifications to apps on the Home Screen.`,
+        arrow: !p.ipad,
+        steps: [
+          `Tap the <b>Share</b> button ${k(SHARE_ICON)} ${shareWhere}.<div class="gate-tip">On iOS 26, tap ${DOTS_H} first, then <b>Share</b>. Don't see the toolbar? Tap the address bar once or scroll up a little.</div>`,
+          `Scroll down and tap <b>Add to Home Screen</b> ${k(ADD_ICON)}.<div class="gate-tip">Not listed? Tap <b>View More</b> or <b>Edit Actions…</b> at the bottom of the list.</div>`,
+          `Keep <b>Open as Web App</b> switched on, then tap <b>Add</b>.`,
+          openFromHome
+        ]
+      };
+    }
+    const viaMenu = {
+      chrome: `Tap the <b>Share</b> button ${k(SHARE_ICON)} in the address bar (top right).<div class="gate-tip">Older Chrome: tap ${DOTS_H} at the bottom right, then <b>Share</b>.</div>`,
+      firefox: `Tap ${MENU_ICON} at the bottom right, then <b>Share</b> ${k(SHARE_ICON)}.`,
+      edge: `Tap ${DOTS_H} at the bottom, then <b>Share</b> ${k(SHARE_ICON)}.`,
+      opera: `Tap ${MENU_ICON} at the bottom, then <b>Share</b> ${k(SHARE_ICON)}.`,
+      duckduckgo: `Tap ${DOTS_H} (or ${MENU_ICON}), then <b>Share</b> ${k(SHARE_ICON)}.`,
+      brave: `Tap ${DOTS_H} at the bottom right, then <b>Share</b> ${k(SHARE_ICON)}.`
+    }[p.browser];
+    return {
+      heading: `Add Fantasy SMX to your Home Screen`,
+      intro: `${p.ipad ? "iPads" : "iPhones"} only send notifications to apps on the Home Screen.`,
+      steps: [
+        viaMenu || `Easiest: open this page in <b>Safari</b>. ${copyLink}`,
+        `Scroll down and tap <b>Add to Home Screen</b> ${k(ADD_ICON)} <span class="gate-tip-inline">(try <b>More</b> if you don't see it)</span>.`,
+        `Keep <b>Open as Web App</b> on if you see it, then tap <b>Add</b>.`,
+        openFromHome,
+        `Stuck? ${copyLink} — paste it into <b>Safari</b> and follow the Safari steps.`
+      ]
+    };
+  }
+
+  if(p.android){
+    const menus = {
+      chrome: [`Tap ${DOTS_V} at the top right.`, `Tap <b>Add to Home screen</b> (or <b>Install app</b>), then <b>Install</b>.`],
+      samsung: [`Tap the ${k("⤓")} install icon in the address bar — or ${MENU_ICON} at the bottom right.`, `Choose <b>Add page to</b> → <b>Home screen</b> (or <b>Install</b>).`],
+      firefox: [`Tap ${DOTS_V} (top or bottom right).`, `Tap <b>Add app to Home screen</b> (or <b>Install</b>), then <b>Add</b>.`],
+      edge: [`Tap ${DOTS_H} at the bottom.`, `Tap <b>Add to phone</b> (or <b>Install app</b>), then <b>Install</b>.`],
+      opera: [`Tap ${DOTS_V} at the top right.`, `Tap <b>Add to…</b> → <b>Home screen</b>.`],
+      brave: [`Tap ${DOTS_V}.`, `Tap <b>Install app</b> (or <b>Add to Home screen</b>), then <b>Install</b>.`],
+      duckduckgo: [`Tap ${DOTS_V}.`, `Tap <b>Add to Home Screen</b>.`]
+    };
+    const m = menus[p.browser] || [`Open your browser's menu (${DOTS_V} or ${MENU_ICON}).`, `Tap <b>Install app</b> or <b>Add to Home screen</b>.<div class="gate-tip">Not there? ${copyLink} and open it in <b>Chrome</b>.</div>`];
+    return {
+      heading: "Install Fantasy SMX",
+      intro: "Install it once and you'll get alerts like a normal app.",
+      oneTap: true,
+      steps: [...m, openFromHome]
+    };
+  }
+
+  // Desktop
+  if(p.browser === "safari"){
+    if(p.safariVersion && p.safariVersion < 17){
+      return {
+        heading: "Update Safari or use Chrome",
+        intro: "Installing web apps on a Mac needs Safari 17 (macOS Sonoma) or newer.",
+        steps: [`Update macOS (Apple menu → <b>System Settings</b> → <b>General</b> → <b>Software Update</b>) — or open this page in <b>Chrome</b> or <b>Edge</b>. ${copyLink}`]
+      };
+    }
+    return {
+      heading: "Add Fantasy SMX to your Dock",
+      intro: "Macs send notifications to web apps added to the Dock.",
+      steps: [`In the menu bar, click <b>File</b> → <b>Add to Dock…</b> (or the Share button ${k(SHARE_ICON)} → <b>Add to Dock</b>).`, `Click <b>Add</b>.`, openFromHome]
+    };
+  }
+  if(p.browser === "firefox" || p.browser === "opera" || p.browser === "duckduckgo" || p.browser === "other"){
+    return {
+      heading: "Open this page in Chrome or Edge",
+      intro: `${p.browser === "firefox" ? "Firefox" : "This browser"} can't install web apps with notifications on a computer.`,
+      steps: [`${copyLink} and paste it into <b>Google Chrome</b> or <b>Microsoft Edge</b>.`, `Then use the install steps shown there.`]
+    };
+  }
+  const desk = p.browser === "edge"
+    ? [`Click ${DOTS_H} at the top right → <b>Apps</b> → <b>Install this site as an app</b>.`, `Click <b>Install</b>.`]
+    : [`Click the install icon ${k("⊕")} at the right end of the address bar.<div class="gate-tip">Or ${DOTS_V} → <b>Cast, save, and share</b> → <b>Install page as app…</b></div>`, `Click <b>Install</b>.`];
+  return { heading: "Install Fantasy SMX", intro: "Install it as an app on this computer to get alerts.", oneTap: true, steps: [...desk, openFromHome] };
+}
+
+function gateShell(inner, opts){
+  opts = opts || {};
+  const steps = ["install", "signin", "notify"];
+  const prog = opts.progress || (gateState.step === "kids" ? "signin" : gateState.step);
+  const idx = Math.max(0, steps.indexOf(prog));
+  return `
+    <div class="gate-wrap">
+      <div class="gate-head">
+        <img class="gate-logo" src="icons/icon-192.png" alt="" />
+        <div class="gate-progress">${steps.map((s, i) => `<span class="gate-dot ${i < idx ? "done" : i === idx ? "on" : ""}"></span>`).join("")}</div>
+      </div>
+      ${inner}
+    </div>`;
+}
+
+function renderGate(){
+  const gate = document.getElementById("appGate");
+  if(!gate) return;
+  const step = gateState.step;
+  if(step === "install") gate.innerHTML = renderInstallGate();
+  else if(step === "loading") gate.innerHTML = gateShell(`<div class="gate-title">Loading the league…</div><div class="gate-sub">Connecting to the family league.</div><div class="gate-spinner"></div>`, { progress: "signin" });
+  else if(step === "signin") gate.innerHTML = renderSigninGate();
+  else if(step === "kids") gate.innerHTML = renderKidsGate();
+  else if(step === "notify" || step === "nopush") gate.innerHTML = renderNotifyGate();
+  wireGate();
+}
+
+function renderInstallGate(){
+  const p = detectPlatform();
+  const info = installInstructions(p);
+  const oneTap = info.oneTap && deferredInstallPrompt
+    ? `<button class="gate-big-btn" data-gate="install-now">⬇️ Install Fantasy SMX</button><div class="gate-or">or do it by hand</div>` : "";
+  return gateShell(`
+    <div class="gate-title">${escHtml(info.heading)}</div>
+    <div class="gate-sub">${info.intro}</div>
+    ${oneTap}
+    ${stepsHtml(info.steps)}
+    <div class="gate-note">✅ Already installed? Open <b>Fantasy SMX</b> from your ${p.mobile ? "Home Screen" : "apps"} — the league only runs in the app so everyone gets their alerts.</div>
+    <button class="gate-link" data-gate="browser-pass">Admin: sign in to use this browser</button>
+    ${info.arrow ? `<div class="gate-arrow" aria-hidden="true">↓</div>` : ""}
+  `, { progress: "install" });
+}
+
+function teamStatusFor(teamId){
+  const owner = FSMXCore.ownerOfTeam({ accounts: accountsMap() }, teamId);
+  const managers = FSMXCore.managersOfTeam({ accounts: accountsMap() }, teamId).filter(a => !owner || a.id !== owner.id);
+  return { owner, managers };
+}
+
+function renderSigninGate(){
+  const v = gateState.view;
+  const teams = gateTeams();
+  if(v === "pin" || v === "create" || v === "confirm"){
+    const acct = gateState.accountId ? allAccounts().find(a => a.id === gateState.accountId) : null;
+    const name = acct ? acct.name : (gateState.creating?.name || "");
+    const title = v === "pin" ? `Hi ${escHtml(name)} 👋` : v === "create" ? `Create a PIN for ${escHtml(name)}` : "Type it once more";
+    const sub = v === "pin" ? "Enter your 4-digit PIN." : v === "create" ? "Pick any 4 digits. You'll only need it when you sign in on a new phone." : "Just to be sure.";
+    return gateShell(`
+      <button class="gate-back" data-gate="back">‹ Back</button>
+      <div class="gate-title">${title}</div>
+      <div class="gate-sub">${sub}</div>
+      <div class="pin-dots">${[0,1,2,3].map(i => `<span class="${i < gateState.pin.length ? "on" : ""}"></span>`).join("")}</div>
+      <div class="pin-error">${escHtml(gateState.error || "")}</div>
+      <div class="pin-pad">
+        ${[1,2,3,4,5,6,7,8,9].map(n => `<button data-pin="${n}">${n}</button>`).join("")}
+        <span></span><button data-pin="0">0</button><button data-pin="del" aria-label="Delete">⌫</button>
+      </div>
+      ${v === "pin" ? `<button class="gate-link" data-gate="forgot">Forgot your PIN?</button>` : ""}
+    `, { progress: "signin" });
+  }
+  if(v === "helper"){
+    return gateShell(`
+      <button class="gate-back" data-gate="back">‹ Back</button>
+      <div class="gate-title">What's your name?</div>
+      <div class="gate-sub">For parents and helpers who don't have a team of their own but run a kid's team.</div>
+      <input id="gateHelperName" class="gate-input" placeholder="e.g. Mom" maxlength="24" autocomplete="off" />
+      <div class="pin-error">${escHtml(gateState.error || "")}</div>
+      <button class="gate-big-btn" data-gate="helper-next">Next</button>
+    `, { progress: "signin" });
+  }
+  // Team picker
+  return gateShell(`
+    <div class="gate-title">Which one is <span style="color:var(--accent)">you</span>?</div>
+    <div class="gate-sub">Tap <b>your own name</b> — not your kids'. You'll add any kids you run on the next screen. This phone stays signed in as you, and you can only change your own team plus your kids' teams.</div>
+    <div class="gate-team-grid">
+      ${teams.map(t => {
+        const { owner, managers } = teamStatusFor(t.id);
+        const meta = owner ? "Sign in" : managers.length ? `👦 Kid's team · run by ${managers.map(m => m.name).join(" & ")}` : "New — set up";
+        return `<button class="gate-team-btn ${owner ? "claimed" : ""}" data-team="${t.id}">
+          <span class="gt-avatar">${escHtml((t.name || "?").slice(0, 1).toUpperCase())}</span>
+          <span class="gt-name">${escHtml(t.name)}</span>
+          <span class="gt-meta">${escHtml(meta)}</span>
+        </button>`;
+      }).join("")}
+    </div>
+    ${allAccounts().filter(a => a.teamId == null || a.teamId === "").map(a => `
+      <button class="gate-team-btn wide claimed" data-account="${a.id}">
+        <span class="gt-avatar">${escHtml(a.name.slice(0, 1).toUpperCase())}</span>
+        <span class="gt-name">${escHtml(a.name)}</span><span class="gt-meta">Helper · Sign in</span>
+      </button>`).join("")}
+    <button class="gate-link" data-gate="helper">I don't have my own team — I only run a kid's team</button>
+  `, { progress: "signin" });
+}
+
+function kidTeamOptions(acct){
+  // Any team without its own account (other than yours). A kid can have several
+  // parents — every parent who picks them gets their alerts and can manage them.
+  return gateTeams().filter(t => t.id !== Number(acct.teamId) && !FSMXCore.ownerOfTeam({ accounts: accountsMap() }, t.id));
+}
+function renderKidsGate(){
+  const acct = myAccount();
+  if(!acct) return "";
+  const view = gateState.kidsView || (acct.teamId == null ? "pick" : "ask");
+  if(view === "ask"){
+    return gateShell(`
+      <div class="gate-title">Do you run a team for any kids?</div>
+      <div class="gate-sub">Kids don't need their own phone. If you make picks for a kid, add their team and you'll manage it and get their alerts. Both parents can add the same kid.</div>
+      <button class="gate-big-btn" data-gate="kids-yes">👦 Yes, I run a kid's team</button>
+      <button class="gate-big-btn gate-btn-secondary" data-gate="kids-no">No, just me</button>
+      <div class="gate-note">You can change this anytime from your name at the top of the app.</div>
+    `);
+  }
+  if(!gateState.kidSel) gateState.kidSel = [...(acct.kidTeamIds || [])];
+  const sel = new Set(gateState.kidSel);
+  const options = kidTeamOptions(acct);
+  return gateShell(`
+    ${acct.teamId != null ? `<button class="gate-back" data-gate="kids-back">‹ Back</button>` : ""}
+    <div class="gate-title">Pick your kids' teams</div>
+    <div class="gate-sub">Tap every kid you run. If the other parent already added them, add them too — you'll <b>both</b> get their alerts and can both manage their team.</div>
+    <div class="gate-team-grid">
+      ${options.map(t => {
+        const others = FSMXCore.managersOfTeam({ accounts: accountsMap() }, t.id).filter(m => m.id !== acct.id);
+        return `<button class="gate-team-btn ${sel.has(t.id) ? "sel" : ""}" data-kidpick="${t.id}">
+          <span class="gt-check">${sel.has(t.id) ? "✓" : ""}</span>
+          <span class="gt-name">${escHtml(t.name)}</span>
+          <span class="gt-meta">${others.length ? `Also run by ${escHtml(others.map(m => m.name).join(" & "))}` : "Kid's team"}</span>
+        </button>`;
+      }).join("") || `<div class="gate-sub">Every team already has its own account.</div>`}
+    </div>
+    <button class="gate-big-btn" data-gate="kids-done">${sel.size ? `Done — I run ${sel.size} kid${sel.size > 1 ? "s'" : "'s"} team${sel.size > 1 ? "s" : ""}` : "Done"}</button>
+  `);
+}
+
+function renderNotifyGate(){
+  const p = detectPlatform();
+  if(gateState.step === "nopush"){
+    const steps = p.ios
+      ? [`Update to iOS 16.4 or newer: <b>Settings</b> → <b>General</b> → <b>Software Update</b>.`, `Then open Fantasy SMX from your Home Screen again.`]
+      : [`Open this page in <b>Chrome</b> or <b>Edge</b> and install it from there. <button class="btn secondary btn-mini" data-gate="copy">📋 Copy link</button>`];
+    return gateShell(`<div class="gate-title">This device can't get alerts</div><div class="gate-sub">Notifications are how the league tells you it's your pick or a rider is hurt, so they're required.</div>${stepsHtml(steps)}`, { progress: "notify" });
+  }
+  const perm = Notification.permission;
+  if(perm === "denied"){
+    let steps;
+    if(p.ios) steps = [`Open the iPhone <b>Settings</b> app.`, `Tap <b>Notifications</b> → <b>Fantasy SMX</b>.`, `Turn on <b>Allow Notifications</b> (Banners + Sounds recommended).`, `Come back here and tap <b>Check again</b>.`];
+    else if(p.android) steps = [`Press and hold the <b>Fantasy SMX</b> icon on your Home screen → <b>App info</b> ${k("ⓘ")}.`, `Tap <b>Notifications</b> and switch them <b>on</b>.`, `<span class="gate-tip-inline">No App info? Chrome → ${DOTS_V} → <b>Settings</b> → <b>Site settings</b> → <b>Notifications</b> → allow this site.</span>`, `Come back and tap <b>Check again</b>.`];
+    else if(p.os === "mac" && p.browser === "safari") steps = [`Open  → <b>System Settings</b> → <b>Notifications</b>.`, `Choose <b>Fantasy SMX</b> and turn on <b>Allow notifications</b>.`, `Come back and click <b>Check again</b>.`];
+    else steps = [`Click the ${k("ⓘ")} / ${k("🔒")} icon at the left of the app's title or address bar.`, `Set <b>Notifications</b> to <b>Allow</b>.`, `On Windows/Mac also make sure ${p.browser === "edge" ? "Edge" : "Chrome"} is allowed in the system notification settings.`, `Click <b>Check again</b>.`];
+    return gateShell(`
+      <div class="gate-title">Notifications are blocked</div>
+      <div class="gate-sub">They're switched off for Fantasy SMX on this device. Here's how to turn them back on:</div>
+      ${stepsHtml(steps)}
+      <button class="gate-big-btn" data-gate="recheck">Check again</button>
+    `, { progress: "notify" });
+  }
+  const acct = myAccount();
+  const kids = (acct?.kidTeamIds || []).map(id => teamById(id)?.name).filter(Boolean);
+  return gateShell(`
+    <div class="gate-title">Last step: turn on alerts</div>
+    <div class="gate-sub">The league only buzzes you when it matters${kids.length ? ` — for you and ${escHtml(kids.join(" & "))}` : ""}:</div>
+    <div class="gate-perks">
+      <div>🏍️ <b>It's your pick</b> in the draft</div>
+      <div>🚑 <b>A rider got hurt</b> or missed a race and needs a standby</div>
+      <div>🏁 <b>Results are in</b> — your points and where you rank</div>
+      <div>🆕 <b>New season</b> and draft announcements</div>
+    </div>
+    <button class="gate-big-btn" data-gate="enable-push">🔔 Turn on notifications</button>
+    <div class="pin-error">${escHtml(gateState.error || "")}</div>
+    <div class="gate-note">When your ${p.ios ? "iPhone" : p.android ? "phone" : "browser"} asks, tap <b>Allow</b>.</div>
+  `, { progress: "notify" });
+}
+
+function wireGate(){
+  const gate = document.getElementById("appGate");
+  gate.querySelectorAll("[data-gate]").forEach(el => { el.onclick = () => onGateAction(el.dataset.gate, el); });
+  gate.querySelectorAll("[data-team]").forEach(el => { el.onclick = () => onPickTeam(Number(el.dataset.team)); });
+  gate.querySelectorAll("[data-account]").forEach(el => {
+    el.onclick = () => {
+      const a = allAccounts().find(x => x.id === el.dataset.account);
+      if(!a) return;
+      gateState.accountId = a.id; gateState.pin = ""; gateState.error = "";
+      if(!a.pinHash){ gateState.creating = { existingId: a.id, name: a.name }; gateState.view = "create"; }
+      else gateState.view = "pin";
+      renderGate();
+    };
+  });
+  gate.querySelectorAll("[data-kidpick]").forEach(el => {
+    el.onclick = () => {
+      const id = Number(el.dataset.kidpick);
+      const set = new Set(gateState.kidSel || []);
+      set.has(id) ? set.delete(id) : set.add(id);
+      gateState.kidSel = [...set];
+      renderGate();
+    };
+  });
+  gate.querySelectorAll("[data-pin]").forEach(el => { el.onclick = () => onPinKey(el.dataset.pin); });
+  const helper = document.getElementById("gateHelperName");
+  if(helper){ setTimeout(() => helper.focus(), 50); helper.onkeydown = (e) => { if(e.key === "Enter") onGateAction("helper-next"); }; }
+}
+
+document.addEventListener("keydown", (e) => {
+  if(!gateVisible() || !["pin", "create", "confirm"].includes(gateState.view)) return;
+  if(/^[0-9]$/.test(e.key)) onPinKey(e.key);
+  else if(e.key === "Backspace") onPinKey("del");
+});
+
+function onPickTeam(teamId, confirmed){
+  const { owner, managers } = teamStatusFor(teamId);
+  if(!owner && managers.length && !confirmed){
+    const nm = gateTeams().find(t => t.id === teamId)?.name || "This team";
+    customConfirm(`${nm} is a kid's team run by ${managers.map(m => m.name).join(" & ")}. Kids don't need their own phone.\n\nIf you're a parent, tap Cancel and pick YOUR name — you can add ${nm} right after.\n\nOnly continue if you are ${nm}, on your own phone.`,
+      () => onPickTeam(teamId, true), { title: `Are you ${nm}?`, okText: `Yes, I'm ${nm}` });
+    return;
+  }
+  gateState.teamId = teamId;
+  gateState.error = "";
+  gateState.pin = "";
+  if(owner && !owner.pinHash){
+    // PIN was reset by the commissioner → straight to choosing a new one.
+    gateState.accountId = owner.id;
+    gateState.creating = { existingId: owner.id, name: owner.name };
+    gateState.view = "create";
+  } else if(owner){
+    gateState.accountId = owner.id;
+    gateState.view = "pin";
+  } else {
+    gateState.accountId = null;
+    gateState.creating = { teamId, name: teamById(teamId)?.name || gateTeams().find(t => t.id === teamId)?.name || "Player", kidTeamIds: [] };
+    if(teamId === FSMXCore.ADMIN_TEAM_ID){
+      // The admin team can't be claimed by just anyone — prove it with the league PIN.
+      requirePin(`${gateState.creating.name} is the admin account. Enter the league PIN to set it up.`, () => {
+        gateState.view = "create"; renderGate();
+      }, { title: "Admin setup", leaguePin: true });
+      return;
+    }
+    gateState.view = "create";
+  }
+  renderGate();
+}
+
+async function onPinKey(key){
+  if(key === "del"){ gateState.pin = gateState.pin.slice(0, -1); gateState.error = ""; renderGate(); return; }
+  if(gateState.pin.length >= 4) return;
+  gateState.pin += key;
+  gateState.error = "";
+  renderGate();
+  if(gateState.pin.length < 4) return;
+  const pin = gateState.pin;
+  await new Promise(r => setTimeout(r, 120));
+  if(gateState.view === "pin"){
+    const acct = allAccounts().find(a => a.id === gateState.accountId);
+    if(!acct){ gateState.view = null; renderGate(); return; }
+    // The league PIN doubles as a recovery key, but only for the admin account.
+    const recovery = pin === RESULTS_PIN && FSMXCore.isAdminAccount(acct);
+    const ok = (await hashPin(pin, acct.salt)) === acct.pinHash || recovery;
+    if(!ok){ gateState.pin = ""; gateState.error = "That's not it — try again."; renderGate(); shakePin(); return; }
+    if(recovery && (await hashPin(pin, acct.salt)) !== acct.pinHash){
+      // League PIN works as a recovery key → set a fresh personal PIN.
+      gateState.creating = { existingId: acct.id, name: acct.name };
+      gateState.view = "create"; gateState.pin = "";
+      showToast("League PIN accepted — choose a new personal PIN.", "info");
+      renderGate();
+      return;
+    }
+    setSession(acct.id);
+    showToast(`Signed in as ${acct.name}`, "success");
+    runGates();
+    return;
+  }
+  if(gateState.view === "create"){
+    gateState.pin1 = pin; gateState.pin = ""; gateState.view = "confirm"; renderGate(); return;
+  }
+  if(gateState.view === "confirm"){
+    if(pin !== gateState.pin1){ gateState.pin = ""; gateState.pin1 = ""; gateState.view = "create"; gateState.error = "Those didn't match — start again."; renderGate(); shakePin(); return; }
+    const c = gateState.creating || {};
+    if(c.existingId){
+      const acct = allAccounts().find(a => a.id === c.existingId);
+      if(acct){
+        acct.salt = newId("s");
+        acct.pinHash = await hashPin(pin, acct.salt);
+        await saveAccount(acct);
+        setSession(acct.id);
+        showToast("New PIN saved.", "success");
+      }
+      runGates();
+      return;
+    }
+    gateState.creating.pin = pin;
+    gateState.pin = "";
+    await finishCreateAccount();
+  }
+}
+function shakePin(){
+  const el = document.querySelector("#appGate .pin-dots");
+  if(el){ el.classList.remove("shake"); void el.offsetWidth; el.classList.add("shake"); }
+  try { navigator.vibrate && navigator.vibrate(120); } catch(e){}
+}
+
+async function finishCreateAccount(){
+  const c = gateState.creating || {};
+  if(!c.pin) return;
+  // Someone else may have claimed this team a moment ago.
+  if(c.teamId != null && FSMXCore.ownerOfTeam({ accounts: accountsMap() }, c.teamId)){
+    gateState.view = null; gateState.error = "";
+    showToast("Someone just set up that team — tap it to sign in.", "warn");
+    renderGate();
+    return;
+  }
+  const salt = newId("s");
+  const acct = {
+    id: newId("a_"),
+    name: c.name,
+    salt,
+    pinHash: await hashPin(c.pin, salt),
+    teamId: c.teamId != null ? c.teamId : null,
+    kidTeamIds: [],
+    // Helpers exist to run kids' teams, so they go straight to picking them.
+    kidsAsked: false,
+    prefs: { results: true },
+    tz: deviceTz(),
+    createdAt: Date.now()
+  };
+  // A kid getting their own phone: they take over their team from the parents.
+  allAccounts().forEach(other => {
+    if(acct.teamId != null && (other.kidTeamIds || []).includes(acct.teamId)){
+      other.kidTeamIds = other.kidTeamIds.filter(id => id !== acct.teamId);
+      saveAccount(other);
+    }
+  });
+  const ok = await saveAccount(acct);
+  if(!ok) return;
+  setSession(acct.id);
+  gateState.creating = null;
+  showToast(`Welcome, ${acct.name}! 🏁`, "success");
+  gateState.step = null;                    // fresh start for the kids question
+  gateState.kidsView = acct.teamId == null ? "pick" : "ask";
+  runGates();
+}
+
+async function onGateAction(action){
+  const p = detectPlatform();
+  if(action === "copy"){
+    const url = APP_URL;
+    try { await navigator.clipboard.writeText(url); showToast("Link copied — paste it into your browser.", "success"); }
+    catch(e){ prompt("Copy this link:", url); }
+    return;
+  }
+  if(action === "install-now" && deferredInstallPrompt){
+    const ev = deferredInstallPrompt;
+    deferredInstallPrompt = null;
+    ev.prompt();
+    try {
+      const choice = await ev.userChoice;
+      if(choice && choice.outcome === "accepted") showGateInstalled();
+      else renderGate();
+    } catch(e){ renderGate(); }
+    return;
+  }
+  if(action === "browser-pass"){
+    // Goes to sign-in; only the admin account is let through without the app.
+    try { sessionStorage.setItem(BROWSER_PASS_KEY, "1"); } catch(e){}
+    runGates();
+    return;
+  }
+  if(action === "back"){
+    // Backing out of "Change PIN" while signed in just closes the screen.
+    if(gateState.view === "create" && gateState.creating?.existingId && myAccount()){ gateState.creating = null; runGates(); return; }
+    if(gateState.view === "confirm"){ gateState.view = "create"; }
+    else gateState.view = null;
+    gateState.pin = ""; gateState.error = "";
+    renderGate();
+    return;
+  }
+  if(action === "forgot"){
+    const acct = allAccounts().find(a => a.id === gateState.accountId);
+    customConfirm(FSMXCore.isAdminAccount(acct)
+      ? "Type the league PIN in the PIN box to choose a new personal PIN."
+      : `Ask ${adminName()} to reset it (Settings → Accounts). You'll pick a new one the next time you sign in.`, () => {}, { title: "Forgot PIN", okText: "Got it", okClass: "secondary" });
+    return;
+  }
+  if(action === "helper"){ gateState.view = "helper"; gateState.error = ""; renderGate(); return; }
+  if(action === "helper-next"){
+    const name = (document.getElementById("gateHelperName")?.value || "").trim();
+    if(name.length < 2){ gateState.error = "Type your name."; renderGate(); return; }
+    if(allAccounts().some(a => a.name.toLowerCase() === name.toLowerCase())){ gateState.error = "That name's taken — sign in from the list instead."; renderGate(); return; }
+    gateState.creating = { teamId: null, name, kidTeamIds: [] };
+    gateState.view = "create"; gateState.pin = ""; gateState.error = "";
+    renderGate();
+    return;
+  }
+  if(action === "kids-no" || action === "kids-done"){
+    const acct = myAccount();
+    if(!acct) return;
+    acct.kidTeamIds = action === "kids-no" ? (acct.kidTeamIds || []) : [...(gateState.kidSel || [])];
+    acct.kidsAsked = true;
+    await saveAccount(acct);
+    gateState.kidsView = null; gateState.kidSel = null;
+    if(acct.kidTeamIds.length) showToast(`You run ${acct.kidTeamIds.map(id => teamById(id)?.name || "").join(" & ")} — their alerts come to you.`, "success");
+    runGates();
+    return;
+  }
+  if(action === "kids-yes"){ gateState.kidsView = "pick"; renderGate(); return; }
+  if(action === "kids-back"){ gateState.kidsView = "ask"; renderGate(); return; }
+  if(action === "recheck"){ runGates(); if(Notification.permission === "granted") syncPushSubscription(true); return; }
+  if(action === "enable-push"){
+    try {
+      const perm = await Notification.requestPermission();
+      if(perm !== "granted"){ runGates(); return; }
+      gateState.error = "";
+      const ok = await syncPushSubscription(true);
+      if(ok) sendTestPush(true);
+    } catch(err){
+      gateState.error = `Couldn't turn them on: ${err.message || err}`;
+      renderGate();
+      return;
+    }
+    runGates();
+    return;
+  }
+  void p;
+}
+
+function showGateInstalled(){
+  const p = detectPlatform();
+  document.getElementById("appGate").innerHTML = gateShell(`
+    <div class="gate-title">Installed! 🎉</div>
+    <div class="gate-sub">Now open <b>Fantasy SMX</b> from your ${p.mobile ? "Home Screen" : "apps"} to sign in and turn on alerts. You can close this ${p.mobile ? "browser tab" : "tab"}.</div>
+  `, { progress: "signin" });
+}
+
+// ─── Push subscription ──────────────────────────────────────────────────────
+function urlB64ToUint8Array(base64){
+  const pad = "=".repeat((4 - base64.length % 4) % 4);
+  const raw = atob((base64 + pad).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(raw, c => c.charCodeAt(0));
+}
+function deviceLabel(){
+  const p = detectPlatform();
+  const dev = p.ios ? (p.ipad ? "iPad" : "iPhone") : p.android ? "Android" : p.os === "mac" ? "Mac" : p.os === "windows" ? "Windows PC" : p.os === "chromeos" ? "Chromebook" : "Computer";
+  const br = { safari: "Safari", chrome: "Chrome", edge: "Edge", firefox: "Firefox", samsung: "Samsung Internet", opera: "Opera", brave: "Brave" }[p.browser] || "";
+  return br && !p.ios ? `${dev} · ${br}` : dev;
+}
+async function registerServiceWorker(){
+  if(!("serviceWorker" in navigator)) return null;
+  try {
+    swRegistration = await navigator.serviceWorker.register("sw.js", { scope: "./" });
+    navigator.serviceWorker.addEventListener("message", (e) => {
+      const msg = e.data || {};
+      if(msg.type === "navigate" && msg.url) handleDeepLink(msg.url);
+      if(msg.type === "push"){
+        // Bump the count right away, then sync with the log once it's written.
+        inbox.unread = Math.max(inbox.unread, Number(msg.data?.badge) || inbox.unread + 1);
+        renderBell();
+        fetchInbox(5000);
+      }
+    });
+    const s = getSession();
+    if(s) tellServiceWorkerAccount(s.accountId);
+    return swRegistration;
+  } catch(err){
+    console.warn("Service worker registration failed:", err);
+    return null;
+  }
+}
+function tellServiceWorkerAccount(accountId){
+  try {
+    navigator.serviceWorker?.ready.then(reg => reg.active && reg.active.postMessage({ type: "account", accountId }));
+  } catch(e){}
+}
+// Makes sure this device has a push subscription and the worker knows which
+// account it belongs to. Cheap to call: only talks to the worker when needed.
+async function syncPushSubscription(force){
+  if(!pushSupported() || Notification.permission !== "granted") return false;
+  const acct = myAccount();
+  if(!acct) return false;
+  try {
+    const reg = swRegistration || await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if(!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8Array(VAPID_PUBLIC_KEY) });
+    const json = sub.toJSON();
+    let last = null;
+    try { last = JSON.parse(localStorage.getItem(PUSH_SYNC_KEY) || "null"); } catch(e){}
+    const fresh = last && last.accountId === acct.id && last.endpoint === json.endpoint && Date.now() - last.at < 3 * 86400000;
+    if(fresh && !force) return true;
+    const res = await fetch(`${PUSH_API}/subscribe`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ accountId: acct.id, subscription: json, device: deviceLabel() })
+    });
+    if(!res.ok) throw new Error(`push service said ${res.status}`);
+    localStorage.setItem(PUSH_SYNC_KEY, JSON.stringify({ accountId: acct.id, endpoint: json.endpoint, at: Date.now() }));
+    return true;
+  } catch(err){
+    console.warn("Push subscription sync failed:", err);
+    addEphemeralLog(`⚠️ Push registration failed: ${err.message || err}`, "warn");
+    return false;
+  }
+}
+async function unregisterPushForThisDevice(){
+  try {
+    const reg = swRegistration || await navigator.serviceWorker?.ready;
+    const sub = reg && await reg.pushManager.getSubscription();
+    if(sub) await fetch(`${PUSH_API}/unsubscribe`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: sub.endpoint }) });
+  } catch(e){}
+}
+async function sendTestPush(quiet){
+  const acct = myAccount();
+  if(!acct) return;
+  try {
+    const reg = swRegistration || await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    const res = await fetch(`${PUSH_API}/test`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ accountId: acct.id, endpoint: sub?.endpoint })
+    });
+    const out = await res.json().catch(() => ({}));
+    if(!quiet) showToast(out.ok ? "Test sent — watch for it! 🔔" : (out.error || "Test didn't go through."), out.ok ? "success" : "error");
+  } catch(err){
+    if(!quiet) showToast("Couldn't reach the notification service.", "error");
+  }
+}
+let kickTimer = null;
+function kickPushWorker(){
+  clearTimeout(kickTimer);
+  kickTimer = setTimeout(() => {
+    try { fetch(`${PUSH_API}/kick`, { method: "POST", keepalive: true, headers: { "Content-Type": "application/json" }, body: "{}" }).catch(() => {}); } catch(e){}
+  }, 2500);
+}
+function refreshAccountTz(){
+  const acct = myAccount();
+  const tz = deviceTz();
+  if(acct && tz && acct.tz !== tz){ acct.tz = tz; saveAccount(acct); }
+}
+
+// ─── Header: account chip + to-do bell ──────────────────────────────────────
+function renderAccountChip(){
+  const host = document.getElementById("acctChip");
+  if(!host) return;
+  const acct = myAccount();
+  if(!acct){ host.style.display = "none"; return; }
+  host.style.display = "inline-flex";
+  const kids = (acct.kidTeamIds || []).length;
+  host.innerHTML = `<span class="acct-avatar">${escHtml(acct.name.slice(0, 1).toUpperCase())}</span><span class="acct-name">${escHtml(acct.name)}</span>${kids ? `<span class="acct-kids">+${kids}</span>` : ""}${FSMXCore.isAdminAccount(acct) ? `<span class="acct-kids" title="Admin">★</span>` : ""}`;
+}
+function myTodos(){
+  const acct = myAccount();
+  if(!acct) return [];
+  return FSMXCore.todosForAccount(Object.assign({}, state, { accounts: accountsMap() }), acct.id);
+}
+// ─── Personal notification log + app badge ──────────────────────────────────
+// Every alert the worker sends is also saved to that person's log. The app-icon
+// badge (and the red number on the bell) = unread alerts; opening the bell
+// marks them read and clears the badge. To-dos show as a gold dot until done.
+let inbox = { items: [], unread: 0, loaded: false, accountId: null };
+async function inboxCall(path, extra){
+  const acct = myAccount();
+  if(!acct) return null;
+  const res = await fetch(`${PUSH_API}${path}`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(Object.assign({ accountId: acct.id }, extra || {}))
+  });
+  return res.ok ? res.json() : null;
+}
+let inboxFetchTimer = null;
+function fetchInbox(delay){
+  clearTimeout(inboxFetchTimer);
+  inboxFetchTimer = setTimeout(async () => {
+    try {
+      const acct = myAccount();
+      if(!acct) return;
+      const out = await inboxCall("/inbox");
+      if(!out) return;
+      inbox = { items: out.items || [], unread: out.unread || 0, loaded: true, accountId: acct.id };
+      renderBell();
+    } catch(e){ /* offline — keep what we have */ }
+  }, delay || 0);
+}
+async function closeDeliveredNotifications(){
+  try {
+    const reg = swRegistration || await navigator.serviceWorker?.ready;
+    const list = reg ? await reg.getNotifications() : [];
+    list.forEach(n => n.close());
+  } catch(e){}
+}
+function markInboxRead(){
+  closeDeliveredNotifications();
+  if(!inbox.unread){ setAppBadgeCount(0); return; }
+  inbox.items.forEach(i => { i.read = true; });
+  inbox.unread = 0;
+  renderBell();
+  inboxCall("/inbox/read").catch(() => {});
+}
+function clearInbox(){
+  inbox.items = []; inbox.unread = 0;
+  renderBell();
+  closeDeliveredNotifications();
+  inboxCall("/inbox/clear").catch(() => {});
+}
+function setAppBadgeCount(n){
+  try {
+    if(!("setAppBadge" in navigator)) return;
+    n > 0 ? navigator.setAppBadge(n) : navigator.clearAppBadge();
+  } catch(e){}
+}
+function timeAgo(ts){
+  const m = Math.round((Date.now() - ts) / 60000);
+  if(m < 1) return "just now";
+  if(m < 60) return `${m}m ago`;
+  const h = Math.round(m / 60);
+  if(h < 24) return `${h}h ago`;
+  const d = Math.round(h / 24);
+  return d < 7 ? `${d}d ago` : new Date(ts).toLocaleDateString();
+}
+
+function renderBell(){
+  const btn = document.getElementById("bellBtn");
+  if(!btn) return;
+  const acct = myAccount();
+  btn.style.display = acct ? "flex" : "none";
+  if(acct && inbox.accountId && inbox.accountId !== acct.id){ inbox = { items: [], unread: 0, loaded: false, accountId: null }; }
+  const todos = myTodos();
+  const unread = acct ? inbox.unread : 0;
+  const badge = document.getElementById("bellBadge");
+  badge.textContent = unread > 99 ? "99+" : unread;
+  badge.style.display = unread ? "flex" : "none";
+  document.getElementById("bellDot").style.display = !unread && todos.length ? "block" : "none";
+  btn.classList.toggle("has-todos", unread > 0 || todos.length > 0);
+  if(acct && inbox.loaded) setAppBadgeCount(unread);
+  if(document.getElementById("todoSheet")?.classList.contains("show")) renderTodoSheet();
+}
+function openSheet(id){ document.getElementById(id).classList.add("show"); }
+function closeSheet(id){ document.getElementById(id).classList.remove("show"); }
+
+function renderTodoSheet(){
+  const body = document.getElementById("todoSheetBody");
+  const todos = myTodos();
+  const st = Object.assign({}, state, { accounts: accountsMap() });
+  const ds = FSMXCore.draftStatus(st);
+  const acct = myAccount();
+  let html = `<div class="sheet-section-head" style="margin-top:0;"><span>To-dos</span><span>${todos.length || ""}</span></div>`;
+  if(!todos.length){
+    html += `<div class="todo-empty"><div class="todo-empty-icon">✅</div><div><b>You're all caught up.</b></div><div class="muted small">We'll buzz you when there's something to do.</div></div>`;
+  } else {
+    html += todos.map((t, i) => {
+      const d = FSMXCore.describeTodo(st, t);
+      return `<div class="todo-item todo-${t.kind}">
+        <div class="todo-text"><div class="todo-title">${escHtml(d.title)}</div><div class="todo-body">${escHtml(d.body)}</div></div>
+        <button class="btn green btn-mini" data-todo="${i}">${escHtml(d.action)}</button>
+      </div>`;
+    }).join("");
+  }
+  // League pulse
+  const pulse = [];
+  if(ds.open && ds.next) pulse.push(`🏍️ Draft: <b>${escHtml(teamById(ds.next.teamId)?.name || "")}</b> is on the clock (${escHtml(FSMXCore.pickLabel(ds))}) · ${ds.made}/${ds.total} picks made`);
+  else if(ds.complete) pulse.push(`✅ Draft complete`);
+  const last = FSMXCore.latestScoredRound(st);
+  if(last) pulse.push(`🏁 Last scored: <b>${escHtml(FSMXCore.shortRoundName(st, last.round))}</b>`);
+  const table = FSMXCore.standingsTable(st);
+  if(table[0] && last) pulse.push(`🏆 Leader: <b>${escHtml(table[0].name)}</b> (${table[0].total})`);
+  if(pulse.length) html += `<div class="todo-pulse">${pulse.map(x => `<div>${x}</div>`).join("")}</div>`;
+  // Personal notification log
+  html += `<div class="sheet-section-head"><span>Recent notifications</span>${inbox.items.length ? `<button class="btn secondary btn-mini" id="clearInboxBtn">Clear all</button>` : ""}</div>`;
+  if(!inbox.items.length){
+    html += `<div class="muted small" style="padding:6px 2px 10px;">${inbox.loaded ? "Nothing yet — alerts you get will show up here." : "Loading…"}</div>`;
+  } else {
+    html += inbox.items.map((n, i) => `<div class="notif-item ${n.read ? "" : "unread"}" data-notif="${i}">
+      <span class="notif-dot"></span>
+      <div><div class="notif-title">${escHtml(n.title)}</div><div class="notif-body">${escHtml(n.body)}</div><div class="notif-time">${escHtml(timeAgo(n.at))}</div></div>
+    </div>`).join("");
+  }
+  if(acct && hasBrowserPass()) html += `<div class="muted small" style="margin-top:10px;">This browser tab doesn't get push alerts — your installed app does.</div>`;
+  body.innerHTML = html;
+  const clr = document.getElementById("clearInboxBtn");
+  if(clr) clr.onclick = () => clearInbox();
+  body.querySelectorAll("[data-notif]").forEach(el => {
+    el.onclick = () => {
+      const n = inbox.items[Number(el.dataset.notif)];
+      closeSheet("todoSheet");
+      if(n && n.url) handleDeepLink(new URL(n.url, location.href).href);
+    };
+  });
+  body.querySelectorAll("[data-todo]").forEach(btn => {
+    btn.onclick = () => {
+      const t = todos[Number(btn.dataset.todo)];
+      closeSheet("todoSheet");
+      if(t.kind === "draft-turn") goToPage("draftPage");
+      else if(t.kind === "rider-out"){ goToPage("swapPage"); setTimeout(() => openSubPicker(t.teamId, t.riderId), 150); }
+      else if(t.kind === "season") goToPage("settingsPage");
+    };
+  });
+}
+
+function renderAccountSheet(){
+  const body = document.getElementById("acctSheetBody");
+  const acct = myAccount();
+  if(!acct){ body.innerHTML = ""; return; }
+  const teams = state.teams || [];
+  const kidOptions = teams.filter(t => t.id !== acct.teamId && !(acct.kidTeamIds || []).includes(t.id) && !FSMXCore.ownerOfTeam({ accounts: accountsMap() }, t.id));
+  const coParents = (id) => FSMXCore.managersOfTeam({ accounts: accountsMap() }, id).filter(m => m.id !== acct.id).map(m => m.name);
+  const perm = pushSupported() ? Notification.permission : "unsupported";
+  const prefs = acct.prefs || {};
+  body.innerHTML = `
+    <div class="acct-hero">
+      <span class="acct-avatar big">${escHtml(acct.name.slice(0, 1).toUpperCase())}</span>
+      <div><div class="acct-hero-name">${escHtml(acct.name)}</div><div class="muted small">Signed in on this ${escHtml(deviceLabel())}</div></div>
+    </div>
+
+    <div class="acct-section">
+      <div class="acct-label">My team</div>
+      <div class="acct-row"><span>${acct.teamId != null ? escHtml(teamById(acct.teamId)?.name || "—") : "<span class='muted'>No team (helper)</span>"}</span></div>
+    </div>
+
+    <div class="acct-section">
+      <div class="acct-label">Kids' teams I run</div>
+      ${(acct.kidTeamIds || []).map(id => `<div class="acct-row"><span>👦 ${escHtml(teamById(id)?.name || "Team " + id)}${coParents(id).length ? ` <span class="muted small">with ${escHtml(coParents(id).join(" & "))}</span>` : ""}</span><button class="btn secondary btn-mini" data-acct="remove-kid" data-id="${id}">Remove</button></div>`).join("") || `<div class="muted small">None yet. Kids don't need a phone — add their team and you'll handle their picks, standbys and alerts. Both parents can add the same kid.</div>`}
+      ${kidOptions.length ? `<div class="acct-row" style="gap:8px;"><select id="addKidSelect" style="flex:1;">${kidOptions.map(t => `<option value="${t.id}">${escHtml(t.name)}${coParents(t.id).length ? ` (also run by ${escHtml(coParents(t.id).join(" & "))})` : ""}</option>`).join("")}</select><button class="btn green btn-mini" data-acct="add-kid">+ Add</button></div>` : ""}
+    </div>
+
+    <div class="acct-section">
+      <div class="acct-label">Notifications</div>
+      <div class="acct-row"><span>${perm === "granted" ? "🔔 On for this device" : perm === "denied" ? "🔕 Blocked on this device" : perm === "unsupported" ? "Not supported here" : "Off"}</span>${perm === "granted" ? `<button class="btn secondary btn-mini" data-acct="test">Send test</button>` : ""}</div>
+      <label class="acct-row acct-toggle"><span>Results recaps after each round</span><input type="checkbox" id="prefResults" ${prefs.results !== false ? "checked" : ""}></label>
+      <div class="muted small">Your pick, injured riders and new-season alerts are always on.</div>
+    </div>
+
+    <div class="acct-section">
+      <div class="acct-label">Account</div>
+      <div class="acct-row"><span>PIN</span><button class="btn secondary btn-mini" data-acct="change-pin">Change PIN</button></div>
+      ${FSMXCore.isAdminAccount(acct) ? `<div class="acct-row"><span>★ League admin</span><span class="muted small">results, settings, accounts</span></div>` : `<div class="acct-row"><span class="muted small">League admin: ${escHtml(adminName())}</span></div>`}
+      <button class="btn red" style="width:100%;margin-top:10px;" data-acct="signout">Sign out of this device</button>
+    </div>
+  `;
+  body.querySelectorAll("[data-acct]").forEach(el => { el.onclick = () => onAccountAction(el.dataset.acct, el); });
+  const pr = document.getElementById("prefResults");
+  if(pr) pr.onchange = () => { acct.prefs = Object.assign({}, acct.prefs || {}, { results: pr.checked }); saveAccount(acct); };
+}
+
+function onAccountAction(action, el){
+  const acct = myAccount();
+  if(!acct) return;
+  if(action === "add-kid"){
+    const id = Number(document.getElementById("addKidSelect")?.value);
+    if(!id) return;
+    acct.kidTeamIds = [...new Set([...(acct.kidTeamIds || []), id])];
+    saveAccount(acct).then(() => { renderAccountSheet(); showToast(`You now run ${teamById(id)?.name || "that team"}.`, "success"); });
+    return;
+  }
+  if(action === "remove-kid"){
+    const id = Number(el.dataset.id);
+    customConfirm(`Stop running ${teamById(id)?.name || "this team"}? You won't get their alerts or be able to edit their team.`, () => {
+      acct.kidTeamIds = (acct.kidTeamIds || []).filter(x => x !== id);
+      saveAccount(acct).then(renderAccountSheet);
+    }, { title: "Remove kid's team", okText: "Remove" });
+    return;
+  }
+  if(action === "test"){ syncPushSubscription(true).then(() => sendTestPush(false)); return; }
+  if(action === "change-pin"){
+    closeSheet("acctSheet");
+    gateState = Object.assign(gateState, { step: "signin", view: "create", creating: { existingId: acct.id, name: acct.name }, pin: "", pin1: "", error: "" });
+    document.getElementById("appGate").classList.add("show");
+    renderGate();
+    return;
+  }
+  if(action === "signout"){
+    customConfirm("Sign out of this device? You'll need your PIN to sign back in, and this device stops getting your alerts.", async () => {
+      await unregisterPushForThisDevice();
+      clearSession();
+      closeSheet("acctSheet");
+      renderAccountChip(); renderBell();
+      runGates();
+    }, { title: "Sign out", okText: "Sign out" });
+  }
+}
+
+// ─── Deep links (?go=draft from a notification) ─────────────────────────────
+function goToPage(pageId){
+  document.querySelectorAll(".page").forEach(p => p.classList.remove("active"));
+  document.querySelectorAll(".tab-btn").forEach(b => b.classList.toggle("active", b.dataset.page === pageId));
+  document.getElementById(pageId)?.classList.add("active");
+  document.getElementById("settingsGearBtn")?.classList.toggle("active", pageId === "settingsPage");
+  window.scrollTo(0, 0);
+}
+function handleDeepLink(href){
+  if(!appReady || !bootChoiceMade){ pendingDeepLink = href; return; }
+  let url;
+  try { url = new URL(href, location.href); } catch(e){ return; }
+  const go = url.searchParams.get("go");
+  const map = { standings: "standingsPage", draft: "draftPage", swap: "swapPage", results: "resultsPage", settings: "settingsPage" };
+  if(map[go]) goToPage(map[go]);
+  if(go === "swap" && url.searchParams.get("team")){
+    const tid = Number(url.searchParams.get("team"));
+    setTimeout(() => {
+      const card = document.querySelector(`.team-swap-card[data-team-id="${tid}"]`);
+      if(card){ card.classList.add("open"); card.scrollIntoView({ behavior: "smooth", block: "start" }); }
+    }, 200);
+  }
+  try { history.replaceState(null, "", location.pathname); } catch(e){}
+}
+
+// ─── Commissioner: open the draft ───────────────────────────────────────────
+function renderDraftOpenCard(){
+  const host = document.getElementById("draftOpenCard");
+  if(!host) return;
+  const ds = FSMXCore.draftStatus(state);
+  if(ds.started || ds.complete || !ds.next){ host.style.display = "none"; return; }
+  host.style.display = "block";
+  const opened = ds.openedAt;
+  host.innerHTML = opened
+    ? `<div class="draft-open-card on">📣 <b>The draft is open.</b> ${escHtml(teamById(ds.next.teamId)?.name || "")} is on the clock and has been notified. Everyone gets a buzz when it's their turn.</div>`
+    : isAdmin()
+      ? `<div class="draft-open-card"><div><b>Ready to draft?</b> Set the draft order in Settings, then open the draft — everyone's notified and each person gets a buzz when they're on the clock.</div><button class="btn green" id="openDraftBtn">📣 Open the draft</button></div>`
+      : `<div class="draft-open-card"><div>⏳ <b>Draft not open yet.</b> ${escHtml(adminName())} will open it — you'll get a notification when it starts and when it's your pick.</div></div>`;
+  const btn = document.getElementById("openDraftBtn");
+  if(btn) btn.onclick = () => requirePin("Open the draft? Everyone gets notified and the first pick goes on the clock.", () => {
+    state.meta.draftOpenedAt = Date.now();
+    saveState("draft-open", { allowEmpty: true });
+    renderAll();
+    showToast("Draft opened — everyone's been notified! 🏁", "success");
+  }, { title: "Open the Draft" });
+}
+
+// ─── Settings: account admin (league PIN) ───────────────────────────────────
+function renderAccountsAdmin(){
+  const host = document.getElementById("accountsAdminList");
+  if(!host) return;
+  const list = allAccounts();
+  if(!list.length){ host.innerHTML = `<div class="muted small">No one has signed in yet.</div>`; return; }
+  host.innerHTML = list.map(a => `
+    <div class="acct-admin-row">
+      <div><b>${escHtml(a.name)}</b>${FSMXCore.isAdminAccount(a) ? " ★ admin" : ""}<div class="muted small">${a.teamId != null ? `Team: ${escHtml(teamById(a.teamId)?.name || "?")}` : "Helper"}${(a.kidTeamIds || []).length ? ` · runs ${escHtml(a.kidTeamIds.map(id => teamById(id)?.name || id).join(", "))}` : ""}</div></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button class="btn secondary btn-mini" data-admin="reset" data-id="${a.id}">Reset PIN</button>
+        <button class="btn red btn-mini" data-admin="delete" data-id="${a.id}">Remove</button>
+      </div>
+    </div>`).join("");
+  host.querySelectorAll("[data-admin]").forEach(btn => {
+    btn.onclick = () => {
+      const a = allAccounts().find(x => x.id === btn.dataset.id);
+      if(!a) return;
+      if(btn.dataset.admin === "reset"){
+        requirePin(`Reset ${a.name}'s PIN? Next time they sign in on a new phone they'll choose a new one.`, async () => {
+          a.pinHash = "";
+          await saveAccount(a);
+          showToast(`${a.name}'s PIN was reset — they'll pick a new one at sign-in.`, "success");
+          renderAccountsAdmin();
+        }, { title: "Reset PIN" });
+      } else {
+        requirePin(`Remove ${a.name}'s account? Their team stays in the league — someone can set it up again.`, async () => {
+          a.deleted = true;
+          await saveAccount(a);
+          renderAccountsAdmin();
+        }, { title: "Remove Account" });
+      }
+    };
+  });
+}
+
+// ─── Boot ───────────────────────────────────────────────────────────────────
+function startAppShell(){
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    if(gateState.step === "install") renderGate();
+  });
+  window.addEventListener("appinstalled", () => { deferredInstallPrompt = null; if(gateState.step === "install") showGateInstalled(); });
+  document.addEventListener("visibilitychange", () => {
+    if(document.hidden) return;
+    runGates();                       // permission may have changed in Settings
+    if(appReady){ syncPushSubscription(false); fetchInbox(); }
+    renderBell();
+  });
+  document.getElementById("bellBtn").onclick = () => {
+    renderTodoSheet();
+    openSheet("todoSheet");
+    fetchInbox();
+    // Seeing the list = read: clears the app badge and the bell's number.
+    setTimeout(markInboxRead, 600);
+  };
+  document.getElementById("acctChip").onclick = () => { renderAccountSheet(); openSheet("acctSheet"); };
+  document.querySelectorAll("[data-close-sheet]").forEach(el => { el.onclick = () => closeSheet(el.dataset.closeSheet); });
+  document.querySelectorAll(".sheet").forEach(sh => { sh.addEventListener("click", (e) => { if(e.target === sh) sh.classList.remove("show"); }); });
+
+  if(new URL(location.href).searchParams.get("go")) pendingDeepLink = location.href;
+  registerServiceWorker();
+  // If the league is slow to load, fall back to the cached copy for sign-in.
+  setTimeout(() => { if(!remoteLoaded){ remoteLoaded = true; if(gateVisible()) runGates(); } }, 8000);
+  runGates();
+}
+
+// ═══════════════════════════════════════════════════
 //  INIT
 // ═══════════════════════════════════════════════════
 // 1. Load local cache immediately so the UI isn't blank while Firestore connects
@@ -7291,6 +8791,9 @@ try {
 // 2. Start Firestore live listener — will update state + re-render when data arrives
 startFirestoreListener();
 vlog(`Firestore listener started`);
+
+// 2b. App shell: install gate → sign in → notifications, then bell + account
+startAppShell();
 
 // 3. Start the Auto-Results autopilot — waits for the first cloud sync, then
 // checks for freshly-finished races now and on a steady heartbeat.
