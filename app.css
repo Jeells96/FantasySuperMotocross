@@ -498,3 +498,9 @@ body { background: var(--bg); background-image: none; }
 .cg-total { padding: 9px 8px; margin: 0 -8px; background: rgba(255,106,0,.08); border-left: 3px solid var(--accent); border-radius: 4px; }
 .cg-total .cg-y { font-size: 15px; }
 .season-row > summary.cg { display: grid; gap: 2px; padding: 9px 0; }
+.sk { display: inline-block; width: 70%; max-width: 34px; height: 12px; border-radius: 3px; background: rgba(255,255,255,.07); animation: skp 1.2s ease-in-out infinite; vertical-align: middle; }
+.cg-y .sk { width: 40px; max-width: none; height: 15px; }
+.cg small .sk { width: 36px; height: 9px; margin-top: 4px; }
+.cg-f .sk { width: 34px; }
+.sk-row { padding: 9px 0; }
+@keyframes skp { 50% { opacity: .45; } }

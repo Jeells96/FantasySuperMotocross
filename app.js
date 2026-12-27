@@ -803,20 +803,53 @@ function pickRiderPhoto(riderId) {
 }
 // Career + news for a rider (server fetches them from Racer X; cached).
 const riderInfoCache = {};
+const RI_FRESH = 12 * 3600000;
+function savedRiderInfo(name) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(`fsmx_ri2_${name}`) || "null");
+    return saved && saved.data ? saved : null;
+  } catch (e) { return null; }
+}
+function loadRiderInfo(name) {
+  riderInfoCache[name] = Object.assign({}, riderInfoCache[name], { loading: true });
+  return fetch(`${PUSH_API}/career?name=${encodeURIComponent(name)}`).then(r => r.json()).then(d => {
+    riderInfoCache[name] = { data: d };
+    try { localStorage.setItem(`fsmx_ri2_${name}`, JSON.stringify({ at: Date.now(), data: d })); } catch (e) {}
+  }).catch(() => {
+    const c = riderInfoCache[name];
+    riderInfoCache[name] = { data: (c && c.data) || { seasons: [], news: [], failed: true } };
+  }).finally(() => refreshRiderPanes(name));
+}
+// Returns what we have right away (even if a bit old) and refreshes in the background.
 function riderInfo(name) {
   const c = riderInfoCache[name];
   if (c && (c.data || c.loading)) return c.data || null;
-  try {
-    const saved = JSON.parse(localStorage.getItem(`fsmx_ri_${name}`) || "null");
-    if (saved && Date.now() - saved.at < 12 * 3600000) { riderInfoCache[name] = { data: saved.data }; return saved.data; }
-  } catch (e) {}
-  riderInfoCache[name] = { loading: true };
-  fetch(`${PUSH_API}/career?name=${encodeURIComponent(name)}`).then(r => r.json()).then(d => {
-    riderInfoCache[name] = { data: d };
-    try { localStorage.setItem(`fsmx_ri_${name}`, JSON.stringify({ at: Date.now(), data: d })); } catch (e) {}
-  }).catch(() => { riderInfoCache[name] = { data: { seasons: [], news: [], failed: true } }; })
-    .finally(() => refreshRiderPanes(name));
+  const saved = savedRiderInfo(name);
+  if (saved) {
+    riderInfoCache[name] = { data: saved.data };
+    if (Date.now() - saved.at > RI_FRESH) loadRiderInfo(name);
+    return saved.data;
+  }
+  loadRiderInfo(name);
   return null;
+}
+// After the app opens, quietly fetch every pool rider's card so taps are instant.
+let riPrefetching = false;
+function prefetchRiderInfo() {
+  if (riPrefetching || !navigator.onLine) return;
+  const todo = (state.riders || []).map(r => r.name).filter(n => {
+    if (riderInfoCache[n] && riderInfoCache[n].loading) return false;
+    const s = savedRiderInfo(n);
+    return !s || Date.now() - s.at > RI_FRESH;
+  });
+  if (!todo.length) return;
+  riPrefetching = true;
+  const next = () => {
+    const n = todo.shift();
+    if (!n) { riPrefetching = false; return; }
+    loadRiderInfo(n).then(() => setTimeout(next, 150));
+  };
+  for (let i = 0; i < 3; i++) next();
 }
 // Fill in just the stats/news parts of an open rider card (no full redraw).
 function refreshRiderPanes(name) {
@@ -840,7 +873,11 @@ function careerHtml(r) {
   const info = riderInfo(r.name);
   const on = careerFilter();
   const chips = `<div class="chips career-chips">${["Supercross", "Motocross", "SuperMotocross", "Other"].map(k => `<button class="chip ${on.has(k) ? "accent" : ""}" data-act="cseries" data-v="${k}">${k === "Other" ? "Other" : SERIES_SHORT[k]}</button>`).join("")}</div>`;
-  if (!info) return chips + `<div class="muted small" style="padding:8px 0">Loading past seasons…</div>`;
+  const head = `<div class="cg cg-head"><span></span><span>Races</span><span>Wins</span><span>Pod</span><span>Best</span><span>Avg</span><span>Finish</span></div>`;
+  if (!info) {
+    const ph = cls => `<div class="cg ${cls}"><span class="cg-y"><i class="sk"></i><small><i class="sk"></i></small></span>${"<span><i class='sk'></i></span>".repeat(5)}<span class="cg-f"><i class="sk"></i><small><i class="sk"></i></small></span></div>`;
+    return chips + head + ph("cg-total") + Array.from({ length: 8 }, () => `<div class="season-row sk-row">${ph("")}</div>`).join("");
+  }
   const rows = (info.seasons || []).filter(s => on.has(SERIES_SHORT[s.series] ? s.series : "Other"));
   if (!rows.length) return chips + `<div class="muted small" style="padding:8px 0">${info.failed ? "Couldn't load past seasons." : (info.seasons || []).length ? "None for the selected series." : "No past seasons found."}</div>`;
   const shown = ui.careerAll ? rows : rows.slice(0, 8);
@@ -854,7 +891,6 @@ function careerHtml(r) {
     avg: starts ? Math.round(raced.reduce((a, s) => a + s.avg * s.starts, 0) / starts * 10) / 10 : null,
     titles: rows.filter(s => s.pos === 1).length, pts: rows.reduce((a, s) => a + (s.pts || 0), 0)
   };
-  const head = `<div class="cg cg-head"><span></span><span>Races</span><span>Wins</span><span>Pod</span><span>Best</span><span>Avg</span><span>Finish</span></div>`;
   const total = `<div class="cg cg-total"><span class="cg-y">Career<small>${rows.length} season${rows.length === 1 ? "" : "s"}</small></span><span>${dash(tot.starts)}</span><span>${tot.wins}</span><span>${tot.podiums}</span><span>${tot.best ? "P" + tot.best : "–"}</span><span>${tot.avg ? "P" + tot.avg : "–"}</span><span class="cg-f">${tot.titles ? `${tot.titles} title${tot.titles > 1 ? "s" : ""}` : "–"}<small>${tot.pts} pts</small></span></div>`;
   return chips + head + total + shown.map(s => `<details class="season-row"><summary class="cg">
       <span class="cg-y">${s.year}<small>${esc(cls(s))}</small></span>
@@ -864,10 +900,19 @@ function careerHtml(r) {
       ${(s.races || []).length ? `<div class="sr-races">${s.races.map(x => `<div><span class="sr-p">${x.p ? "P" + x.p : "–"}</span>${esc(x.name)}<span class="muted"> · ${esc(x.date.replace(/,? \d{4}$/, ""))}</span></div>`).join("")}</div>` : ""}</details>`).join("")
     + (rows.length > 8 ? `<button class="btn sm more-btn" style="margin:8px 0;width:100%" data-act="careerall">${ui.careerAll ? "Show fewer" : `Show all ${rows.length}`}</button>` : "");
 }
+// Drop headlines that only name him as part of another pool rider's name
+// ("Jett Lawrence" on Hunter's card, "Cooper Webb" on Justin Cooper's).
+function newsForRider(items, name) {
+  const fold = x => String(x || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ø/gi, "o").toLowerCase();
+  const last = fold(name.trim().split(/\s+/).slice(1).join(" ") || name);
+  const others = (state.riders || []).map(x => fold(x.name)).filter(n => n !== fold(name) && n.includes(last));
+  const re = new RegExp(`(^|[^a-z])${last.replace(/[^a-z0-9 ]/g, "").replace(/ /g, "\\s+")}(s|'s|’s)?([^a-z]|$)`);
+  return items.filter(n => { let t = fold(n.title); others.forEach(o => { t = t.split(o).join(" "); }); return re.test(t); }).slice(0, 6);
+}
 function newsHtml(r) {
   const info = riderInfo(r.name);
   if (!info) return `<div class="muted small" style="padding:8px 0">Loading news…</div>`;
-  const items = info.news || [];
+  const items = newsForRider(info.news || [], r.name);
   if (!items.length) return `<div class="muted small" style="padding:8px 0">No recent news.</div>`;
   return items.map(n => `<a class="news-row" href="${esc(n.url)}" target="_blank" rel="noopener">${n.img ? `<img src="${esc(n.img)}?w=200&h=130&fit=crop&auto=format,compress" alt="" loading="lazy" onerror="this.remove()">` : ""}<div><div class="news-title">${esc(n.title)}</div><div class="row-sub">${esc(fmtNewsDate(n.date))} · Racer X</div></div></a>`).join("");
 }
@@ -3050,4 +3095,7 @@ setInterval(() => {
   if (key !== lastPhaseKey) { lastPhaseKey = key; scheduleRender(); }
 }, 1000);
 setInterval(() => { if (!document.hidden && !isEditing()) scheduleRender(); }, 60000);
+// Rider cards: warm the cache shortly after opening, then keep it topped up.
+setTimeout(() => prefetchRiderInfo(), 2500);
+setInterval(() => { if (!document.hidden) prefetchRiderInfo(); }, 10 * 60000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { livePollAt = 0; pollLive(); } });

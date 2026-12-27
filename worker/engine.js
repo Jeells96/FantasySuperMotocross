@@ -211,6 +211,30 @@ function parseRiderPage(html) {
   }
   return { photo, teams, news: news.slice(0, 6) };
 }
+// Plain-letter form for matching names in headlines (Tøndel → tondel).
+function foldName(s) { return String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ø/gi, "o").replace(/æ/gi, "ae").toLowerCase(); }
+// Racer X tags a rider on any story that mentions him. Keep the ones whose
+// headline names him (last name as a word, plural ok: "the Lawrences").
+function newsAboutRider(items, name) {
+  const last = foldName(String(name).trim().split(/\s+/).slice(1).join(" ") || name).replace(/[^a-z0-9 ]/g, "");
+  if (!last) return [];
+  const re = new RegExp(`(^|[^a-z])${last.replace(/ /g, "\\s+")}(s|'s|’s)?([^a-z]|$)`);
+  return items.filter(n => re.test(foldName(n.title)));
+}
+async function riderNews(name) {
+  for (const slug of riderSlugs(name)) {
+    const html = await getText(`https://racerxonline.com/rider/${slug}/news`, 12000).catch(() => "");
+    const seen = new Set(), items = [];
+    for (const a of html.matchAll(/<a\b[^>]*href="(\/\d{4}\/\d{2}\/\d{2}\/[^"]+)"[^>]*title="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g)) {
+      if (seen.has(a[1])) continue; seen.add(a[1]);
+      const date = (a[3].match(/content="(\d{4}-\d{2}-\d{2})/) || [])[1] || a[1].slice(1, 11).replace(/\//g, "-");
+      const img = (a[3].match(/data-src="([^"]+)"/) || [])[1] || "";
+      items.push({ title: stripTags(a[2]).trim(), url: "https://racerxonline.com" + a[1], date, img: img ? (img.startsWith("//") ? "https:" + img : img).split("?")[0] : "" });
+    }
+    if (items.length) return newsAboutRider(items, name).slice(0, 10);
+  }
+  return [];
+}
 async function scanRider(name) {
   for (const slug of riderSlugs(name)) {
     const html = await getText(`https://racerxonline.com/rider/${slug}`, 12000).catch(() => "");
@@ -341,12 +365,11 @@ function parseCareer(pointsHtml, racesHtml) {
 }
 async function riderInfo(env, name) {
   const career = await riderCareer(env, name);
-  const key = `rnews:${riderSlugs(name)[0]}`;
+  const key = `rnews2:${riderSlugs(name)[0]}`;
   let news = await kvJson(env, key);
   if (!news) {
-    const info = await scanRider(name).catch(() => null);
-    news = { at: Date.now(), items: info ? info.news : [] };
-    await kvPut(env, key, news, 6 * 3600).catch(() => {});
+    news = { at: Date.now(), items: await riderNews(name).catch(() => []) };
+    await kvPut(env, key, news, 12 * 3600).catch(() => {});
   }
   return Object.assign({}, career, { news: news.items });
 }
