@@ -231,7 +231,7 @@
     const whose = t.kid ? `${t.teamName}'s` : "Your";
     if (t.kind === "draft-turn") {
       return {
-        title: t.kid ? `🏍️ ${t.teamName} is on the clock` : "🏍️ You're on the clock!",
+        title: t.kid ? `🏁 ${t.teamName} is on the clock` : "🏁 You're on the clock!",
         body: `${t.label} — ${t.round === 3 ? "make the Reverse Pick from the drafted riders" : "make your pick"}${t.kid ? ` for ${t.teamName}` : ""}. Everyone's waiting on you — no rush, no timer.`,
         action: "Make pick"
       };
@@ -243,7 +243,7 @@
       const kids = t.teams.filter(x => x.kid).map(x => x.name);
       const mine = t.teams.some(x => !x.kid);
       return {
-        title: `🙋 Are you in for ${title}?`,
+        title: `🏁 Are you in for ${title}?`,
         body: `${first ? `${first.name} is the first race. ` : ""}Tap to answer${mine && kids.length ? ` for you and ${kids.join(" & ")}` : kids.length ? ` for ${kids.join(" & ")}` : ""} — I'm in, or no thanks.`,
         action: "Answer"
       };
@@ -323,7 +323,7 @@
           (f.notify === "results" && prefs.results !== false) ||
           (Array.isArray(f.notify) && f.notify.some(t => mine.includes(Number(t))));
         if (!ok) return;
-        const title = f.notify === "admin" ? "⭐ Admin: needs a look" : f.kind === "season" ? "🆕 New season" : f.kind === "draft-done" ? "✅ Draft complete" : "📣 Fantasy SMX";
+        const title = f.notify === "admin" ? "Admin: needs a look" : f.kind === "season" ? "📅 New season" : f.kind === "draft-done" ? "✅ Draft complete" : "Fantasy SMX";
         alerts.push({ accountId: acct.id, key: `feed:${f.id}`, kind: `feed-${f.kind || "info"}`, title, body: f.text, url: f.notify === "admin" ? `./?go=admin${f.round ? `&round=${f.round}` : ""}` : f.kind === "scored" ? `./?go=results${f.round ? `&round=${f.round}` : ""}` : "./", tag: f.kind || "feed", badge });
       });
 

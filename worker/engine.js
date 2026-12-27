@@ -206,7 +206,7 @@ async function runEngine(env, state, now, opts = {}) {
     if (plan) {
       const pool = await buildPool(env, plan, now);
       L.startSeason(state, plan, pool);
-      note("🆕", `${L.seasonTitle(state)} is set up — ${plan.rounds.length} rounds starting with ${plan.rounds[0].name} on ${fmtWhen(L.firstRaceAt(state))}. Joining is open until Jaren starts the draft.`, { kind: "season", notify: "all" });
+      note("📅", `${L.seasonTitle(state)} is set up — ${plan.rounds.length} rounds starting with ${plan.rounds[0].name} on ${fmtWhen(L.firstRaceAt(state))}. Joining is open until Jaren starts the draft.`, { kind: "season", notify: "all" });
     }
   } else {
     const plan = plans.find(p => p.key === curKey);
@@ -231,7 +231,7 @@ async function runEngine(env, state, now, opts = {}) {
     const pool = await buildPool(env, state.season, now);
     if (pool.length) {
       L.applyPool(state, pool);
-      note("🏍️", `Rider pool rebuilt from last season's results — ${state.riders.length} riders, ranked.`, { kind: "pool", notify: "none" });
+      note("", `Rider pool rebuilt from last season's results — ${state.riders.length} riders, ranked.`, { kind: "pool", notify: "none" });
     }
   }
 
@@ -241,7 +241,7 @@ async function runEngine(env, state, now, opts = {}) {
   // shows it full-screen; notify-core sends the push).
   if (L.rollcallDue(state, now)) {
     L.openRollcall(state, now);
-    note("🙋", `Who's in for ${L.seasonTitle(state)}? Everyone's been asked — you stay in unless you say no thanks.`, { kind: "rollcall", notify: "none" });
+    note("📅", `Who's in for ${L.seasonTitle(state)}? Everyone's been asked — you stay in unless you say no thanks.`, { kind: "rollcall", notify: "none" });
   }
   // The draft is started by hand (Admin → Draft). A week before round 1, if it
   // hasn't been, Jaren gets one reminder.
@@ -262,7 +262,7 @@ async function runEngine(env, state, now, opts = {}) {
     }
   }
   const wc1 = L.announceFirstWildcard(state);
-  if (wc1) note("🎯", `${L.schedule(state)[0].name} wildcard: P${wc1} pays +${L.settings(state).wildcardBonus}.`, { kind: "wildcard", notify: "none" });
+  if (wc1) note("", `${L.schedule(state)[0].name} wildcard: P${wc1} pays +${L.settings(state).wildcardBonus}.`, { kind: "wildcard", notify: "none" });
 
   // 3) Races ──────────────────────────────────────────────────────────────
   if (!(state.draftPicks || []).length) return out;
