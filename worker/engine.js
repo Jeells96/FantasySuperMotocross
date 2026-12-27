@@ -180,6 +180,39 @@ async function fetchSxHoleshot(env, state, r) {
 }
 
 // ─── Daily backup (14 kept) ─────────────────────────────────────────────────
+// ─── Rider headshots ────────────────────────────────────────────────────────
+// A few riders per run: Racer X rider page (og:image), then the official riders
+// page. Stores the image URL; the app asks the image CDN for a small face crop.
+// Misses retry monthly, hits refresh twice a year (new team kit).
+const NICK = { freddie: "fredrik", tony: "antonio", rj: "rj" };
+function riderSlugs(name) {
+  const base = String(name || "").replace(/ø/gi, "o").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/\./g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const out = [base], first = base.split("-")[0];
+  if (NICK[first] && NICK[first] !== first) out.push(base.replace(first, NICK[first]));
+  return out;
+}
+let officialPhotos = null;
+async function findPhoto(name) {
+  for (const slug of riderSlugs(name)) {
+    const html = await getText(`https://racerxonline.com/rider/${slug}`, 12000).catch(() => "");
+    const m = html.match(/property="og:image"\s+content="([^"]+)"/) || html.match(/og:image" content="([^"]+)"/);
+    if (m && /rx\.iscdn\.net/.test(m[1]) && !/default|placeholder|logo/i.test(m[1])) return m[1].split("?")[0];
+  }
+  if (!officialPhotos) {
+    officialPhotos = {};
+    const html = await getText("https://www.supermotocross.com/riders/", 12000).catch(() => "");
+    for (const m of html.matchAll(/<img[^>]*src="([^"]+\/uploads\/[^"]+)"[^>]*alt="([^"]+)"/g)) if (!/default/.test(m[1])) officialPhotos[L.normName(m[2])] = m[1];
+  }
+  return officialPhotos[L.normName(name)] || "";
+}
+async function fillPhotos(state, now, max = 5) {
+  const due = (state.riders || []).filter(r => !r.photoAt || now - r.photoAt > (r.photo ? 180 : 30) * L.DAY)
+    .sort((a, b) => (a.photoAt || 0) - (b.photoAt || 0) || (a.rank || 999) - (b.rank || 999)).slice(0, max);
+  for (const r of due) {
+    try { const url = await findPhoto(r.name); if (url || !r.photo) r.photo = url; r.photoAt = now; } catch (e) { break; }
+  }
+}
+
 async function backupState(env, state, now, label) {
   const z = L.zoned(now, L.LEAGUE_TZ);
   const day = `${z.y}-${String(z.mo).padStart(2, "0")}-${String(z.d).padStart(2, "0")}`;
@@ -206,7 +239,7 @@ async function runEngine(env, state, now, opts = {}) {
     if (plan) {
       const pool = await buildPool(env, plan, now);
       L.startSeason(state, plan, pool);
-      note("📅", `${L.seasonTitle(state)} is set up. ${plan.rounds.length} rounds starting with ${plan.rounds[0].name} on ${fmtWhen(L.firstRaceAt(state))}. Joining is open until Jaren starts the draft.`, { kind: "season", notify: "all" });
+      note("📅", `${L.seasonTitle(state)}: ${plan.rounds.length} rounds, starting ${plan.rounds[0].name} on ${fmtWhen(L.firstRaceAt(state))}.`, { kind: "season", notify: "all" });
     }
   } else {
     const plan = plans.find(p => p.key === curKey);
@@ -217,7 +250,7 @@ async function runEngine(env, state, now, opts = {}) {
       const last = L.lastRaceAt(state);
       if (!next && last && now > last + 10 * L.DAY && state.meta.noNextWarned !== curKey) {
         state.meta.noNextWarned = curKey;
-        note("⚠️", `Next season's schedule isn't on supermotocross.com yet. Checking every hour. If it's already out, you can add it yourself in Admin → Automation → Set up a season by hand.`, { kind: "admin", notify: "admin" });
+        note("⚠️", `Next season's schedule isn't on supermotocross.com yet. If it's out, add it in Admin → Automation → Set up a season by hand.`, { kind: "admin", notify: "admin" });
       }
       if (next) {
         await backupState(env, state, now, "before-new-season");
@@ -228,7 +261,7 @@ async function runEngine(env, state, now, opts = {}) {
         L.startSeason(state, next, pool);
         if (!pool.length || state.riders.length < 25) note("⚠️", `Heads up: couldn't build a fresh rider pool from last season's results, so the pool has ${state.riders.length} riders. Riders who race get added automatically; you can add or rename riders in Admin → Rider pool.`, { kind: "admin", notify: "admin" });
         // No winner in the text: this one is pushed, and some people watch races later.
-        note("🏆", `${oldTitle} is in the books. Open the app to see the final standings. ${L.seasonTitle(state)} is set up. First gate drop ${fmtWhen(L.firstRaceAt(state))}. Joining is open until Jaren starts the draft.`, { kind: "season", notify: "all" });
+        note("🏆", `${oldTitle} is final. ${L.seasonTitle(state)} starts ${fmtWhen(L.firstRaceAt(state))}.`, { kind: "season", notify: "all" });
       }
     }
   }
@@ -243,13 +276,15 @@ async function runEngine(env, state, now, opts = {}) {
     }
   }
 
+  await fillPhotos(state, now);
+
   // 2) Draft ──────────────────────────────────────────────────────────────
   let ph = L.phase(state, now);
   // A couple of days after a season ends: ask everyone "in or out?" (the app
   // shows it full-screen; notify-core sends the push).
   if (L.rollcallDue(state, now)) {
     L.openRollcall(state, now);
-    note("📅", `Who's in for ${L.seasonTitle(state)}? Open the app and tap "I'm in". Only teams that say they're in make the draft.`, { kind: "rollcall", notify: "none" });
+    note("📅", `Who's in for ${L.seasonTitle(state)}?`, { kind: "rollcall", notify: "none" });
   }
   // The draft is started by hand (Admin → Draft). A week before round 1, if it
   // hasn't been, Jaren gets one reminder.
@@ -290,7 +325,7 @@ async function runEngine(env, state, now, opts = {}) {
     if (Number(r.startsAt) < doneAt) {
       if (since > OFFICIAL_AFTER[series] * L.HOUR) {
         ing[r.round] = { skipped: true, preDraft: true, at: now };
-        note("🏁", `${r.name} doesn't count. The draft wasn't finished before the gate dropped. Scoring starts with the first race after the last pick.`, { kind: "info", notify: "none", round: r.round });
+        note("🏁", `${r.name} doesn't count (raced before the draft finished).`, { kind: "info", notify: "none", round: r.round });
       }
       continue;
     }

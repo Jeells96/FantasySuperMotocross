@@ -653,7 +653,9 @@
       const name = titleCaseName(p.name);
       const found = old.find(r => normName(r.name) === normName(name)) || resolveRider(state, p.name);
       if (riders.some(r => normName(r.name) === normName(name))) return;
-      riders.push({ id: found ? found.id : nextId++, name: found ? found.name : name, realTeam: p.team || (found && found.realTeam) || "", rank: i + 1 });
+      const r = { id: found ? found.id : nextId++, name: found ? found.name : name, realTeam: p.team || (found && found.realTeam) || "", rank: i + 1 };
+      if (found && found.photo !== undefined) { r.photo = found.photo; r.photoAt = found.photoAt || 0; }
+      riders.push(r);
     });
     const keep = new Set(riders.map(r => r.id));
     state.riders = riders;
