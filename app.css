@@ -530,3 +530,7 @@ body { background: var(--bg); background-image: none; }
 .wall-full { position: relative; display: block; width: fit-content; max-width: 100%; margin: 0 auto; cursor: crosshair; border-radius: 8px; overflow: hidden; line-height: 0; }
 .wall-full img { display: block; max-width: 100%; max-height: 52vh; width: auto; height: auto; }
 .wall-dot { position: absolute; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%; border: 3px solid #fff; background: var(--accent); box-shadow: 0 0 0 2px rgba(0,0,0,.5); pointer-events: none; }
+.team-seg .seg-select { position: relative; flex: 1; display: flex; align-items: center; justify-content: center; padding: 8px; border-radius: 9px; font-weight: 700; font-size: 14px; color: var(--muted); cursor: pointer; min-width: 0; }
+.team-seg .seg-select span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 6px; }
+.team-seg .seg-select.on { background: var(--panel-3); color: var(--text); }
+.team-seg .seg-select select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 16px; }

@@ -780,11 +780,7 @@ function riderPicFor(r, size) {
 // Admin: upload a rider photo. Center-cropped to a 400×400 square here, then
 // stored on the server.
 function pickRiderPhoto(riderId) {
-  const inp = document.createElement("input");
-  inp.type = "file"; inp.accept = "image/*";
-  inp.onchange = () => {
-    const f = inp.files && inp.files[0];
-    if (!f) return;
+  choosePhoto(f => {
     const img = new Image();
     img.onload = async () => {
       const c = document.createElement("canvas"); c.width = c.height = 400;
@@ -800,8 +796,7 @@ function pickRiderPhoto(riderId) {
     };
     img.onerror = () => showToast("Couldn't read that image.", "error");
     img.src = URL.createObjectURL(f);
-  };
-  inp.click();
+  });
 }
 // Career + news for a rider (server fetches them from Racer X; cached).
 const riderInfoCache = {};
@@ -1051,9 +1046,12 @@ function renderMyTeam() {
   const mine = myTeams();
   const all = ui.teamView === "all" || !mine.length;
   const out = [pageBanner("team", all ? "Teams" : mine.length > 1 ? "My teams" : "My team")];
-  if (state.teams.length > mine.length && mine.length) out.push(`<div class="seg" style="margin:0 0 10px"><button class="${all ? "" : "on"}" data-act="teamview" data-v="mine">${mine.length > 1 ? "My teams" : "My team"}</button><button class="${all ? "on" : ""}" data-act="teamview" data-v="all">All teams</button></div>`);
   if (!state.teams.length) return out.concat(`<div class="card empty">No teams yet.</div>`).join("");
-  const list = all ? L.standings(state).map(r => r.teamId) : mine;
+  const others = L.standings(state).map(r => r.teamId).filter(id => !mine.includes(id));
+  if (all && mine.length && !others.includes(ui.team)) ui.teamView = "mine";
+  const viewingOther = ui.teamView === "all" && others.includes(ui.team);
+  if (others.length && mine.length) out.push(`<div class="seg team-seg" style="margin:0 0 10px"><button class="${viewingOther ? "" : "on"}" data-act="teamview" data-v="mine">${mine.length > 1 ? "My teams" : "My team"}</button><label class="seg-select ${viewingOther ? "on" : ""}"><span>${viewingOther ? esc(L.teamName(state, ui.team)) : "All teams"} ▾</span><select id="otherTeam" aria-label="All teams"><option value="" disabled ${viewingOther ? "" : "selected"}>All teams</option>${others.map(id => `<option value="${id}" ${viewingOther && id === ui.team ? "selected" : ""}>${esc(L.teamName(state, id))}${teamLabel(id) ? ` · ${esc(teamLabel(id))}` : ""}</option>`).join("")}</select></label></div>`);
+  const list = !mine.length ? L.standings(state).map(r => r.teamId) : viewingOther ? [ui.team] : mine;
   if (!list.includes(ui.team)) ui.team = list[0];
   if (list.length > 1) out.push(`<div class="team-tabs">${list.map(id => `<button class="chip ${id === ui.team ? "accent" : ""}" data-act="myteam" data-team="${id}">${avatar(id, null, "sm")} ${esc(L.teamName(state, id))}${mine.includes(id) && riderOutTodos().some(t => t.teamId === id) ? " 🤕" : ""}</button>`).join("")}</div>`);
   const outs = mine.includes(ui.team) ? riderOutTodos().filter(t => t.teamId === ui.team) : [];
@@ -1085,37 +1083,48 @@ function teamCustomize(id) {
 // Any photo, any size: shrink to ≤1200 px on the long side and keep it under
 // the server's 400 KB limit. Nothing is cropped; the frame position is saved.
 function shrinkImage(file, maxSide) {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => {
-      const k = Math.min(1, maxSide / Math.max(img.width, img.height));
-      const c = document.createElement("canvas");
-      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
-      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-      URL.revokeObjectURL(img.src);
-      let q = 0.85, data = c.toDataURL("image/jpeg", q);
-      while (data.length * 0.75 > 380000 && q > 0.4) { q -= 0.1; data = c.toDataURL("image/jpeg", q); }
-      resolve({ data, w: c.width, h: c.height });
-    };
-    img.onerror = () => reject(new Error("read"));
-    img.src = URL.createObjectURL(file);
+  const draw = (src, w, h) => {
+    const k = Math.min(1, maxSide / Math.max(w, h));
+    const c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+    c.getContext("2d").drawImage(src, 0, 0, c.width, c.height);
+    let q = 0.85, data = c.toDataURL("image/jpeg", q);
+    while (data.length * 0.75 > 380000 && q > 0.4) { q -= 0.1; data = c.toDataURL("image/jpeg", q); }
+    if (data.length < 1000) throw new Error("blank");
+    return { data, w: c.width, h: c.height };
+  };
+  const viaImg = () => new Promise((resolve, reject) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    const t = setTimeout(() => reject(new Error("timeout")), 20000);
+    img.onload = () => { clearTimeout(t); try { resolve(draw(img, img.naturalWidth, img.naturalHeight)); } catch (e) { reject(e); } URL.revokeObjectURL(url); };
+    img.onerror = () => { clearTimeout(t); URL.revokeObjectURL(url); reject(new Error("read")); };
+    img.src = url;
   });
+  if (typeof createImageBitmap !== "function") return viaImg();
+  return createImageBitmap(file).then(bmp => { try { return draw(bmp, bmp.width, bmp.height); } finally { bmp.close && bmp.close(); } }).catch(viaImg);
+}
+// iPhone Safari can throw away a file picker that isn't on the page while
+// the photo library is open, so the choice never arrives. Keep it attached.
+function choosePhoto(cb) {
+  const old = document.getElementById("photoPick"); if (old) old.remove();
+  const inp = document.createElement("input");
+  inp.type = "file"; inp.accept = "image/*"; inp.id = "photoPick";
+  inp.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
+  document.body.appendChild(inp);
+  inp.addEventListener("change", () => { const f = inp.files && inp.files[0]; setTimeout(() => inp.remove(), 1000); if (f) cb(f); });
+  inp.click();
 }
 function pickTeamWall(teamId) {
-  const inp = document.createElement("input");
-  inp.type = "file"; inp.accept = "image/*";
-  inp.onchange = async () => {
-    const f = inp.files && inp.files[0];
-    if (!f) return;
+  choosePhoto(async f => {
+    showToast("Preparing photo…");
     let img;
-    try { img = await shrinkImage(f, 1200); } catch (e) { return showToast("Couldn't read that image.", "error"); }
+    try { img = await shrinkImage(f, 1200); } catch (e) { return showToast("Couldn't read that photo. Try a screenshot of it, or another photo.", "error"); }
     showToast("Uploading…");
     const r = await workerCall("/photo", { riderId: `team-${teamId}`, data: img.data }).catch(() => null);
     if (!r || !r.ok) return showToast((r && r.error) || "Upload failed.", "error");
     const res = await commit("team-wall", cur => { const t = cur.teams.find(x => x.id === teamId); if (t) { t.wall = r.url; t.wallPos = "50% 40%"; } });
     if (res && res.ok) openWallPos(teamId, r.url);
-  };
-  inp.click();
+  });
 }
 // Tap the whole photo where the important part is; the banner keeps it in frame.
 function openWallPos(teamId, justUploaded) {
@@ -1596,7 +1605,7 @@ const ACTIONS = {
     if (n) { const ms = n.mentions || [n.mention]; showStorySheet(n, name, ms[((ui.newsIdx || {})[n.url] || 0) % ms.length]); }
   },
   storynext: el => { ui.storyIdx = (ui.storyIdx + Number(el.dataset.d) + ui.storyCount) % ui.storyCount; paintSheet(); },
-  teamview: el => { ui.teamView = el.dataset.v; renderAll(true); },
+  teamview: el => { ui.teamView = el.dataset.v; if (ui.teamView === "mine" && !myTeams().includes(ui.team)) ui.team = myTeams()[0]; renderAll(true); },
   teamlabel: el => {
     const id = Number(el.dataset.team), t = teamById(id);
     openDialog({ title: "Team name", message: "Everyone sees it. Leave blank to remove.", okText: "Save", input: { placeholder: "e.g. Holeshot Hunters", value: t.label || "" },
@@ -1782,6 +1791,9 @@ function openStandbySheet(teamId, outRiderId) {
       <div id="sbList">${pool.slice(1).map(row).join("")}</div>` : ""}` : `<div class="empty small">No riders are available to sub in.</div>`}`);
 }
 // Sub search (delegated, so it still works after coming back from a rider).
+document.addEventListener("change", e => {
+  if (e.target && e.target.id === "otherTeam" && e.target.value) { ui.teamView = "all"; ui.team = Number(e.target.value); renderAll(true); scrollTo(0, 0); }
+});
 document.addEventListener("input", e => {
   if (e.target.id !== "sbSearch") return;
   const q = L.normName(e.target.value);
