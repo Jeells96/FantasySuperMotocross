@@ -268,28 +268,6 @@ let tab = "home";
 let renderQueued = false, renderDeferred = false;
 const ui = { team: null, round: null, draftQuery: "", draftView: "riders", draftAll: false, poolQuery: "", openDetails: new Set(), adminRound: null };
 
-// Results shield (per device): for people who watch races later. Fresh results
-// stay hidden behind one button until you're ready.
-function shieldPref() { try { return localStorage.getItem("fsmx_shield") !== "off"; } catch (e) { return true; } }
-function seenKey() { return `fsmx_seen_${(state.season && state.season.key) || ""}`; }
-function shieldRound() {
-  const last = L.scoredRounds(state).slice(-1)[0];
-  if (!last || !shieldPref() || liveNow()) return null;
-  if (Date.now() - Number(last.submittedAt || 0) > 4 * 86400000) return null;
-  let seen = 0; try { seen = Number(localStorage.getItem(seenKey()) || 0); } catch (e) {}
-  return Number(last.round) > seen ? last : null;
-}
-function shieldOn() { return !!shieldRound(); }
-function markResultsSeen() { const l = L.scoredRounds(state).slice(-1)[0]; if (l) try { localStorage.setItem(seenKey(), String(l.round)); } catch (e) {} }
-function shieldCard() {
-  const r = shieldRound(), nr = L.nextRound(state, Date.now());
-  return withPhoto(`<div class="hero shield"><div class="eyebrow">Results are in</div>
-    <div class="hero-title">${esc(L.roundName(state, r.round))}</div>
-    <div class="hero-sub">Hidden until you're ready.</div>
-    <button class="btn primary" style="width:100%;margin-top:14px" data-act="unshield">Show results</button></div>
-    ${riderOutTodos().length ? `<div class="card sub-alert"><span style="font-size:22px">🤕</span><div class="grow"><b>You need a sub</b><div class="row-sub wrap">Picking one shows who missed the race.</div></div><button class="btn primary" data-act="unshield">Show me</button></div>` : ""}
-    ${nr ? `<div class="card"><div class="card-head"><div class="card-title">Next up</div><span class="muted small">${esc(fmtDay(nr.startsAt))}</span></div><div class="row-sub wrap" style="font-size:15px;color:var(--text)">${esc(nr.name)}</div></div>` : ""}`);
-}
 // Text size (per device): scales the page content and sheets, not the bars.
 function textZoom() { try { return localStorage.getItem("fsmx_zoom") || "1"; } catch (e) { return "1"; } }
 function applyZoom() { document.documentElement.style.setProperty("--zoom", textZoom()); }
@@ -327,7 +305,7 @@ function renderAll(force) {
   const page = document.getElementById(`page-${tab}`);
   const fn = { home: renderHome, draft: renderDraft, team: renderMyTeam, results: renderResults, league: renderLeague, admin: renderAdmin }[tab];
   if (page && fn) {
-    page.innerHTML = shieldOn() && ["home", "results", "team"].includes(tab) ? shieldCard() : fn();
+    page.innerHTML = fn();
     page.querySelectorAll("details[data-key]").forEach(d => {
       if (ui.openDetails.has(d.dataset.key)) d.open = true;
       d.addEventListener("toggle", () => { d.open ? ui.openDetails.add(d.dataset.key) : ui.openDetails.delete(d.dataset.key); });
@@ -396,22 +374,39 @@ function riderOutTodos() {
   if (!acct) return [];
   return FSMXCore.todosForAccount(Object.assign({}, state, { accounts: accountsMap() }), acct.id).filter(t => t.kind === "rider-out");
 }
+// The Draft tab is only around while there's a draft to get ready for or run.
+function draftTabShown() { return state.teams.length > 0 && !L.draftStatus(state).complete; }
 function renderTabDots() {
-  document.querySelector('.tab[data-tab="draft"]').classList.toggle("alert", !!onClockMine());
+  const dt = document.querySelector('.tab[data-tab="draft"]');
+  dt.classList.toggle("hidden", !draftTabShown());
+  if (!draftTabShown() && tab === "draft") setTimeout(() => goTab("home"), 0);
+  dt.classList.toggle("alert", !!onClockMine());
   document.querySelector('.tab[data-tab="team"]').classList.toggle("alert", riderOutTodos().length > 0);
 }
 
 // ═══ HOME ═══════════════════════════════════════════════════════════════════
-// Home hero photo: a different one each visit (fixed while the app is open).
-const HERO_PICS = 6;
-const HERO_PIC = (() => {
-  let last = 0; try { last = Number(localStorage.getItem("fsmx_hero") || 0); } catch (e) {}
-  let n = 1 + Math.floor(Math.random() * HERO_PICS);
-  if (n === last) n = n % HERO_PICS + 1;
-  try { localStorage.setItem("fsmx_hero", String(n)); } catch (e) {}
-  return n;
-})();
-function withPhoto(html) { return html.replace('<div class="hero', `<div style="--hero:url(img/hero/${HERO_PIC}.jpg)" class="photo hero`); }
+// Page wallpapers: Home = the track, My team = black & white, Results = action.
+// One is picked per page each time the app opens (never the same as last visit).
+// To add photos: drop img/<page>/<n>.jpg in and add a line here (with the crop
+// focus "x y", where the interesting part of the picture is).
+const PICS = {
+  home: ["center 30%", "center 35%", "center 40%", "center 40%", "center 45%", "center 40%", "center 50%"],
+  team: ["center 55%", "35% 15%", "center 50%", "center 25%", "center 40%", "center 50%", "30% 0%", "center 60%", "center 68%", "center 45%"],
+  results: ["center 35%", "center 0%", "center 0%", "center 20%", "center 15%", "center 20%", "70% 8%", "center 35%", "center 0%"]
+};
+const PICKED = {};
+function pagePic(kind) {
+  if (PICKED[kind]) return PICKED[kind];
+  const list = PICS[kind], key = `fsmx_pic_${kind}`;
+  let last = 0; try { last = Number(localStorage.getItem(key) || 0); } catch (e) {}
+  let n = 1 + Math.floor(Math.random() * list.length);
+  if (n === last && list.length > 1) n = n % list.length + 1;
+  try { localStorage.setItem(key, String(n)); } catch (e) {}
+  return (PICKED[kind] = { url: `img/${kind}/${n}.jpg`, pos: list[n - 1] });
+}
+function picStyle(kind) { const p = pagePic(kind); return `--hero:url(${p.url});--pos:${p.pos}`; }
+function pageBanner(kind, title) { return `<div class="page-banner" style="${picStyle(kind)}"><div class="page-title">${title}</div></div>`; }
+function withPhoto(html) { return html.replace('<div class="hero', `<div style="${picStyle("home")}" class="photo hero`); }
 function renderHome() {
   if (!synced && !state.teams.length) return `<div class="card empty"><div class="gate-spinner"></div>Loading the league…</div>`;
   const ph = phaseNow();
@@ -769,6 +764,72 @@ function riderPic(id, size) {
   const src = /rx\.iscdn\.net/.test(r.photo) ? `${r.photo}?w=${px * 2}&h=${px * 2}&fit=crop&crop=faces,top&auto=format,compress` : r.photo;
   return `<span class="${cls}" style="width:${px}px;height:${px}px"><img src="${esc(src)}" alt="" loading="lazy" decoding="async" onerror="this.remove()"></span>`;
 }
+function riderPicFor(r, size) {
+  const px = size || 40;
+  if (!r || !r.photo) return `<span class="rpic" style="width:${px}px;height:${px}px">${PIC_FALLBACK}</span>`;
+  const src = /rx\.iscdn\.net/.test(r.photo) ? `${r.photo}?w=${px * 2}&h=${px * 2}&fit=crop&crop=faces,top&auto=format,compress` : r.photo;
+  return `<span class="rpic" style="width:${px}px;height:${px}px"><img src="${esc(src)}" alt="" loading="lazy" onerror="this.remove()"></span>`;
+}
+// Admin: upload a rider photo. Center-cropped to a 400×400 square here, then
+// stored on the server.
+function pickRiderPhoto(riderId) {
+  const inp = document.createElement("input");
+  inp.type = "file"; inp.accept = "image/*";
+  inp.onchange = () => {
+    const f = inp.files && inp.files[0];
+    if (!f) return;
+    const img = new Image();
+    img.onload = async () => {
+      const c = document.createElement("canvas"); c.width = c.height = 400;
+      const side = Math.min(img.width, img.height);
+      c.getContext("2d").drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 400, 400);
+      URL.revokeObjectURL(img.src);
+      showToast("Uploading…");
+      const r = await workerCall("/photo", { riderId, data: c.toDataURL("image/jpeg", 0.86) }).catch(() => null);
+      if (!r || !r.ok) return showToast((r && r.error) || "Upload failed.", "error");
+      commit("rider-photo", cur => { const x = cur.riders.find(y => y.id === riderId); if (x) { x.photo = r.url; x.photoManual = true; } });
+      showToast("Photo saved.", "success");
+      if (document.getElementById("sheet").classList.contains("show")) paintSheet(true);
+    };
+    img.onerror = () => showToast("Couldn't read that image.", "error");
+    img.src = URL.createObjectURL(f);
+  };
+  inp.click();
+}
+// Career + news for a rider (server fetches them from Racer X; cached).
+const riderInfoCache = {};
+function riderInfo(name) {
+  const c = riderInfoCache[name];
+  if (c && (c.data || c.loading)) return c.data || null;
+  riderInfoCache[name] = { loading: true };
+  fetch(`${PUSH_API}/career?name=${encodeURIComponent(name)}`).then(r => r.json()).then(d => { riderInfoCache[name] = { data: d }; })
+    .catch(() => { riderInfoCache[name] = { data: { seasons: [], news: [], failed: true } }; })
+    .finally(() => { const t = document.getElementById("sheetBody"); if (t && t.querySelector(`[data-rinfo="${CSS.escape(name)}"]`)) paintSheet(true); });
+  return null;
+}
+const SERIES_SHORT = { "Supercross": "SX", "Motocross": "MX", "SuperMotocross": "SMX" };
+function careerHtml(r) {
+  const info = riderInfo(r.name);
+  if (!info) return `<div class="muted small" style="padding:8px 0">Loading past seasons…</div>`;
+  const rows = (info.seasons || []).filter(s => ui.careerAll || SERIES_SHORT[s.series]);
+  if (!rows.length) return `<div class="muted small" style="padding:8px 0">${info.failed ? "Couldn't load past seasons." : "No past seasons found."}</div>`;
+  const shown = ui.careerAll ? rows : rows.slice(0, 8);
+  return shown.map(s => `<details class="season-row"><summary>
+      <span class="sr-year">${s.year}</span>
+      <div class="row-main"><div class="row-title"><span class="t">${esc(SERIES_SHORT[s.series] ? `${SERIES_SHORT[s.series]} ${s.cls.replace(/(SMX|SX)(?=\s|$)/, "").trim()}` : `${s.series} ${s.cls}`)}</span></div>
+      <div class="row-sub">${s.starts ? `${s.starts} races${s.wins ? ` · ${s.wins} win${s.wins > 1 ? "s" : ""}` : ""}${s.podiums ? ` · ${s.podiums} podium${s.podiums > 1 ? "s" : ""}` : ""} · best P${s.best} · avg P${s.avg}` : `${s.pts} pts`}</div></div>
+      <div class="row-end"><div class="num sm">${s.pos ? ordinal(s.pos) : "–"}</div><div class="delta">${s.pts} pts</div></div></summary>
+      ${(s.races || []).length ? `<div class="sr-races">${s.races.map(x => `<div><span class="sr-p">${x.p ? "P" + x.p : "–"}</span>${esc(x.name)}<span class="muted"> · ${esc(x.date.replace(/,? \d{4}$/, ""))}</span></div>`).join("")}</div>` : ""}</details>`).join("")
+    + (rows.length > 8 || !ui.careerAll ? `<button class="btn sm more-btn" style="margin:8px 0;width:100%" data-act="careerall">${ui.careerAll ? "Show fewer" : "All seasons & series"}</button>` : "");
+}
+function newsHtml(r) {
+  const info = riderInfo(r.name);
+  if (!info) return `<div class="muted small" style="padding:8px 0">Loading news…</div>`;
+  const items = info.news || [];
+  if (!items.length) return `<div class="muted small" style="padding:8px 0">No recent news.</div>`;
+  return items.map(n => `<a class="news-row" href="${esc(n.url)}" target="_blank" rel="noopener">${n.img ? `<img src="${esc(n.img)}?w=200&h=130&fit=crop&auto=format,compress" alt="" loading="lazy" onerror="this.remove()">` : ""}<div><div class="news-title">${esc(n.title)}</div><div class="row-sub">${esc(fmtNewsDate(n.date))} · Racer X</div></div></a>`).join("");
+}
+function fmtNewsDate(d) { const t = Date.parse(d + "T12:00:00"); return isNaN(t) ? d : new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" }); }
 function pickRows(next, mine) {
   const q = L.normName(ui.draftQuery);
   const list = L.rankedRiders(state).filter(r => !q || L.normName(r.name).includes(q));
@@ -836,7 +897,7 @@ function poolCard() {
 // else's teams are a tap away in the standings.
 function renderMyTeam() {
   const mine = myTeams();
-  const out = [`<div class="page-title">${mine.length > 1 ? "My teams" : "My team"}</div>`];
+  const out = [pageBanner("team", mine.length > 1 ? "My teams" : "My team")];
   if (!mine.length) return out.concat(`<div class="card empty">${myTeamIds().some(id => (state.sittingOut || []).some(t => t.id === id)) ? "You're sitting this season out." : "You don't run a team."}</div>`).join("");
   if (!mine.includes(ui.team)) ui.team = mine[0];
   if (mine.length > 1) out.push(`<div class="team-tabs">${mine.map(id => `<button class="chip ${id === ui.team ? "accent" : ""}" data-act="myteam" data-team="${id}">${avatar(id, null, "sm")} ${esc(L.teamName(state, id))}${riderOutTodos().some(t => t.teamId === id) ? " 🤕" : ""}</button>`).join("")}</div>`);
@@ -862,12 +923,12 @@ function teamRoundsCard(teamId) {
 // ═══ RESULTS ════════════════════════════════════════════════════════════════
 function renderResults() {
   const sched = L.schedule(state);
-  if (!sched.length) return `<div class="page-title">Results</div><div class="card empty"><div class="big">🏁</div>The schedule shows up here once the season is set up.</div>`;
+  if (!sched.length) return `${pageBanner("results", "Results")}<div class="card empty"><div class="big">🏁</div>The schedule shows up here once the season is set up.</div>`;
   const scored = L.scoredRounds(state);
   const lv = liveNow();
   if (!ui.round || !L.roundInfo(state, ui.round)) ui.round = lv ? Number(lv.round) : scored.length ? Number(scored[scored.length - 1].round) : sched[0].round;
   const scoredSet = new Set(scored.map(r => Number(r.round)));
-  const out = [`<div class="page-title">Results</div>`];
+  const out = [pageBanner("results", "Results")];
   out.push(`<div class="round-strip" id="roundStrip">${sched.map(r => `<button class="rchip ${r.round === ui.round ? "on" : ""} ${scoredSet.has(r.round) || (lv && Number(lv.round) === r.round) ? "" : "future"}" data-act="round" data-round="${r.round}"><small>Rd ${r.round} · ${esc(fmtShort(r.startsAt))}</small>${lv && Number(lv.round) === r.round ? "🔴 " : ""}${esc(r.name)}</button>`).join("")}</div>`);
   const info = L.roundInfo(state, ui.round);
   const rr = state.roundResults[ui.round];
@@ -1007,10 +1068,12 @@ function renderAdmin() {
     <div class="divider"></div>
     <div class="field"><label>Standby for any team</label><div class="inline"><select class="input grow" id="adSbTeam">${state.teams.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join("")}</select><button class="btn sm" data-act="adminstandby">Choose…</button></div></div></div></details>`);
 
-  out.push(`<details class="admin" data-key="riders"><summary>Rider pool</summary><div class="body">
+  out.push(`<details class="admin" data-key="riders"><summary>Riders</summary><div class="body">
+    <div class="row-sub wrap" style="margin-bottom:10px">Photos: crop to a <b>square, 400 × 400 px</b> (bigger is fine), face in the middle. JPG or PNG.</div>
     <div class="hero-row" style="margin-top:0"><button class="btn sm green" data-act="addrider">+ Add rider</button><button class="btn sm" data-act="addalias">+ Name alias</button>${!state.draftPicks.length ? `<button class="btn sm" data-act="rebuildpool">↻ Rebuild from last year</button>` : ""}</div>
     ${(state.riderAliases || []).length ? `<div class="row-sub wrap" style="margin:10px 0">Aliases: ${state.riderAliases.map(a => `${esc(a.alias)} → ${esc(L.riderName(state, a.riderId))}`).join(", ")}</div>` : ""}
-    ${L.rankedRiders(state).map(r => `<div class="row" style="padding:6px 0;min-height:0"><span class="rank">${r.rank || "–"}</span><div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span></div></div><button class="btn sm" data-act="renamerider" data-rider="${r.id}">Rename</button><button class="btn sm red" data-act="removerider" data-rider="${r.id}">✕</button></div>`).join("") || `<div class="muted small">Built automatically when the season is set up.</div>`}</div></details>`);
+    ${(state.poolOut || []).length ? `<div class="sub-head">Kept out of the pool</div>${state.poolOut.map(o => `<div class="row" style="padding:6px 0;min-height:0">${riderPicFor(o, 32)}<div class="row-main"><div class="row-title"><span class="t">${esc(o.name)}</span></div><div class="row-sub">${esc(o.why || "")}</div></div><button class="btn sm" data-act="putback" data-name="${esc(o.name)}">Put back</button></div>`).join("")}<div class="sub-head">In the pool</div>` : ""}
+    ${L.rankedRiders(state).map(r => `<div class="row" style="padding:6px 0;min-height:0"><span class="rank">${r.rank || "–"}</span>${riderPic(r.id, 32)}<div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span></div></div><button class="btn sm" data-act="riderphoto" data-rider="${r.id}">Photo</button><button class="btn sm" data-act="renamerider" data-rider="${r.id}">Rename</button><button class="btn sm red" data-act="removerider" data-rider="${r.id}" title="Keep out of the pool">✕</button></div>`).join("") || `<div class="muted small">Built automatically when the season is set up.</div>`}</div></details>`);
 
   out.push(`<details class="admin" data-key="scoring"><summary>Scoring & draft</summary><div class="body">
     <div class="field"><label>Points by finish</label><div class="grid-inputs" id="adPts">${s.pointsTable.slice(1).map((p, i) => `<label>P${i + 1}<input type="number" value="${p}"></label>`).join("")}<label>Rest<input type="number" id="adLower" value="${s.pointsLowerTier}"></label></div></div>
@@ -1116,7 +1179,6 @@ const ACTIONS = {
   },
   feed: () => showSheet("League activity", `<div class="card flush" style="border:0;background:none">${(state.feed || []).slice().sort((a, b) => b.at - a.at).map(feedItem).join("")}</div>`),
   team: el => { const id = Number(el.dataset.team); if (myTeams().includes(id) && !el.closest(".sheet")) { ui.team = id; goTab("team"); } else showTeamSheet(id); },
-  unshield: () => { markResultsSeen(); renderAll(true); },
   myteam: el => { ui.team = Number(el.dataset.team); renderAll(true); },
   revack: () => { try { localStorage.setItem(revAckKey(), "1"); } catch (e) {} renderAll(true); },
   backin: el => answerInOut(Number(el.dataset.team), "in").then(ok => ok && showToast("You're in! 🏁", "success")),
@@ -1284,9 +1346,18 @@ const ACTIONS = {
   renamerider: el => { const id = Number(el.dataset.rider); promptText("Rename rider", "", "Name", v => { commit("rename-rider", cur => { const r = L.rider(cur, id); if (r) r.name = v; }); }, L.riderName(state, id)); },
   removerider: el => {
     const id = Number(el.dataset.rider);
-    if (state.draftPicks.some(p => Number(p.riderId) === id) || state.replacements.some(r => Number(r.replacementRiderId) === id)) return showToast("That rider is on a team. Can't remove.", "error");
-    customConfirm(`Remove ${L.riderName(state, id)} from the pool?`, () => commit("remove-rider", cur => { cur.riders = cur.riders.filter(r => r.id !== id); }), { okText: "Remove", okClass: "red" });
+    if (L.riderInUse(state, id)) return showToast("That rider is on a team.", "error");
+    customConfirm(`Keep ${L.riderName(state, id)} out of the pool? (Stays out next season too. Comes back if he races.)`, () => commit("keep-out", cur => { const e = L.keepOut(cur, id, "Kept out by Jaren", Date.now()); if (e) fail(e); }), { okText: "Keep out", okClass: "red" });
   },
+  putback: el => { const n = el.dataset.name; commit("put-back", cur => L.putBack(cur, n)); },
+  riderphoto: el => pickRiderPhoto(Number(el.dataset.rider)),
+  riderphotodel: el => {
+    const id = Number(el.dataset.rider);
+    workerCall("/photo", { riderId: id, remove: true }).catch(() => {});
+    commit("rider-photo", cur => { const r = cur.riders.find(x => x.id === id); if (r) { r.photo = ""; delete r.photoManual; r.photoAt = 0; } });
+  },
+  rtab: el => { ui.riderTab = el.dataset.v; paintSheet(true); },
+  careerall: () => { ui.careerAll = !ui.careerAll; paintSheet(true); },
   savesettings: () => {
     const nums = sel => [...document.querySelectorAll(sel)].map(i => Number(i.value) || 0);
     const pts = nums("#adPts label:not(:last-child) input");
@@ -1406,18 +1477,22 @@ function openStandbySheet(teamId, outRiderId) {
   const pct = L.settings(state).standbyPercent;
   const why = r => riderStatsLine(r);
   const best = pool[0];
-  const row = r => `<div class="row tap" data-act="sbpick" data-team="${teamId}" data-out="${outRiderId}" data-rider="${r.id}" data-name="${esc(L.normName(r.name))}">${riderPic(r.id)}<div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span></div><div class="row-sub wrap">${esc(why(r))}</div></div><span class="btn sm">Use</span></div>`;
+  const row = r => `<div class="row tap" data-act="rider" data-rider="${r.id}" data-name="${esc(L.normName(r.name))}">${riderPic(r.id)}<div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span></div><div class="row-sub wrap">${esc(why(r))}</div></div><button class="btn sm primary" data-act="sbpick" data-team="${teamId}" data-out="${outRiderId}" data-rider="${r.id}">Use</button></div>`;
   showSheet(`Pick a sub`, `
     <div class="sub-explain"><b>${esc(outName)}</b> missed ${last ? esc(L.roundName(state, last.round)) : "the last race"}. Choose a rider to fill in for ${own ? "you" : esc(L.teamName(state, teamId))}.
       <div class="row-sub wrap" style="margin-top:6px">Scores ${pct}% when ${esc(shortName(outName))} misses.</div></div>
-    ${best ? `<div class="sub-best"><div class="sub-best-k">Best choice</div><div class="sub-best-name">${esc(best.name)}</div><div class="row-sub wrap">${esc(why(best))}</div>
+    ${best ? `<div class="sub-best"><div class="sub-best-k">Best choice</div><div class="inline tap" data-act="rider" data-rider="${best.id}" style="gap:10px">${riderPic(best.id, 44)}<div><div class="sub-best-name">${esc(best.name)}</div><div class="row-sub wrap">${esc(why(best))}</div></div></div>
       <button class="btn primary sub-go" data-act="sbpick" data-team="${teamId}" data-out="${outRiderId}" data-rider="${best.id}">Use ${esc(best.name)}</button></div>
       ${pool.length > 1 ? `<div class="sheet-label">Or pick someone else</div>
       <input class="search" id="sbSearch" placeholder="Search riders" autocomplete="off" style="margin-bottom:6px">
       <div id="sbList">${pool.slice(1).map(row).join("")}</div>` : ""}` : `<div class="empty small">No riders are available to sub in.</div>`}`);
-  const s = document.getElementById("sbSearch");
-  if (s) s.oninput = () => { const q = L.normName(s.value); document.querySelectorAll("#sbList [data-name]").forEach(r => { r.style.display = !q || r.dataset.name.includes(q) ? "" : "none"; }); };
 }
+// Sub search (delegated, so it still works after coming back from a rider).
+document.addEventListener("input", e => {
+  if (e.target.id !== "sbSearch") return;
+  const q = L.normName(e.target.value);
+  document.querySelectorAll("#sbList [data-name]").forEach(r => { r.style.display = !q || r.dataset.name.includes(q) ? "" : "none"; });
+});
 function addStandbyFor(teamId, outId, repId) {
   sheetDone();
   commit("standby", cur => {
@@ -1474,18 +1549,28 @@ function showRiderSheet(riderId) {
   const finishes = scored.map(rr => Number((rr.positions || {})[riderId] || 0));
   const raced = finishes.filter(Boolean);
   const avg = raced.length ? (raced.reduce((x, y) => x + y, 0) / raced.length).toFixed(1) : "–";
-  showSheet(esc(r.name), () => `
-    <div class="rider-hero">${riderPic(r.id, 96)}<div><div class="rider-hero-name">${esc(r.name)}</div></div></div>
-    <div class="stat-row" style="margin-top:0">
-      <div class="stat"><span>Pool rank</span><b>${r.rank ? "#" + r.rank : "–"}</b></div>
+  ui.riderTab = "stats"; ui.careerAll = false;
+  showSheet(esc(r.name), () => {
+    const rr = (state.riders || []).find(x => Number(x.id) === riderId) || r;
+    const tabs = `<div class="seg" style="margin-bottom:12px"><button class="${ui.riderTab !== "news" ? "on" : ""}" data-act="rtab" data-v="stats">Stats</button><button class="${ui.riderTab === "news" ? "on" : ""}" data-act="rtab" data-v="news">News</button></div>`;
+    const admin = isAdmin() ? `<div class="sheet-label">Admin</div><div class="hero-row" style="margin-top:0"><button class="btn sm" data-act="riderphoto" data-rider="${riderId}">${rr.photoManual ? "Change photo" : "Upload photo"}</button>${rr.photoManual ? `<button class="btn sm" data-act="riderphotodel" data-rider="${riderId}">Use automatic photo</button>` : ""}${!L.riderInUse(state, riderId) ? `<button class="btn sm red" data-act="removerider" data-rider="${riderId}">Keep out of pool</button>` : ""}</div><div class="tiny muted" style="margin-top:6px">Photo: square, 400 × 400 px, face centered.</div>` : "";
+    return `<div data-rinfo="${esc(r.name)}"></div>
+    <div class="rider-hero">${riderPic(riderId, 96)}<div><div class="rider-hero-name">${esc(r.name)}</div>${r.rank ? `<div class="row-sub">Pool rank #${r.rank}</div>` : ""}</div></div>
+    ${tabs}
+    ${ui.riderTab === "news" ? newsHtml(r) : `
+    ${scored.length ? `<div class="stat-row" style="margin-top:0">
       <div class="stat"><span>Avg finish</span><b>${raced.length ? "P" + avg : "–"}</b></div>
+      <div class="stat"><span>Best</span><b>${raced.length ? "P" + Math.min(...raced) : "–"}</b></div>
       <div class="stat"><span>Raced</span><b>${raced.length}/${scored.length}</b></div>
-    </div>
+    </div>` : ""}
     ${lv && lv.positions[riderId] ? `<div class="warn-row live-row"><span style="color:var(--accent)">●</span> <div class="grow">Running <b>P${lv.positions[riderId]}</b> right now in ${esc(lv.session)}</div></div>` : ""}
-    <div class="sheet-label">On these teams</div>
-    ${own.length ? own.map(o => `<div class="row tap" data-act="team" data-team="${o.id}">${avatar(o.id)}<div class="row-main"><div class="row-title"><span class="t">${esc(L.teamName(state, o.id))}</span></div><div class="row-sub">${esc(o.how)}</div></div><span class="chev">›</span></div>`).join("") : `<div class="muted small" style="padding:6px 0 4px">Nobody has drafted him${L.draftStatus(state).complete ? ". He can still be used as a standby." : " yet."}</div>`}
-    ${scored.length ? `<div class="sheet-label">Race by race</div>
-      ${scored.slice().reverse().map(rr => { const f = Number((rr.positions || {})[riderId] || 0); const hs = rr.holeshotRiderId === riderId || rr.holeshotRiderId2 === riderId; return `<div class="row" style="min-height:0;padding:9px 0"><div class="row-main"><div class="row-title"><span class="t">${esc(L.roundName(state, rr.round))}</span>${hs ? `<span class="tag">HS</span>` : ""}${L.wildcardPositions(rr).includes(f) && f ? `<span class="tag">WC</span>` : ""}</div></div><div class="row-end"><div class="num sm">${f ? "P" + f : "—"}</div><div class="delta">${f ? L.pointsForFinish(state, f) + " pts" : "didn't race"}</div></div></div>`; }).join("")}` : ""}`);
+    ${own.length ? `<div class="sheet-label">On these teams</div>${own.map(o => `<div class="row tap" data-act="team" data-team="${o.id}"><div class="row-main"><div class="row-title"><span class="t">${esc(L.teamName(state, o.id))}</span></div><div class="row-sub">${esc(o.how)}</div></div><span class="chev">›</span></div>`).join("")}` : ""}
+    ${scored.length ? `<div class="sheet-label">This season</div>
+      ${scored.slice().reverse().map(rr => { const f = Number((rr.positions || {})[riderId] || 0); const hs = rr.holeshotRiderId === riderId || rr.holeshotRiderId2 === riderId; return `<div class="row" style="min-height:0;padding:9px 0"><div class="row-main"><div class="row-title"><span class="t">${esc(L.roundName(state, rr.round))}</span>${hs ? `<span class="tag">HS</span>` : ""}${L.wildcardPositions(rr).includes(f) && f ? `<span class="tag">WC</span>` : ""}</div></div><div class="row-end"><div class="num sm">${f ? "P" + f : "—"}</div><div class="delta">${f ? L.pointsForFinish(state, f) + " pts" : "didn't race"}</div></div></div>`; }).join("")}` : ""}
+    <div class="sheet-label">Past seasons</div>
+    ${careerHtml(r)}`}
+    ${admin}`;
+  });
 }
 function showBreakdown(round, teamId) {
   const rr = state.roundResults[round];
@@ -2595,7 +2680,7 @@ function renderTodoSheet(){
   const last = FSMXCore.latestScoredRound(st);
   if(last) pulse.push(`🏁 Last scored: <b>${escHtml(FSMXCore.shortRoundName(st, last.round))}</b>`);
   const table = FSMXCore.standingsTable(st);
-  if(table[0] && last && !shieldOn()) pulse.push(`🏆 Leader: <b>${escHtml(table[0].name)}</b> (${table[0].total})`);
+  if(table[0] && last) pulse.push(`🏆 Leader: <b>${escHtml(table[0].name)}</b> (${table[0].total})`);
   if(pulse.length) html += `<div class="card" style="margin-top:6px;padding:12px 14px;font-size:13px;color:var(--soft);display:flex;flex-direction:column;gap:6px">${pulse.map(x => `<div>${x}</div>`).join("")}</div>`;
   // Personal notification log
   html += `<div class="sheet-section-head"><span>Recent notifications</span>${inbox.items.length ? `<button class="btn sm" id="clearInboxBtn">Clear all</button>` : ""}</div>`;
@@ -2657,12 +2742,6 @@ function renderAccountSheet(){
     </div>
 
     <div class="acct-section">
-      <div class="acct-label">Hide new results until I tap</div>
-      <div class="seg"><button class="${shieldPref() ? "on" : ""}" data-acct="shield" data-v="on">On</button><button class="${shieldPref() ? "" : "on"}" data-acct="shield" data-v="off">Off</button></div>
-      
-    </div>
-
-    <div class="acct-section">
       <div class="acct-label">Text size on this device</div>
       <div class="seg">${[["1", "Standard"], ["1.12", "Large"], ["1.25", "Extra large"]].map(([z, n]) => `<button class="${textZoom() === z ? "on" : ""}" data-acct="zoom" data-z="${z}" style="font-size:${13 * Number(z)}px">${n}</button>`).join("")}</div>
     </div>
@@ -2704,7 +2783,6 @@ function onAccountAction(action, el){
     }, { title: "Remove kid's team", okText: "Remove" });
     return;
   }
-  if(action === "shield"){ try { localStorage.setItem("fsmx_shield", el.dataset.v); } catch(e){} renderAccountSheet(); renderAll(true); return; }
   if(action === "zoom"){ try { localStorage.setItem("fsmx_zoom", el.dataset.z); } catch(e){} applyZoom(); renderAccountSheet(); renderAll(true); return; }
   if(action === "test"){ syncPushSubscription(true).then(() => sendTestPush(false)); return; }
   if(action === "admin"){ closeSheet("acctSheet"); goTab("admin"); return; }
@@ -2846,7 +2924,7 @@ function routeTo(r, tries){
     });
     return;
   }
-  if(go === "results" || go === "standings" && r.round){ markResultsSeen(); if(r.round) ui.round = r.round; goTab("results"); return; }
+  if(go === "results" || go === "standings" && r.round){ if(r.round) ui.round = r.round; goTab("results"); return; }
   if(go === "admin" || go === "settings"){
     if(r.round){ ui.adminRound = r.round; ui.openDetails.add("results"); }
     goTab("admin");

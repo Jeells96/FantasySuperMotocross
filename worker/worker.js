@@ -53,6 +53,19 @@ export default {
       if (path === "/vapid") return json(req, { publicKey: env.VAPID_PUBLIC_KEY });
       if (path === "/live") return liveRelay(req, url.searchParams.get("series"), ctx);
       if (path === "/calendar.ics") return calendarFeed(ctx);
+      if (path === "/career") {
+        const name = String(url.searchParams.get("name") || "").slice(0, 60);
+        if (!name) return json(req, { error: "name required" }, 400);
+        const out = await riderInfo(env, name);
+        return new Response(JSON.stringify(out), { headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=21600", ...cors(req) } });
+      }
+      // Custom rider photos (uploaded by Jaren in Admin), stored in KV.
+      if (path.startsWith("/photo/") && req.method === "GET") {
+        const id = path.slice(7).replace(/[^\w-]/g, "");
+        const { value, metadata } = await env.SUBS.getWithMetadata(`photo:${id}`, "arrayBuffer");
+        if (!value) return new Response("not found", { status: 404, headers: cors(req) });
+        return new Response(value, { headers: { "Content-Type": (metadata && metadata.type) || "image/jpeg", "Cache-Control": "public, max-age=31536000, immutable", ...cors(req) } });
+      }
 
       if (req.method !== "POST") return json(req, { error: "POST only" }, 405);
       const body = await req.json().catch(() => ({}));
@@ -94,6 +107,18 @@ export default {
         const unread = await addToInbox(env, accountId, [msg]);
         const results = await Promise.all(targets.map(s => deliver(env, s, Object.assign({ badge: unread }, msg))));
         return json(req, { ok: results.some(r => r.ok), sent: results.filter(r => r.ok).length, results });
+      }
+
+      if (path === "/photo") {
+        const id = String(body.riderId || "").replace(/[^\w-]/g, "");
+        if (!id) return json(req, { error: "riderId required" }, 400);
+        if (body.remove) { await env.SUBS.delete(`photo:${id}`); return json(req, { ok: true }); }
+        const m = String(body.data || "").match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
+        if (!m) return json(req, { error: "Send a JPEG, PNG or WebP image." }, 400);
+        const bin = Uint8Array.from(atob(m[2]), c => c.charCodeAt(0));
+        if (bin.length > 400000) return json(req, { error: "Image too big (max 400 KB)." }, 400);
+        await env.SUBS.put(`photo:${id}`, bin, { metadata: { type: m[1] } });
+        return json(req, { ok: true, url: `${url.origin}/photo/${id}?v=${Date.now().toString(36)}` });
       }
 
       if (path === "/kick") {

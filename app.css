@@ -462,8 +462,25 @@ body { background: var(--bg); background-image: none; }
 .sum-note { font-family: 'Barlow', sans-serif; font-weight: 500; text-transform: none; letter-spacing: 0; font-style: normal; margin-left: 6px; }
 /* Home hero photo */
 .hero.photo { min-height: 340px; padding-top: 150px; display: flex; flex-direction: column; justify-content: flex-end; border-color: #2a3340;
-  background: linear-gradient(180deg, rgba(7,9,12,0) 0%, rgba(7,9,12,.1) 30%, rgba(7,9,12,.7) 58%, rgba(9,12,16,.95) 100%), var(--hero) center 30% / cover no-repeat, #0d1117; }
+  background: linear-gradient(180deg, rgba(7,9,12,0) 0%, rgba(7,9,12,.1) 30%, rgba(7,9,12,.7) 58%, rgba(9,12,16,.95) 100%), var(--hero) var(--pos, center 30%) / cover no-repeat, #0d1117; }
 .hero.photo .hero-title, .hero.photo .hero-sub, .hero.photo .eyebrow { text-shadow: 0 2px 10px rgba(0,0,0,.65); }
 .hero.photo .hero-sub { color: #dbe2ea; }
 .hero.photo .cd { background: rgba(0,0,0,.5); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); border-color: rgba(255,255,255,.1); }
 .hero.photo .chip { background: rgba(0,0,0,.55); }
+/* Page banners (My team = B&W, Results = action) */
+.page-banner { position: relative; height: auto; aspect-ratio: 3 / 2; max-height: 330px; margin: -14px calc(-1 * max(14px, env(safe-area-inset-right))) 2px calc(-1 * max(14px, env(safe-area-inset-left)));
+  display: flex; align-items: flex-end; padding: 0 max(16px, env(safe-area-inset-left)) 12px;
+  background: linear-gradient(180deg, rgba(7,9,12,0) 0%, rgba(7,9,12,0) 55%, rgba(7,9,12,.6) 80%, var(--bg) 100%), var(--hero) var(--pos, center) / cover no-repeat, #0d1117; }
+.page-banner .page-title { font-size: 38px; text-shadow: 0 2px 14px rgba(0,0,0,.7); margin: 0; }
+@media (min-width: 760px) { .page-banner { margin-left: 0; margin-right: 0; border-radius: 10px; margin-top: 0; } }
+/* Rider card: past seasons + news */
+.season-row { border-top: 1px solid var(--border-2); }
+.season-row > summary { list-style: none; display: flex; align-items: center; gap: 12px; padding: 9px 0; cursor: pointer; }
+.season-row > summary::-webkit-details-marker { display: none; }
+.sr-year { flex: none; width: 46px; font-family: var(--cond); font-style: italic; font-weight: 900; font-size: 18px; color: var(--soft); }
+.sr-races { padding: 2px 0 10px 58px; font-size: 13px; color: var(--soft); display: flex; flex-direction: column; gap: 3px; }
+.sr-p { display: inline-block; width: 34px; font-family: var(--cond); font-weight: 800; color: var(--text); }
+.news-row { display: flex; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--border-2); color: var(--text); }
+.news-row:first-child { border-top: 0; }
+.news-row img { flex: none; width: 96px; height: 64px; object-fit: cover; border-radius: 6px; background: #1c2430; }
+.news-title { font-weight: 700; font-size: 14px; line-height: 1.3; }

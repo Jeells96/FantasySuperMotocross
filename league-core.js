@@ -95,10 +95,38 @@
   }
   // Add an unknown finisher from official results to the pool (+ alias for
   // the raw spelling) so every rider who races can score.
+  // ─── Keeping riders out of the pool (retired, no ride, or Jaren's call) ───
+  function riderInUse(state, id) {
+    id = Number(id);
+    return (state.draftPicks || []).some(p => Number(p.riderId) === id) || (state.replacements || []).some(r => Number(r.replacementRiderId) === id || Number(r.originalRiderId) === id);
+  }
+  function keepOut(state, riderId, why, now) {
+    const r = (state.riders || []).find(x => Number(x.id) === Number(riderId));
+    if (!r) return "Rider not found.";
+    if (riderInUse(state, r.id)) return "Already on a team.";
+    if (!state.poolOut) state.poolOut = [];
+    state.poolOut = state.poolOut.filter(o => normName(o.name) !== normName(r.name));
+    state.poolOut.push(Object.assign({}, r, { why: why || "Admin", at: now || Date.now() }));
+    state.poolKeep = (state.poolKeep || []).filter(n => normName(n) !== normName(r.name));
+    state.riders = state.riders.filter(x => x !== r);
+    return "";
+  }
+  function putBack(state, name) {
+    const o = (state.poolOut || []).find(x => normName(x.name) === normName(name));
+    state.poolOut = (state.poolOut || []).filter(x => x !== o);
+    if (!(state.poolKeep || []).some(n => normName(n) === normName(name))) (state.poolKeep = state.poolKeep || []).push(name);
+    if (!o || (state.riders || []).some(r => normName(r.name) === normName(o.name))) return;
+    const r = Object.assign({}, o); delete r.why; delete r.at; delete r.noRide;
+    if ((state.riders || []).some(x => Number(x.id) === Number(r.id))) r.id = state.riders.reduce((m, x) => Math.max(m, x.id), 0) + 1;
+    (state.riders = state.riders || []).push(r);
+  }
+  function isKeptOut(state, name) { return (state.poolOut || []).some(o => normName(o.name) === normName(name)); }
   function addRider(state, raw, extra) {
     const name = titleCaseName(raw);
     const existing = resolveRider(state, name) || resolveRider(state, raw);
     if (existing) return existing;
+    // Raced again → back in the pool.
+    if (isKeptOut(state, name)) { putBack(state, name); const back = resolveRider(state, name); if (back) return back; }
     if (!state.riders) state.riders = [];
     const id = state.riders.reduce((m, r) => Math.max(m, r.id), 0) + 1;
     const r = Object.assign({ id, name, realTeam: "" }, extra || {});
@@ -651,10 +679,11 @@
     const riders = [];
     pool.forEach((p, i) => {
       const name = titleCaseName(p.name);
+      if (isKeptOut(state, name)) return;
       const found = old.find(r => normName(r.name) === normName(name)) || resolveRider(state, p.name);
       if (riders.some(r => normName(r.name) === normName(name))) return;
       const r = { id: found ? found.id : nextId++, name: found ? found.name : name, realTeam: p.team || (found && found.realTeam) || "", rank: i + 1 };
-      if (found && found.photo !== undefined) { r.photo = found.photo; r.photoAt = found.photoAt || 0; }
+      if (found && found.photo !== undefined) { r.photo = found.photo; r.photoAt = found.photoAt || 0; if (found.photoManual) r.photoManual = true; }
       riders.push(r);
     });
     const keep = new Set(riders.map(r => r.id));
@@ -1015,6 +1044,21 @@
     return { byRound, totals, columns: cols };
   }
   // Season totals only (rider + points) — a single cheap pass, for the rider pool.
+  // Official entry list (LiveTime): one table per class. → { "450": [{ num, name }], ... }
+  function parseEntryList(html) {
+    const out = {};
+    const parts = String(html || "").split(/<h2[^>]*>/i).slice(1);
+    parts.forEach(p => {
+      const head = decode(p.slice(0, p.indexOf("<")).trim());
+      const m = head.match(/^(\d{3})\b.*entry list/i);
+      if (!m) return;
+      const list = out[m[1]] || (out[m[1]] = []);
+      for (const row of p.matchAll(/<tr>\s*<td[^>]*>\s*<div class="car_number"[^>]*>([^<]*)<\/div>[\s\S]*?<td class="text-nowrap">([^<]+)<\/td>/g)) {
+        list.push({ num: decode(row[1]).trim(), name: decode(row[2]).trim() });
+      }
+    });
+    return out;
+  }
   function parseSeriesTotals(html) {
     const out = [];
     const re = /<td class="w-100[^"]*">([^<]+)<\/td>\s*<td[^>]*>\s*(\d+)\s*<\/td>/g;
@@ -1067,7 +1111,7 @@
   const api = {
     MIN, HOUR, DAY, LEAGUE_TZ, DEFAULT_SETTINGS, SERIES_LABEL,
     settings, clone, rider, team, riderName, teamName, zoned, zonedToUtc,
-    normName, resolveRider, titleCaseName, addRider,
+    normName, resolveRider, titleCaseName, addRider, keepOut, putBack, isKeptOut, riderInUse, parseEntryList,
     pointsForFinish, reversePointsForFinish, wildcardPositions, standbyChain, teamSlots, reversePick,
     effectiveSlots, scoreRound, recalcAll, wildcardPaid, scoredRounds, standings,
     pickNumbers, slotFor, standbyPool, addStandby, removeStandby, standbyUsed,

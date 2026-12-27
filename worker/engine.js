@@ -192,12 +192,34 @@ function riderSlugs(name) {
   return out;
 }
 let officialPhotos = null;
-async function findPhoto(name) {
+// Racer X rider page → headshot, team history ("(2026 - Present)" = has a ride)
+// and the latest headlines.
+function parseRiderPage(html) {
+  const m = html.match(/property="og:image"\s+content="([^"]+)"/) || html.match(/og:image" content="([^"]+)"/);
+  const photo = m && /rx\.iscdn\.net/.test(m[1]) && !/default|placeholder|logo/i.test(m[1]) ? m[1].split("?")[0] : "";
+  const teams = [];
+  const ti = html.search(/>\s*Teams\s*<\/(?:h\d|dt|strong|b|span|div)>/i);
+  const tseg = ti >= 0 ? html.slice(ti, html.indexOf("News", ti + 10) > 0 ? html.indexOf("News", ti + 10) : ti + 4000) : "";
+  for (const t of stripTags(tseg).matchAll(/([A-Z0-9][^()]{2,80}?)\s*\((\d{4})\s*-\s*(Present|\d{4})\)/g)) teams.push({ name: t[1].replace(/^Teams\s*/, "").trim(), from: Number(t[2]), to: t[3] === "Present" ? 0 : Number(t[3]) });
+  const news = [];
+  const ni = html.search(/News<\/h2>/);
+  const nseg = ni >= 0 ? html.slice(ni, html.indexOf("More News", ni) > 0 ? html.indexOf("More News", ni) : ni + 12000) : "";
+  for (const a of nseg.matchAll(/<a\b[^>]*href="(\/\d{4}\/\d{2}\/\d{2}\/[^"]+)"[^>]*title="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g)) {
+    const date = (a[3].match(/content="(\d{4}-\d{2}-\d{2})/) || [])[1] || a[1].slice(1, 11).replace(/\//g, "-");
+    const img = (a[3].match(/data-src="([^"]+)"/) || [])[1] || "";
+    news.push({ title: stripTags(a[2]), url: "https://racerxonline.com" + a[1], date, img: img ? (img.startsWith("//") ? "https:" + img : img).split("?")[0] : "" });
+  }
+  return { photo, teams, news: news.slice(0, 6) };
+}
+async function scanRider(name) {
   for (const slug of riderSlugs(name)) {
     const html = await getText(`https://racerxonline.com/rider/${slug}`, 12000).catch(() => "");
-    const m = html.match(/property="og:image"\s+content="([^"]+)"/) || html.match(/og:image" content="([^"]+)"/);
-    if (m && /rx\.iscdn\.net/.test(m[1]) && !/default|placeholder|logo/i.test(m[1])) return m[1].split("?")[0];
+    if (!/og:title|Information and Statistics/.test(html)) continue;
+    return Object.assign({ slug }, parseRiderPage(html));
   }
+  return null;
+}
+async function officialPhoto(name) {
   if (!officialPhotos) {
     officialPhotos = {};
     const html = await getText("https://www.supermotocross.com/riders/", 12000).catch(() => "");
@@ -205,12 +227,133 @@ async function findPhoto(name) {
   }
   return officialPhotos[L.normName(name)] || "";
 }
-async function fillPhotos(state, now, max = 5) {
-  const due = (state.riders || []).filter(r => !r.photoAt || now - r.photoAt > (r.photo ? 180 : 30) * L.DAY)
-    .sort((a, b) => (a.photoAt || 0) - (b.photoAt || 0) || (a.rank || 999) - (b.rank || 999)).slice(0, max);
+// A few riders per run. Before the draft each rider is re-checked weekly (so a
+// retirement shows up), otherwise every couple of months.
+async function scanRiders(state, now, max = 5) {
+  const pre = L.phase(state, now).phase === "signup" && !(state.draftPicks || []).length;
+  const every = (pre ? 7 : 60) * L.DAY;
+  const due = (state.riders || []).filter(r => !r.photoAt || !r.teamAt || now - r.photoAt > every)
+    .sort((a, b) => (a.teamAt ? 1 : 0) - (b.teamAt ? 1 : 0) || (a.photoAt || 0) - (b.photoAt || 0) || (a.rank || 999) - (b.rank || 999)).slice(0, max);
   for (const r of due) {
-    try { const url = await findPhoto(r.name); if (url || !r.photo) r.photo = url; r.photoAt = now; } catch (e) { break; }
+    try {
+      const info = await scanRider(r.name);
+      if (!r.photoManual) { const url = (info && info.photo) || await officialPhoto(r.name); if (url || !r.photo) r.photo = url; }
+      if (info && info.teams.length) {
+        const cur = info.teams.find(t => !t.to);
+        r.noRide = !cur;
+        r.lastTeam = cur ? cur.name : `${info.teams[0].name} (${info.teams[0].from}–${info.teams[0].to})`;
+      } else delete r.noRide;
+      r.photoAt = now; r.teamAt = now;
+    } catch (e) { break; }
   }
+}
+// Before the draft, once the official round-1 entry list is posted (usually the
+// week before): any 450 rider entered who isn't in the pool joins it (rookies
+// moving up, riders coming back). Checked every 6 hours until the draft starts.
+async function entryListCheck(env, state, now, note) {
+  if (L.phase(state, now).phase !== "signup" || (state.draftPicks || []).length) return;
+  const first = L.schedule(state)[0];
+  if (!first || Number(first.startsAt) - now > 16 * L.DAY) return;
+  if (state.meta.entryCheckedAt && now - state.meta.entryCheckedAt < 6 * L.HOUR) return;
+  state.meta.entryCheckedAt = now;
+  const series = state.season.series;
+  const events = await getEvents(env, series, now, true);
+  const day = Date.parse(`${first.date}T12:00:00Z`);
+  const ev = events.find(e => e.date === first.date) || events.find(e => Math.abs(e.ms - day) <= L.DAY);
+  if (!ev) return;
+  const lists = L.parseEntryList(await getText(`${RESULTS_BASE[series]}/results/?p=view_entry_list&id=${ev.id}`).catch(() => ""));
+  const entered = lists["450"] || [];
+  if (entered.length < 10) return;
+  const added = [], back = [];
+  let rank = (state.riders || []).reduce((m, r) => Math.max(m, r.rank || 0), 0);
+  entered.forEach(e => {
+    const name = L.titleCaseName(e.name);
+    if (L.resolveRider(state, name)) return;
+    const wasOut = L.isKeptOut(state, name);
+    const o = wasOut && (state.poolOut || []).find(x => L.normName(x.name) === L.normName(name));
+    if (wasOut && o && !/no current team/i.test(o.why || "")) return; // Jaren's call stands
+    if (wasOut) { L.putBack(state, name); back.push(name); return; }
+    L.addRider(state, name, { rank: ++rank, number: e.num });
+    added.push(name);
+  });
+  if (added.length) note("➕", `From the ${first.name} entry list, new to the pool: ${added.join(", ")}.`, { kind: "pool", notify: "none" });
+  if (back.length) note("➕", `Back in the pool (entered for ${first.name}): ${back.join(", ")}.`, { kind: "pool", notify: "admin" });
+}
+// Before the draft: riders whose team history has ended (retired / no ride)
+// leave the pool unless Jaren put them back. They return if they race again.
+function retireCheck(state, now, note) {
+  if (L.phase(state, now).phase !== "signup" || (state.draftPicks || []).length) return;
+  const keep = new Set((state.poolKeep || []).map(L.normName));
+  const gone = (state.riders || []).filter(r => r.noRide && !keep.has(L.normName(r.name)));
+  if (!gone.length) return;
+  gone.forEach(r => L.keepOut(state, r.id, "No current team", now));
+  note("⚠️", `Out of the pool (no current team on Racer X): ${gone.map(r => `${r.name}${r.lastTeam ? ` — last rode for ${r.lastTeam}` : ""}`).join("; ")}. Put anyone back in Admin → Riders.`, { kind: "admin", notify: "admin" });
+}
+
+// ─── Rider careers (Racer X: season standings + race-by-race) ───────────────
+// Asked for by the app when someone opens a rider. Cached a week in KV.
+function stripTags(t) { return String(t || "").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim(); }
+function parseCareer(pointsHtml, racesHtml) {
+  const seasons = [];
+  const pi = pointsHtml.indexOf("Overall Season Results");
+  const ptab = pi >= 0 ? pointsHtml.slice(pi, pointsHtml.indexOf("</table>", pi)) : "";
+  for (const m of ptab.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/g)) {
+    const tds = [...m[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map(x => x[1]);
+    if (tds.length < 4) continue;
+    const year = Number(stripTags(tds[0]));
+    const tag = stripTags((tds[1].match(/<div class="tag">([\s\S]*?)<\/div>/) || [])[1]);
+    const cls = stripTags(tds[1].replace(/<div class="tag">[\s\S]*?<\/div>/, ""));
+    if (!year) continue;
+    seasons.push({ year, series: tag, cls, pos: Number(stripTags(tds[2])) || 0, pts: Number(stripTags(tds[3])) || 0, races: [] });
+  }
+  const ri = racesHtml.indexOf("<tbody");
+  const rtab = ri >= 0 ? racesHtml.slice(ri, racesHtml.indexOf("</table>", ri)) : "";
+  for (const m of rtab.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/g)) {
+    const tds = [...m[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map(x => x[1]);
+    if (tds.length < 4) continue;
+    const tag = stripTags((tds[1].match(/<div class="tag">([\s\S]*?)<\/div>/) || [])[1]);
+    const name = stripTags(tds[1].replace(/<div class="tag">[\s\S]*?<\/div>/, ""));
+    const cls = stripTags(tds[2]), date = stripTags(tds[3]);
+    const year = Number((date.match(/(\d{4})/) || [])[1]);
+    const p = Number(stripTags(tds[0])) || 0;
+    const s = seasons.find(x => x.year === year && x.series === tag && x.cls === cls);
+    if (s) s.races.push({ p, name, date });
+  }
+  seasons.forEach(s => {
+    const fin = s.races.map(r => r.p).filter(Boolean);
+    s.starts = s.races.length; s.wins = fin.filter(p => p === 1).length; s.podiums = fin.filter(p => p <= 3).length;
+    s.best = fin.length ? Math.min(...fin) : 0;
+    s.avg = fin.length ? Math.round(fin.reduce((a, b) => a + b, 0) / fin.length * 10) / 10 : 0;
+    if (s.year < new Date().getUTCFullYear() - 6) s.races = [];
+  });
+  return seasons;
+}
+async function riderInfo(env, name) {
+  const career = await riderCareer(env, name);
+  const key = `rnews:${riderSlugs(name)[0]}`;
+  let news = await kvJson(env, key);
+  if (!news) {
+    const info = await scanRider(name).catch(() => null);
+    news = { at: Date.now(), items: info ? info.news : [] };
+    await kvPut(env, key, news, 6 * 3600).catch(() => {});
+  }
+  return Object.assign({}, career, { news: news.items });
+}
+async function riderCareer(env, name) {
+  const key = `career:${riderSlugs(name)[0]}`;
+  const hit = await kvJson(env, key);
+  if (hit) return hit;
+  for (const slug of riderSlugs(name)) {
+    const pts = await getText(`https://racerxonline.com/rider/${slug}/points`, 12000).catch(() => "");
+    if (!/Overall Season Results/.test(pts)) continue;
+    const races = await getText(`https://racerxonline.com/rider/${slug}/races`, 15000).catch(() => "");
+    const out = { name, at: Date.now(), seasons: parseCareer(pts, races) };
+    await kvPut(env, key, out, 7 * 86400).catch(() => {});
+    return out;
+  }
+  const none = { name, at: Date.now(), seasons: [] };
+  await kvPut(env, key, none, 2 * 86400).catch(() => {});
+  return none;
 }
 
 async function backupState(env, state, now, label) {
@@ -276,7 +419,9 @@ async function runEngine(env, state, now, opts = {}) {
     }
   }
 
-  await fillPhotos(state, now);
+  await scanRiders(state, now);
+  await entryListCheck(env, state, now, note);
+  retireCheck(state, now, note);
 
   // 2) Draft ──────────────────────────────────────────────────────────────
   let ph = L.phase(state, now);
