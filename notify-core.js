@@ -146,6 +146,11 @@
     rows.forEach((r, i) => { r.rank = i + 1; });
     return rows;
   }
+  function dueText(ms) {
+    try {
+      return "at " + new Date(ms).toLocaleString("en-US", { weekday: "short", hour: "numeric", minute: "2-digit", timeZone: "America/Los_Angeles" }) + " PT";
+    } catch (e) { return "soon"; }
+  }
   function ordinal(n) {
     const s = ["th", "st", "nd", "rd"], v = n % 100;
     return n + (s[(v - 20) % 10] || s[v] || s[0]);
@@ -159,7 +164,9 @@
     const out = [];
     const ds = draftStatus(state);
     if (ds.open && ds.next && ds.next.teamId === teamId) {
+      const LC = root.LeagueCore;
       out.push({
+        dueAt: LC ? LC.pickDueAt(state) : 0,
         kind: "draft-turn",
         teamId,
         key: `turn:${seasonKey(state)}:${ds.openedAt || "d"}:${ds.next.index}`,
@@ -200,9 +207,6 @@
     teamsForAccount(acct).forEach(tid => {
       todosForTeam(state, tid).forEach(t => list.push(Object.assign({ kid: isKidTeamFor(acct, tid), teamName: teamName(state, tid) }, t)));
     });
-    if (isAdminAccount(acct) && state.autoResults && state.autoResults.pendingSeason) {
-      list.push({ kind: "season", key: `season:${state.autoResults.pendingSeason}`, season: state.autoResults.pendingSeason, go: "settings" });
-    }
     return list;
   }
   function describeTodo(state, t) {
@@ -211,7 +215,7 @@
     if (t.kind === "draft-turn") {
       return {
         title: t.kid ? `🏍️ ${t.teamName} is on the clock` : "🏍️ You're on the clock!",
-        body: `${t.label} — ${t.round === 3 ? "make the Reverse Pick from the drafted riders" : "make your pick"}${t.kid ? ` for ${t.teamName}` : ""}.`,
+        body: `${t.label} — ${t.round === 3 ? "make the Reverse Pick from the drafted riders" : "make your pick"}${t.kid ? ` for ${t.teamName}` : ""}.${t.dueAt ? ` Auto-pick ${dueText(t.dueAt)}.` : ""}`,
         action: "Make pick"
       };
     }
@@ -220,14 +224,6 @@
         title: `🚑 ${riderName(state, t.riderId)} missed ${shortRoundName(state, t.round)}`,
         body: `${whose} rider wasn't in the main event (hurt or didn't qualify) and has no standby who was. Add a standby so ${who === "You" ? "you don't" : `${t.teamName} doesn't`} score zero.`,
         action: "Add standby"
-      };
-    }
-    if (t.kind === "season") {
-      const [yr, s] = String(t.season).split("-");
-      return {
-        title: `🆕 ${yr} ${s === "mx" ? "Pro Motocross" : "Supercross"} is here`,
-        body: "Archive last season and reset for the new draft in Settings.",
-        action: "Open Settings"
       };
     }
     return { title: "Fantasy SMX", body: "Something needs your attention.", action: "Open" };
@@ -277,6 +273,54 @@
           tag: "draft-open",
           badge
         });
+      }
+
+      // Pick clock almost out → one heads-up an hour before the auto-pick.
+      todos.filter(t => t.kind === "draft-turn" && t.dueAt && t.dueAt - now < HOUR && t.dueAt > now).forEach(t => {
+        alerts.push({
+          accountId: acct.id, key: `warn:${t.key}`, kind: "draft-warn",
+          title: t.kid ? `⏰ ${t.teamName}'s pick: under an hour left` : "⏰ Under an hour left on your pick",
+          body: `Pick before ${dueText(t.dueAt)} or the league auto-picks the best rider left.`,
+          url: "./?go=draft", tag: "draft-turn", badge
+        });
+      });
+
+      // League bot updates (auto-picks, new season, draft complete…)
+      (state.feed || []).forEach(f => {
+        if (!f || !f.notify || f.notify === "none" || now - Number(f.at) > 6 * HOUR) return;
+        const mine = teamsForAccount(acct);
+        const ok = f.notify === "all" ||
+          (f.notify === "admin" && isAdminAccount(acct)) ||
+          (f.notify === "results" && prefs.results !== false) ||
+          (Array.isArray(f.notify) && f.notify.some(t => mine.includes(Number(t))));
+        if (!ok) return;
+        const title = f.kind === "auto-pick" ? "🤖 Auto-pick made" : f.kind === "season" ? "🆕 New season" : f.kind === "live" ? "🔴 Race is live" : f.kind === "draft-done" ? "✅ Draft complete" : "📣 Fantasy SMX";
+        alerts.push({ accountId: acct.id, key: `feed:${f.id}`, kind: `feed-${f.kind || "info"}`, title, body: f.text, url: f.kind === "live" ? "./?go=standings" : f.kind === "auto-pick" ? "./?go=draft" : "./", tag: f.kind || "feed", badge });
+      });
+
+      const LC = root.LeagueCore;
+      if (LC && state.season && state.season.key) {
+        // Draft opens tomorrow → heads-up to everyone.
+        const opensAt = LC.draftOpensAt(state);
+        if (!ds.open && !ds.started && opensAt && opensAt - now < DAY && opensAt > now + HOUR) {
+          alerts.push({
+            accountId: acct.id, key: `soon:${sk}:${opensAt}`, kind: "draft-soon",
+            title: "📅 The draft opens tomorrow",
+            body: `It starts ${dueText(opensAt)} with a random order. You get ${LC.settings(state).pickClockHours} daytime hours per pick — you'll get a buzz when you're up.`,
+            url: "./?go=draft", tag: "draft-soon", badge
+          });
+        }
+        // Race day → reminder a few hours before, with the wildcard.
+        const nr = LC.nextRound(state, now);
+        if (nr && ds.complete && prefs.results !== false && Number(nr.startsAt) - now < 4 * HOUR && Number(nr.startsAt) > now) {
+          const wc = LC.announcedWildcard(state, nr.round);
+          alerts.push({
+            accountId: acct.id, key: `race:${sk}:${nr.round}`, kind: "race-day",
+            title: `🏁 ${nr.name} is tonight`,
+            body: `${wc ? `Wildcard is P${wc}. ` : ""}Points update live during the main event.`,
+            url: "./?go=standings", tag: "race-day", badge
+          });
+        }
       }
 
       // A round was just scored → personal results recap.

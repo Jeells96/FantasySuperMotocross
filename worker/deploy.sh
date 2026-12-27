@@ -13,8 +13,8 @@ API="https://api.cloudflare.com/client/v4/accounts/$ACCOUNT_ID/workers/scripts/$
 AUTH=(); [ -n "${CF_API_TOKEN:-}" ] && AUTH=(-H "Authorization: Bearer $CF_API_TOKEN")
 
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
-# Bundle: shared alert logic + worker in one module
-{ cat notify-core.js; echo; grep -v '^import "../notify-core.js";' worker/worker.js; } > "$TMP/worker.js"
+# Bundle: rules engine + alert logic + league bot + worker in one module
+{ cat league-core.js; echo; cat notify-core.js; echo; cat worker/engine.js; echo; grep -v '^import "' worker/worker.js; } > "$TMP/worker.js"
 
 BINDINGS='[{"type":"kv_namespace","name":"SUBS","namespace_id":"'"$KV_ID"'"},{"type":"plain_text","name":"VAPID_PUBLIC_KEY","text":"'"$VAPID_PUBLIC_KEY"'"}'
 if [ -n "${VAPID_PRIVATE_JWK:-}" ]; then
@@ -30,9 +30,9 @@ echo "→ uploading $SCRIPT"
 curl -sS --fail-with-body -X PUT "$API" "${AUTH[@]}" \
   -F "metadata=@$TMP/metadata.json;type=application/json" \
   -F "worker.js=@$TMP/worker.js;type=application/javascript+module" | head -c 400; echo
-echo "→ cron: every 5 minutes"
+echo "→ cron: every minute"
 curl -sS --fail-with-body -X PUT "$API/schedules" "${AUTH[@]}" -H "Content-Type: application/json" \
-  -d '[{"cron":"*/5 * * * *"}]' | head -c 300; echo
+  -d '[{"cron":"* * * * *"}]' | head -c 300; echo
 echo "→ enabling workers.dev URL"
 curl -sS --fail-with-body -X POST "$API/subdomain" "${AUTH[@]}" -H "Content-Type: application/json" \
   -d '{"enabled":true,"previews_enabled":false}' | head -c 300; echo

@@ -1,0 +1,1708 @@
+{
+ "roundResults": {
+  "4": {
+   "round": 4,
+   "wildcardPosition": 12,
+   "holeshotRiderId2": 1,
+   "positions": {
+    "24": 12,
+    "6": 4,
+    "8": 17,
+    "27": 11,
+    "11": 6,
+    "19": 8,
+    "29": 3,
+    "28": 2,
+    "21": 9,
+    "1": 1,
+    "10": 5,
+    "15": 15,
+    "2": 13
+   },
+   "holeshotRiderId": 1,
+   "unmatchedRiders": [
+    {
+     "name": "MIKKEL HAARUP",
+     "pos": 7
+    },
+    {
+     "name": "VALENTIN GUILLOD",
+     "pos": 10
+    },
+    {
+     "name": "JEREMY HAND",
+     "pos": 14
+    },
+    {
+     "pos": 16,
+     "name": "BENNY BLOSS"
+    },
+    {
+     "pos": 18,
+     "name": "JUSTIN RODBELL"
+    },
+    {
+     "name": "CORNELIUS T\u00f8NDEL",
+     "pos": 19
+    },
+    {
+     "name": "GRANT HARLAN",
+     "pos": 20
+    },
+    {
+     "name": "JACK CHAMBERS",
+     "pos": 21
+    },
+    {
+     "name": "VINNY LUHOVEY",
+     "pos": 22
+    },
+    {
+     "name": "DEVIN SIMONSON",
+     "pos": 23
+    }
+   ],
+   "teamFlags": {
+    "5": {
+     "wc": false,
+     "rev": 0,
+     "missing": false,
+     "hs": false
+    },
+    "2": {
+     "rev": 0,
+     "wc": false,
+     "missing": false,
+     "hs": true
+    },
+    "10": {
+     "wc": false,
+     "hs": false,
+     "missing": true,
+     "rev": 0
+    },
+    "4": {
+     "rev": 0,
+     "hs": false,
+     "wc": false,
+     "missing": false
+    },
+    "9": {
+     "missing": false,
+     "wc": false,
+     "rev": 0,
+     "hs": false
+    },
+    "6": {
+     "missing": false,
+     "hs": false,
+     "wc": false,
+     "rev": 0
+    },
+    "8": {
+     "rev": 0,
+     "wc": false,
+     "missing": true,
+     "hs": false
+    },
+    "7": {
+     "hs": false,
+     "missing": true,
+     "wc": true,
+     "rev": 0
+    },
+    "3": {
+     "wc": true,
+     "hs": false,
+     "rev": 0,
+     "missing": false
+    },
+    "1": {
+     "rev": 0,
+     "missing": false,
+     "wc": false,
+     "hs": false
+    }
+   },
+   "submitted": true,
+   "wildcardReshuffle": 17,
+   "teamPoints": {
+    "7": 15,
+    "8": 0,
+    "6": 15,
+    "10": 8,
+    "9": 8,
+    "1": 18,
+    "3": 17,
+    "2": 16,
+    "5": 10,
+    "4": 10
+   }
+  },
+  "2": {
+   "submitted": true,
+   "teamFlags": {
+    "1": {
+     "rev": 0,
+     "wc": false,
+     "missing": false,
+     "hs": true
+    },
+    "3": {
+     "rev": 0,
+     "wc": false,
+     "missing": false,
+     "hs": false
+    },
+    "7": {
+     "wc": false,
+     "rev": 0,
+     "hs": false,
+     "missing": true
+    },
+    "6": {
+     "wc": false,
+     "rev": 0,
+     "hs": false,
+     "missing": false
+    },
+    "8": {
+     "rev": 0,
+     "missing": true,
+     "hs": false,
+     "wc": false
+    },
+    "9": {
+     "hs": true,
+     "wc": false,
+     "missing": false,
+     "rev": 0
+    },
+    "4": {
+     "rev": 0,
+     "wc": false,
+     "missing": false,
+     "hs": false
+    },
+    "10": {
+     "rev": 0,
+     "hs": false,
+     "missing": true,
+     "wc": false
+    },
+    "2": {
+     "wc": false,
+     "missing": false,
+     "hs": true,
+     "rev": 0
+    },
+    "5": {
+     "wc": true,
+     "rev": 0,
+     "hs": false,
+     "missing": false
+    }
+   },
+   "holeshotRiderId": 28,
+   "wildcardReshuffle": 17,
+   "unmatchedRiders": [
+    {
+     "name": "MIKKEL HAARUP",
+     "pos": 9
+    },
+    {
+     "name": "VALENTIN GUILLOD",
+     "pos": 12
+    },
+    {
+     "name": "CORNELIUS T\u00f8NDEL",
+     "pos": 14
+    },
+    {
+     "pos": 15,
+     "name": "BENNY BLOSS"
+    },
+    {
+     "name": "DANTE OLIVEIRA",
+     "pos": 19
+    },
+    {
+     "pos": 22,
+     "name": "MASON SEMMENS"
+    }
+   ],
+   "holeshotRiderId2": 2,
+   "positions": {
+    "28": 1,
+    "21": 18,
+    "4": 7,
+    "2": 8,
+    "20": 10,
+    "1": 2,
+    "9": 13,
+    "15": 11,
+    "12": 21,
+    "10": 16,
+    "27": 20,
+    "11": 5,
+    "29": 3,
+    "19": 6,
+    "8": 4,
+    "6": 17
+   },
+   "wildcardPosition": 18,
+   "round": 2,
+   "teamPoints": {
+    "5": 15,
+    "2": 17,
+    "10": 1,
+    "4": 9,
+    "9": 7,
+    "7": 0,
+    "8": 4,
+    "6": 17,
+    "1": 21,
+    "3": 13
+   }
+  },
+  "5": {
+   "teamFlags": {
+    "2": {
+     "rev": 0,
+     "wc": false,
+     "missing": false,
+     "hs": false
+    },
+    "5": {
+     "hs": true,
+     "missing": true,
+     "wc": false,
+     "rev": 0
+    },
+    "4": {
+     "hs": false,
+     "rev": 0,
+     "missing": false,
+     "wc": false
+    },
+    "8": {
+     "wc": true,
+     "hs": false,
+     "rev": 0,
+     "missing": true
+    },
+    "6": {
+     "rev": 0,
+     "wc": false,
+     "missing": false,
+     "hs": false
+    },
+    "7": {
+     "hs": false,
+     "wc": false,
+     "rev": 0,
+     "missing": true
+    },
+    "9": {
+     "wc": false,
+     "missing": true,
+     "hs": false,
+     "rev": 0
+    },
+    "3": {
+     "wc": false,
+     "hs": true,
+     "rev": 0,
+     "missing": false
+    },
+    "10": {
+     "wc": false,
+     "rev": 0,
+     "hs": false,
+     "missing": true
+    },
+    "1": {
+     "hs": false,
+     "wc": false,
+     "missing": false,
+     "rev": 0
+    }
+   },
+   "submitted": true,
+   "wildcardReshuffle": 10,
+   "round": 5,
+   "holeshotRiderId": 6,
+   "wildcardPosition": 11,
+   "autoSubmitted": true,
+   "positions": {
+    "20": 10,
+    "31": 12,
+    "6": 2,
+    "8": 9,
+    "35": 17,
+    "36": 18,
+    "21": 11,
+    "37": 19,
+    "28": 3,
+    "33": 15,
+    "32": 13,
+    "27": 14,
+    "11": 5,
+    "1": 1,
+    "38": 20,
+    "39": 21,
+    "2": 8,
+    "19": 4,
+    "34": 16,
+    "29": 6,
+    "40": 22,
+    "30": 7
+   },
+   "teamPoints": {
+    "4": 15,
+    "2": 17,
+    "5": 13,
+    "1": 18,
+    "3": 13,
+    "7": 0,
+    "6": 16,
+    "8": 16,
+    "9": 5,
+    "10": 0
+   },
+   "holeshotRiderId2": 6,
+   "sourceEventName": "Redbud National - Buchanan, MI",
+   "unmatchedRiders": [],
+   "sourceEventId": "509450"
+  },
+  "1": {
+   "round": 1,
+   "wildcardReshuffles": [
+    10,
+    13,
+    17
+   ],
+   "positions": {
+    "11": 14,
+    "2": 12,
+    "4": 6,
+    "29": 5,
+    "9": 4,
+    "17": 17,
+    "1": 1,
+    "19": 7,
+    "21": 20,
+    "28": 3,
+    "20": 15,
+    "6": 2,
+    "8": 9,
+    "26": 21,
+    "10": 8,
+    "12": 19,
+    "15": 10
+   },
+   "unmatchedRiders": [
+    {
+     "name": "MIKKEL HAARUP",
+     "pos": 11
+    },
+    {
+     "pos": 13,
+     "name": "KYLE WEBSTER"
+    },
+    {
+     "name": "DANTE OLIVEIRA",
+     "pos": 16
+    },
+    {
+     "name": "BENNY BLOSS",
+     "pos": 18
+    },
+    {
+     "pos": 22,
+     "name": "GRANT HARLAN"
+    }
+   ],
+   "holeshotRiderId": 0,
+   "teamPoints": {
+    "4": 15,
+    "2": 16,
+    "5": 14,
+    "10": 5,
+    "3": 10,
+    "1": 12,
+    "8": 14,
+    "6": 14,
+    "7": 0,
+    "9": 7
+   },
+   "holeshotRiderId2": 1,
+   "wildcardPosition": 11,
+   "submitted": true,
+   "teamFlags": {
+    "9": {
+     "missing": false,
+     "rev": 0,
+     "wc": false,
+     "hs": false
+    },
+    "7": {
+     "wc": false,
+     "missing": true,
+     "hs": false,
+     "rev": 0
+    },
+    "6": {
+     "missing": false,
+     "rev": 0,
+     "hs": false,
+     "wc": false
+    },
+    "8": {
+     "rev": 0,
+     "wc": true,
+     "missing": false,
+     "hs": false
+    },
+    "1": {
+     "wc": false,
+     "hs": false,
+     "rev": 0,
+     "missing": false
+    },
+    "3": {
+     "rev": 0,
+     "missing": false,
+     "hs": false,
+     "wc": false
+    },
+    "10": {
+     "missing": true,
+     "wc": false,
+     "rev": 0,
+     "hs": false
+    },
+    "5": {
+     "wc": false,
+     "missing": false,
+     "hs": false,
+     "rev": 0
+    },
+    "2": {
+     "rev": 0,
+     "wc": false,
+     "missing": false,
+     "hs": true
+    },
+    "4": {
+     "hs": false,
+     "rev": 0,
+     "wc": false,
+     "missing": false
+    }
+   }
+  },
+  "12": {
+   "round": 12,
+   "positions": null,
+   "wildcardPosition": 13,
+   "teamPoints": {},
+   "teamFlags": {},
+   "submitted": false
+  },
+  "15": {
+   "wildcardPosition": 14,
+   "submitted": false,
+   "teamFlags": {},
+   "round": 15,
+   "teamPoints": {},
+   "positions": null
+  },
+  "9": {
+   "round": 9,
+   "teamPoints": {},
+   "wildcardPosition": 15,
+   "positions": null,
+   "teamFlags": {},
+   "submitted": false
+  },
+  "10": {
+   "round": 10,
+   "wildcardPosition": 13,
+   "positions": null,
+   "teamPoints": {},
+   "teamFlags": {},
+   "submitted": false
+  },
+  "14": {
+   "teamFlags": {},
+   "submitted": false,
+   "round": 14,
+   "positions": null,
+   "teamPoints": {},
+   "wildcardPosition": 12
+  },
+  "11": {
+   "teamPoints": {},
+   "wildcardPosition": 15,
+   "round": 11,
+   "positions": null,
+   "submitted": false,
+   "teamFlags": {}
+  },
+  "16": {
+   "teamPoints": {},
+   "submitted": false,
+   "teamFlags": {},
+   "wildcardPosition": 10,
+   "round": 16,
+   "positions": null
+  },
+  "17": {
+   "round": 17,
+   "wildcardPosition": 11,
+   "positions": null,
+   "submitted": false,
+   "teamPoints": {},
+   "teamFlags": {}
+  },
+  "3": {
+   "teamFlags": {
+    "5": {
+     "missing": false,
+     "rev": 0,
+     "wc": true,
+     "hs": false
+    },
+    "2": {
+     "missing": false,
+     "hs": false,
+     "wc": false,
+     "rev": 0
+    },
+    "10": {
+     "missing": true,
+     "wc": false,
+     "hs": false,
+     "rev": 0
+    },
+    "4": {
+     "wc": false,
+     "hs": false,
+     "rev": 0,
+     "missing": false
+    },
+    "9": {
+     "rev": 0,
+     "missing": false,
+     "hs": false,
+     "wc": false
+    },
+    "8": {
+     "hs": false,
+     "rev": 0,
+     "wc": false,
+     "missing": true
+    },
+    "6": {
+     "missing": false,
+     "hs": false,
+     "wc": false,
+     "rev": 0
+    },
+    "7": {
+     "wc": false,
+     "hs": false,
+     "rev": 0,
+     "missing": true
+    },
+    "3": {
+     "hs": false,
+     "wc": false,
+     "missing": false,
+     "rev": 0
+    },
+    "1": {
+     "hs": true,
+     "wc": false,
+     "rev": 0,
+     "missing": false
+    }
+   },
+   "submitted": true,
+   "teamPoints": {
+    "5": 18,
+    "2": 14,
+    "4": 12,
+    "9": 9,
+    "7": 1,
+    "8": 1,
+    "6": 12,
+    "10": 6,
+    "1": 22,
+    "3": 9
+   },
+   "holeshotRiderId": 28,
+   "unmatchedRiders": [
+    {
+     "name": "LUCAS COENEN",
+     "pos": 2
+    },
+    {
+     "pos": 11,
+     "name": "MIKKEL HAARUP"
+    },
+    {
+     "pos": 13,
+     "name": "CORNELIUS T\u00f8NDEL"
+    },
+    {
+     "name": "VALENTIN GUILLOD",
+     "pos": 14
+    },
+    {
+     "pos": 16,
+     "name": "BENNY BLOSS"
+    },
+    {
+     "name": "GRANT HARLAN",
+     "pos": 17
+    },
+    {
+     "name": "DANTE OLIVEIRA",
+     "pos": 19
+    }
+   ],
+   "wildcardPosition": 11,
+   "wildcardReshuffle": 15,
+   "holeshotRiderId2": 0,
+   "positions": {
+    "27": 21,
+    "11": 4,
+    "24": 18,
+    "29": 6,
+    "6": 5,
+    "8": 9,
+    "19": 8,
+    "28": 1,
+    "21": 12,
+    "20": 20,
+    "2": 10,
+    "1": 3,
+    "15": 15,
+    "10": 7
+   },
+   "round": 3
+  },
+  "13": {
+   "teamFlags": {},
+   "submitted": false,
+   "positions": null,
+   "round": 13,
+   "wildcardPosition": 18,
+   "teamPoints": {}
+  },
+  "7": {
+   "positions": {
+    "11": 9,
+    "27": 19,
+    "44": 8,
+    "41": 12,
+    "40": 20,
+    "29": 2,
+    "34": 18,
+    "19": 4,
+    "8": 7,
+    "6": 6,
+    "42": 21,
+    "28": 3,
+    "45": 16,
+    "21": 10,
+    "5": 11,
+    "36": 22,
+    "35": 14,
+    "31": 13,
+    "20": 5,
+    "2": 15,
+    "1": 1,
+    "32": 17
+   },
+   "teamPoints": {
+    "5": 7,
+    "2": 27,
+    "10": 0,
+    "4": 12,
+    "9": 13,
+    "7": 3,
+    "6": 20,
+    "8": 8,
+    "1": 14,
+    "3": 10
+   },
+   "autoSubmitted": true,
+   "wildcardPosition": 10,
+   "wildcardReshuffle": 15,
+   "sourceEventId": "511679",
+   "sourceEventName": "Spring Creek National - Millville, MN",
+   "unmatchedRiders": [],
+   "round": 7,
+   "teamFlags": {
+    "4": {
+     "wc": false,
+     "missing": false,
+     "hs": false,
+     "rev": 0
+    },
+    "2": {
+     "wc": true,
+     "missing": false,
+     "hs": true,
+     "rev": 0
+    },
+    "10": {
+     "hs": false,
+     "missing": true,
+     "rev": 0,
+     "wc": false
+    },
+    "5": {
+     "missing": true,
+     "rev": 0,
+     "wc": false,
+     "hs": false
+    },
+    "1": {
+     "rev": 0,
+     "hs": false,
+     "wc": false,
+     "missing": false
+    },
+    "3": {
+     "missing": false,
+     "rev": 0,
+     "wc": false,
+     "hs": false
+    },
+    "7": {
+     "rev": 0,
+     "missing": true,
+     "wc": false,
+     "hs": false
+    },
+    "6": {
+     "rev": 0,
+     "missing": false,
+     "hs": false,
+     "wc": false
+    },
+    "8": {
+     "wc": false,
+     "rev": 0,
+     "missing": true,
+     "hs": false
+    },
+    "9": {
+     "rev": 0,
+     "missing": true,
+     "wc": true,
+     "hs": false
+    }
+   },
+   "submitted": true,
+   "holeshotRiderId": 1,
+   "holeshotRiderId2": 1
+  },
+  "8": {
+   "teamFlags": {
+    "1": {
+     "rev": 0,
+     "missing": true,
+     "hs": true,
+     "wc": false
+    },
+    "3": {
+     "missing": false,
+     "rev": 0,
+     "wc": false,
+     "hs": false
+    },
+    "7": {
+     "hs": false,
+     "wc": true,
+     "rev": 0,
+     "missing": false
+    },
+    "8": {
+     "rev": 0,
+     "missing": true,
+     "hs": false,
+     "wc": false
+    },
+    "6": {
+     "missing": false,
+     "hs": true,
+     "wc": false,
+     "rev": 0
+    },
+    "9": {
+     "wc": false,
+     "rev": 0,
+     "hs": false,
+     "missing": true
+    },
+    "4": {
+     "missing": true,
+     "hs": false,
+     "rev": 0,
+     "wc": false
+    },
+    "10": {
+     "hs": false,
+     "wc": false,
+     "rev": 0,
+     "missing": true
+    },
+    "2": {
+     "wc": false,
+     "missing": false,
+     "rev": 0,
+     "hs": false
+    },
+    "5": {
+     "rev": 0,
+     "missing": true,
+     "wc": false,
+     "hs": false
+    }
+   },
+   "submitted": true,
+   "sourceEventId": "512368",
+   "holeshotRiderId": 29,
+   "wildcardPosition": 12,
+   "autoSubmitted": true,
+   "round": 8,
+   "teamPoints": {
+    "4": 7,
+    "5": 9,
+    "2": 16,
+    "3": 13,
+    "1": 12,
+    "9": 4,
+    "8": 6,
+    "6": 18,
+    "10": 0,
+    "7": 15
+   },
+   "unmatchedRiders": [],
+   "sourceEventName": "Washougal National - Washougal, WA",
+   "positions": {
+    "34": 13,
+    "19": 6,
+    "1": 1,
+    "47": 22,
+    "30": 11,
+    "41": 18,
+    "29": 3,
+    "46": 19,
+    "44": 10,
+    "24": 16,
+    "5": 14,
+    "27": 12,
+    "2": 9,
+    "26": 17,
+    "6": 4,
+    "8": 5,
+    "35": 21,
+    "20": 7,
+    "28": 2,
+    "45": 20,
+    "37": 15,
+    "21": 8
+   },
+   "holeshotRiderId2": 28,
+   "wildcardReshuffle": 14
+  },
+  "6": {
+   "holeshotRiderId2": 1,
+   "teamPoints": {
+    "8": 15,
+    "6": 15,
+    "7": 0,
+    "9": 7,
+    "3": 12,
+    "1": 21,
+    "2": 19,
+    "10": 0,
+    "5": 9,
+    "4": 11
+   },
+   "sourceEventId": "510871",
+   "submitted": true,
+   "teamFlags": {
+    "4": {
+     "rev": 0,
+     "wc": false,
+     "missing": false,
+     "hs": false
+    },
+    "2": {
+     "rev": 0,
+     "hs": true,
+     "wc": false,
+     "missing": false
+    },
+    "5": {
+     "hs": false,
+     "wc": false,
+     "rev": 0,
+     "missing": true
+    },
+    "1": {
+     "wc": false,
+     "missing": false,
+     "hs": true,
+     "rev": 0
+    },
+    "3": {
+     "hs": false,
+     "missing": false,
+     "wc": false,
+     "rev": 0
+    },
+    "7": {
+     "rev": 0,
+     "missing": true,
+     "hs": false,
+     "wc": false
+    },
+    "8": {
+     "hs": false,
+     "missing": true,
+     "wc": true,
+     "rev": 0
+    },
+    "6": {
+     "wc": false,
+     "rev": 0,
+     "missing": false,
+     "hs": false
+    },
+    "9": {
+     "hs": false,
+     "missing": true,
+     "wc": false,
+     "rev": 0
+    },
+    "10": {
+     "hs": false,
+     "wc": false,
+     "missing": true,
+     "rev": 0
+    }
+   },
+   "holeshotRiderId": 28,
+   "autoSubmitted": true,
+   "round": 6,
+   "wildcardReshuffle": 12,
+   "wildcardPosition": 10,
+   "unmatchedRiders": [],
+   "sourceEventName": "The Wick 338 National - Southwick, MA",
+   "positions": {
+    "27": 15,
+    "11": 5,
+    "29": 3,
+    "6": 4,
+    "8": 7,
+    "41": 11,
+    "30": 9,
+    "40": 17,
+    "42": 20,
+    "19": 8,
+    "34": 16,
+    "2": 6,
+    "21": 10,
+    "37": 19,
+    "28": 1,
+    "20": 12,
+    "31": 18,
+    "35": 13,
+    "36": 22,
+    "43": 21,
+    "33": 14,
+    "1": 2
+   }
+  }
+ },
+ "draftOrder": [
+  1,
+  2,
+  3,
+  6,
+  9,
+  7,
+  4,
+  5,
+  10,
+  8
+ ],
+ "riderAliases": [
+  {
+   "pdfName": "R.J. Hampshire",
+   "riderId": 19
+  },
+  {
+   "pdfName": "Haiden Deegan",
+   "riderId": 29
+  },
+  {
+   "riderId": 30,
+   "pdfName": "MIKKEL HAARUP"
+  },
+  {
+   "pdfName": "TONY CAIROLI",
+   "riderId": 31
+  },
+  {
+   "riderId": 32,
+   "pdfName": "MARK FINEIS"
+  },
+  {
+   "pdfName": "ROAN VAN DE MOOSDIJK",
+   "riderId": 33
+  },
+  {
+   "riderId": 34,
+   "pdfName": "LORENZO LOCURCIO"
+  },
+  {
+   "riderId": 35,
+   "pdfName": "VALENTIN GUILLOD"
+  },
+  {
+   "riderId": 36,
+   "pdfName": "HAMDEN HUDSON"
+  },
+  {
+   "pdfName": "MITCHELL OLDENBURG",
+   "riderId": 37
+  },
+  {
+   "pdfName": "GRANT HARLAN",
+   "riderId": 38
+  },
+  {
+   "pdfName": "ANTON NORDSTROM",
+   "riderId": 39
+  },
+  {
+   "riderId": 40,
+   "pdfName": "DEVIN SIMONSON"
+  },
+  {
+   "riderId": 41,
+   "pdfName": "CORNELIUS T\u00f8NDEL"
+  },
+  {
+   "pdfName": "BRYTON CARROLL",
+   "riderId": 42
+  },
+  {
+   "pdfName": "ANGUS RIORDAN",
+   "riderId": 43
+  },
+  {
+   "pdfName": "BENNY BLOSS",
+   "riderId": 44
+  },
+  {
+   "riderId": 45,
+   "pdfName": "STEPHEN RUBINI"
+  },
+  {
+   "pdfName": "JACK CHAMBERS",
+   "riderId": 46
+  },
+  {
+   "riderId": 47,
+   "pdfName": "JUSTIN RODBELL"
+  }
+ ],
+ "seasonHistory": [],
+ "riders": [
+  {
+   "id": 1,
+   "name": "Hunter Lawrence",
+   "realTeam": "Honda HRC Progressive"
+  },
+  {
+   "name": "Cooper Webb",
+   "id": 2,
+   "realTeam": "Monster Energy Yamaha Star Racing"
+  },
+  {
+   "id": 3,
+   "name": "Ken Roczen",
+   "realTeam": "Twisted Tea Suzuki"
+  },
+  {
+   "realTeam": "Monster Energy Kawasaki",
+   "name": "Chase Sexton",
+   "id": 4
+  },
+  {
+   "realTeam": "Red Bull KTM Factory Racing",
+   "name": "Eli Tomac",
+   "id": 5
+  },
+  {
+   "id": 6,
+   "name": "Jorge Prado",
+   "realTeam": "Red Bull KTM Factory Racing"
+  },
+  {
+   "realTeam": "Team Tedder Racing KTM",
+   "id": 7,
+   "name": "Justin Hill"
+  },
+  {
+   "id": 8,
+   "realTeam": "Troy Lee Designs Red Bull Ducati",
+   "name": "Dylan Ferrandis"
+  },
+  {
+   "name": "Justin Cooper",
+   "id": 9,
+   "realTeam": "Monster Energy Yamaha Star Racing"
+  },
+  {
+   "name": "Aaron Plessinger",
+   "realTeam": "Red Bull KTM Factory Racing",
+   "id": 10
+  },
+  {
+   "realTeam": "Monster Energy Kawasaki",
+   "name": "Garrett Marchbanks",
+   "id": 11
+  },
+  {
+   "id": 12,
+   "name": "Colt Nichols",
+   "realTeam": "Twisted Tea Suzuki"
+  },
+  {
+   "name": "Shane McElrath",
+   "realTeam": "Quadlock Honda Racing",
+   "id": 13
+  },
+  {
+   "name": "Dean Wilson",
+   "realTeam": "Quadlock Honda Racing",
+   "id": 14
+  },
+  {
+   "name": "Christian Craig",
+   "realTeam": "Quadlock Honda Racing",
+   "id": 15
+  },
+  {
+   "name": "Joey Savatgy",
+   "id": 16,
+   "realTeam": "Quadlock Honda Racing"
+  },
+  {
+   "realTeam": "Rockstar Energy Husqvarna",
+   "name": "Malcolm Stewart",
+   "id": 17
+  },
+  {
+   "id": 18,
+   "name": "Jason Anderson",
+   "realTeam": "Twisted Tea Suzuki"
+  },
+  {
+   "name": "RJ Hampshire",
+   "realTeam": "Rockstar Energy Husqvarna",
+   "id": 19
+  },
+  {
+   "id": 20,
+   "name": "Justin Barcia",
+   "realTeam": "Troy Lee Designs Red Bull Ducati"
+  },
+  {
+   "name": "Jordon Smith",
+   "id": 21,
+   "realTeam": "Triumph Factory Racing"
+  },
+  {
+   "realTeam": "Triumph Factory Racing",
+   "id": 22,
+   "name": "Austin Forkner"
+  },
+  {
+   "name": "Tristan Lane",
+   "realTeam": "Privateer Yamaha",
+   "id": 23
+  },
+  {
+   "realTeam": "Privateer Yamaha",
+   "id": 24,
+   "name": "Freddie Noren"
+  },
+  {
+   "name": "Kevin Moranz",
+   "id": 25,
+   "realTeam": "Champion Tool Storage KMR KTM"
+  },
+  {
+   "id": 26,
+   "name": "Vince Friese",
+   "realTeam": "Privateer Kawasaki"
+  },
+  {
+   "realTeam": "Partzilla Blaster PRMX Kawasaki",
+   "name": "Mitchell Harrison",
+   "id": 27
+  },
+  {
+   "id": 28,
+   "realTeam": "\u2014",
+   "name": "Jett Lawrence"
+  },
+  {
+   "id": 29,
+   "name": "Danger Boy",
+   "realTeam": "\u2014"
+  },
+  {
+   "id": 30,
+   "realTeam": "\u2014",
+   "name": "Mikkel Haarup"
+  },
+  {
+   "realTeam": "\u2014",
+   "id": 31,
+   "name": "Tony Cairoli"
+  },
+  {
+   "name": "Mark Fineis",
+   "realTeam": "\u2014",
+   "id": 32
+  },
+  {
+   "name": "Roan VAN DE Moosdijk",
+   "id": 33,
+   "realTeam": "\u2014"
+  },
+  {
+   "id": 34,
+   "name": "Lorenzo Locurcio",
+   "realTeam": "\u2014"
+  },
+  {
+   "name": "Valentin Guillod",
+   "id": 35,
+   "realTeam": "\u2014"
+  },
+  {
+   "id": 36,
+   "name": "Hamden Hudson",
+   "realTeam": "\u2014"
+  },
+  {
+   "id": 37,
+   "name": "Mitchell Oldenburg",
+   "realTeam": "\u2014"
+  },
+  {
+   "id": 38,
+   "name": "Grant Harlan",
+   "realTeam": "\u2014"
+  },
+  {
+   "name": "Anton Nordstrom",
+   "id": 39,
+   "realTeam": "\u2014"
+  },
+  {
+   "id": 40,
+   "realTeam": "\u2014",
+   "name": "Devin Simonson"
+  },
+  {
+   "id": 41,
+   "realTeam": "\u2014",
+   "name": "Cornelius T\u00f8ndel"
+  },
+  {
+   "id": 42,
+   "name": "Bryton Carroll",
+   "realTeam": "\u2014"
+  },
+  {
+   "realTeam": "\u2014",
+   "id": 43,
+   "name": "Angus Riordan"
+  },
+  {
+   "id": 44,
+   "realTeam": "\u2014",
+   "name": "Benny Bloss"
+  },
+  {
+   "name": "Stephen Rubini",
+   "realTeam": "\u2014",
+   "id": 45
+  },
+  {
+   "name": "Jack Chambers",
+   "id": 46,
+   "realTeam": "\u2014"
+  },
+  {
+   "id": 47,
+   "name": "Justin Rodbell",
+   "realTeam": "\u2014"
+  }
+ ],
+ "preWildcards": {},
+ "__lastSavedBy": "Jaren",
+ "messageLog": [],
+ "__lastSavedAt": 1798340715010,
+ "__lastSavedReason": "auto-season-pending",
+ "accounts": {
+  "a_my59lbipezrvk": {
+   "pinHash": "4536e266061cf50097ea2a809b80af8d53fd41757d68ed3c53879959ca977657",
+   "prefs": {
+    "results": true
+   },
+   "kidsAsked": true,
+   "id": "a_my59lbipezrvk",
+   "createdAt": 1798340651668,
+   "updatedAt": 1798340664653,
+   "name": "Jaren",
+   "salt": "smy59lbiprbfoc",
+   "tz": "America/Los_Angeles",
+   "kidTeamIds": [
+    3,
+    4
+   ],
+   "teamId": 1
+  }
+ },
+ "randomizedWildcards": {},
+ "teams": [
+  {
+   "id": 1,
+   "name": "Jaren"
+  },
+  {
+   "id": 2,
+   "name": "Savannah"
+  },
+  {
+   "name": "Jaycee",
+   "id": 3
+  },
+  {
+   "id": 4,
+   "name": "Maisy"
+  },
+  {
+   "id": 5,
+   "name": "Grandpa"
+  },
+  {
+   "id": 6,
+   "name": "Grandma"
+  },
+  {
+   "name": "Parker",
+   "id": 7
+  },
+  {
+   "id": 8,
+   "name": "Josie"
+  },
+  {
+   "name": "Kennedy",
+   "id": 9
+  },
+  {
+   "name": "John",
+   "id": 10
+  }
+ ],
+ "meta": {
+  "currentRound": 9,
+  "viewerWildcardRound": 9,
+  "season": 2026,
+  "totalRounds": 9
+ },
+ "draftPicks": [
+  {
+   "teamId": 1,
+   "round": 1,
+   "riderId": 28
+  },
+  {
+   "riderId": 1,
+   "teamId": 2,
+   "round": 1
+  },
+  {
+   "round": 1,
+   "teamId": 3,
+   "riderId": 4
+  },
+  {
+   "round": 1,
+   "teamId": 6,
+   "riderId": 29
+  },
+  {
+   "riderId": 3,
+   "round": 1,
+   "teamId": 9
+  },
+  {
+   "round": 1,
+   "teamId": 7,
+   "riderId": 5
+  },
+  {
+   "riderId": 9,
+   "teamId": 4,
+   "round": 1
+  },
+  {
+   "round": 1,
+   "teamId": 5,
+   "riderId": 6
+  },
+  {
+   "round": 1,
+   "teamId": 10,
+   "riderId": 10
+  },
+  {
+   "round": 1,
+   "teamId": 8,
+   "riderId": 17
+  },
+  {
+   "teamId": 8,
+   "round": 2,
+   "riderId": 20
+  },
+  {
+   "round": 2,
+   "riderId": 16,
+   "teamId": 10
+  },
+  {
+   "round": 2,
+   "teamId": 5,
+   "riderId": 7
+  },
+  {
+   "teamId": 4,
+   "riderId": 19,
+   "round": 2
+  },
+  {
+   "teamId": 7,
+   "round": 2,
+   "riderId": 24
+  },
+  {
+   "round": 2,
+   "teamId": 9,
+   "riderId": 2
+  },
+  {
+   "teamId": 6,
+   "riderId": 19,
+   "round": 2
+  },
+  {
+   "riderId": 16,
+   "teamId": 3,
+   "round": 2
+  },
+  {
+   "round": 2,
+   "riderId": 2,
+   "teamId": 2
+  },
+  {
+   "teamId": 1,
+   "riderId": 11,
+   "round": 2
+  }
+ ],
+ "autoResults": {
+  "ingested": {
+   "511679": {
+    "name": "Spring Creek National - Millville, MN",
+    "round": 7,
+    "done": true,
+    "at": 1785557759377
+   },
+   "508725": {
+    "done": true,
+    "name": "High Point National - Mount Morris, PA",
+    "manual": true,
+    "round": 4,
+    "at": 1785557721135
+   },
+   "507938": {
+    "manual": true,
+    "round": 3,
+    "done": true,
+    "at": 1785557721135,
+    "name": "Thunder Valley National - Lakewood, CO"
+   },
+   "507221": {
+    "round": 2,
+    "manual": true,
+    "at": 1785557721135,
+    "done": true,
+    "name": "Hangtown Classic - Sacramento, CA"
+   },
+   "509450": {
+    "name": "Redbud National - Buchanan, MI",
+    "at": 1785557756628,
+    "round": 5,
+    "done": true
+   },
+   "512368": {
+    "name": "Washougal National - Washougal, WA",
+    "round": 8,
+    "done": true,
+    "at": 1785557760888
+   },
+   "506003": {
+    "name": "Fox Raceway National - Pala, CA",
+    "round": 1,
+    "done": true,
+    "at": 1785557721135,
+    "manual": true
+   },
+   "510871": {
+    "round": 6,
+    "done": true,
+    "at": 1785557757966,
+    "name": "The Wick 338 National - Southwick, MA"
+   }
+  },
+  "seasonKey": "2026-mx",
+  "pendingSeason": "2026-sx",
+  "enabled": true,
+  "series": "auto",
+  "roundNames": {
+   "5": "Redbud National - Buchanan, MI",
+   "2": "Hangtown Classic - Sacramento, CA",
+   "4": "High Point National - Mount Morris, PA",
+   "9": "Unadilla National - New Berlin, NY",
+   "6": "The Wick 338 National - Southwick, MA",
+   "8": "Washougal National - Washougal, WA",
+   "7": "Spring Creek National - Millville, MN",
+   "3": "Thunder Valley National - Lakewood, CO",
+   "1": "Fox Raceway National - Pala, CA"
+  }
+ },
+ "replacements": [
+  {
+   "active": true,
+   "replacementRiderId": 8,
+   "originalRiderId": 16,
+   "teamId": 3
+  },
+  {
+   "active": true,
+   "originalRiderId": 3,
+   "replacementRiderId": 10,
+   "teamId": 9
+  },
+  {
+   "originalRiderId": 2,
+   "teamId": 9,
+   "replacementRiderId": 22,
+   "active": true
+  },
+  {
+   "active": true,
+   "originalRiderId": 7,
+   "replacementRiderId": 15,
+   "teamId": 5
+  },
+  {
+   "teamId": 3,
+   "originalRiderId": 4,
+   "active": true,
+   "replacementRiderId": 6
+  },
+  {
+   "active": true,
+   "originalRiderId": 9,
+   "replacementRiderId": 11,
+   "teamId": 4
+  }
+ ],
+ "settings": {
+  "wildcardMin": 10,
+  "wildcardBonus": 12,
+  "welcomeOptionA": "Eat Lunch With Nice People",
+  "resultsSourceUrl": "https://www.supercrosslive.com/results/",
+  "welcomeTitle": "SMX Fantasy",
+  "welcomeSubtitle": "Would you rather..",
+  "pointsTable": [
+   0,
+   12,
+   11,
+   10,
+   9,
+   8,
+   7,
+   6,
+   5,
+   4,
+   4,
+   3,
+   3,
+   2,
+   2
+  ],
+  "welcomeOptionB": "Eat Nice People For Lunch",
+  "holeshotBonus": 1,
+  "reversePointsTable": [
+   0,
+   0,
+   1,
+   2,
+   2,
+   3,
+   4,
+   4,
+   5,
+   6,
+   7,
+   8,
+   9,
+   10,
+   11,
+   12,
+   13,
+   14,
+   15,
+   16,
+   17,
+   18,
+   19
+  ],
+  "pointsLowerTier": 1,
+  "standbyPercent": 75,
+  "wildcardMax": 18
+ }
+}

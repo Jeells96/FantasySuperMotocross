@@ -1,0 +1,2426 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   Fantasy SMX — the app
+   ---------------------------------------------------------------------------
+   The league runs itself on the server (worker/engine.js): seasons, the draft
+   clock, auto-picks, live race positions and scoring. This app shows it live
+   (Firestore pushes every change instantly) and lets each person do their own
+   jobs: draft, standbys, their kids' teams. Jaren also gets an Admin page —
+   everywhere else he sees exactly what everyone sees.
+   Rules live in league-core.js (shared with the server).
+   ═══════════════════════════════════════════════════════════════════════════ */
+"use strict";
+const L = window.LeagueCore;
+const STORAGE_KEY = "fantasySmxLeague_v2";       // keeps existing sign-ins
+const CACHE_KEY = "fsmx_v3_state";
+const LEAGUE_PIN = "2325";                         // admin setup / recovery
+const RESULTS_PIN = LEAGUE_PIN;
+
+const firebaseConfig = {
+  apiKey: "AIzaSyB2D5foTWkfu9oDF479wNvGCWMpErEffP0",
+  authDomain: "fantasy-supermotocross.firebaseapp.com",
+  projectId: "fantasy-supermotocross",
+  storageBucket: "fantasy-supermotocross.firebasestorage.app",
+  messagingSenderId: "534646221561",
+  appId: "1:534646221561:web:15524324799e11af279028"
+};
+firebase.initializeApp(firebaseConfig);
+const db = firebase.firestore();
+const LEAGUE_DOC = db.collection("league").doc("state");
+
+// ─── League state ───────────────────────────────────────────────────────────
+function normalize(s) {
+  s = s || {};
+  ["teams", "riders", "riderAliases", "draftPicks", "replacements", "draftOrder", "seasonHistory", "feed"].forEach(k => { if (!Array.isArray(s[k])) s[k] = []; });
+  ["roundResults", "settings", "meta", "accounts", "preWildcards", "autoResults"].forEach(k => { if (!s[k] || typeof s[k] !== "object") s[k] = {}; });
+  delete s.__lastSavedBy; delete s.__lastSavedAt; delete s.__lastSavedReason;
+  return s;
+}
+function loadCache() { try { return JSON.parse(localStorage.getItem(CACHE_KEY) || "null"); } catch (e) { return null; } }
+function writeLocalCache() { try { localStorage.setItem(CACHE_KEY, JSON.stringify(state)); } catch (e) {} }
+let state = normalize(loadCache());
+let synced = false, offline = false;
+const clone = x => JSON.parse(JSON.stringify(x));
+
+function teamById(id) { return L.team(state, id); }
+function riderById(id) { return L.rider(state, id); }
+function escHtml(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+const esc = escHtml;
+
+function startSync() {
+  LEAGUE_DOC.onSnapshot({ includeMetadataChanges: true }, snap => {
+    offline = snap.metadata.fromCache;
+    const data = snap.exists ? snap.data() : {};
+    if (!snap.metadata.fromCache || !synced) {
+      state = normalize(clone(data));
+      if (!snap.metadata.fromCache) synced = true;
+      writeLocalCache();
+    }
+    onAccountsSnapshot(data);
+    scheduleRender();
+  }, err => { console.warn("League sync error", err); offline = true; renderHeader(); });
+}
+
+// Every change goes through a transaction on the latest copy of the league, and
+// only the fields that actually changed are written — so the league bot and
+// several phones can all act at once without overwriting each other.
+class UserError extends Error {}
+function fail(msg) { throw new UserError(msg); }
+const SERVER_ONLY = new Set(["accounts", "live"]);
+async function commit(reason, mutate, opts) {
+  opts = opts || {};
+  try {
+    const result = await db.runTransaction(async tx => {
+      const snap = await tx.get(LEAGUE_DOC);
+      const cur = normalize(snap.exists ? clone(snap.data()) : {});
+      const before = clone(cur);
+      const out = mutate(cur);
+      const patch = {};
+      let n = 0;
+      new Set([...Object.keys(before), ...Object.keys(cur)]).forEach(k => {
+        if (SERVER_ONLY.has(k) && !(opts.allow || []).includes(k)) return;
+        if (JSON.stringify(before[k]) === JSON.stringify(cur[k])) return;
+        patch[k] = cur[k] === undefined ? firebase.firestore.FieldValue.delete() : clone(cur[k]);
+        n++;
+      });
+      if (n) {
+        patch.__lastSavedBy = (myAccount() && myAccount().name) || "app";
+        patch.__lastSavedAt = Date.now();
+        patch.__lastSavedReason = reason;
+        if (snap.exists) tx.update(LEAGUE_DOC, patch); else tx.set(LEAGUE_DOC, patch);
+      }
+      return out;
+    });
+    kickPushWorker();
+    return { ok: true, result };
+  } catch (e) {
+    if (e instanceof UserError) { showToast(e.message, "error"); return { ok: false, error: e.message }; }
+    console.error("Save failed", e);
+    showToast("Couldn't save — check your connection and try again.", "error");
+    return { ok: false };
+  }
+}
+function pushFeed(cur, icon, text, extra) {
+  cur.feed = [Object.assign({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5), at: Date.now(), icon, text }, extra || {}), ...(cur.feed || [])].slice(0, 40);
+}
+
+// ─── Small UI helpers ───────────────────────────────────────────────────────
+const AV_COLORS = ["#ff8a4c", "#4cc3ff", "#c8ff3e", "#f2c14e", "#ff6b9a", "#9b8cff", "#2fd27a", "#ffb547", "#5ee7df", "#d7dee7", "#ff9f9f", "#8fd3ff"];
+function avatar(teamId, name, cls) {
+  const t = teamById(teamId);
+  const nm = name || (t && t.name) || "?";
+  const color = AV_COLORS[(Number(teamId) - 1 + AV_COLORS.length * 10) % AV_COLORS.length] || "#999";
+  return `<span class="av ${cls || ""}" style="background:${color}">${esc(nm.slice(0, 1).toUpperCase())}</span>`;
+}
+function fmtWhen(ms, opts) {
+  if (!ms) return "";
+  return new Date(ms).toLocaleString([], Object.assign({ weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }, opts || {}));
+}
+function fmtDay(ms) { return ms ? new Date(ms).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" }) : ""; }
+function fmtShort(ms) { return ms ? new Date(ms).toLocaleDateString([], { month: "short", day: "numeric" }) : ""; }
+function dur(ms) {
+  if (ms <= 0) return "now";
+  const m = Math.floor(ms / 60000), h = Math.floor(m / 60), d = Math.floor(h / 24);
+  if (d >= 2) return `${d}d ${h % 24}h`;
+  if (h >= 1) return `${h}h ${m % 60}m`;
+  if (m >= 1) return `${m}m`;
+  return `${Math.max(1, Math.floor(ms / 1000))}s`;
+}
+function timeAgo(ts) {
+  const m = Math.round((Date.now() - ts) / 60000);
+  if (m < 1) return "just now";
+  if (m < 60) return `${m}m ago`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h}h ago`;
+  const d = Math.round(h / 24);
+  return d < 7 ? `${d}d ago` : new Date(ts).toLocaleDateString([], { month: "short", day: "numeric" });
+}
+function cd(ms) { return `<span data-cd="${ms}">${dur(ms - Date.now())}</span>`; }
+function cdBoxes(ms) {
+  const u = [["d", "days"], ["h", "hrs"], ["m", "min"], ["s", "sec"]];
+  return `<div class="countdown" data-cdbox="${ms}">${u.map(([k, lab]) => `<div class="cd"><b data-u="${k}">–</b><span>${lab}</span></div>`).join("")}</div>`;
+}
+function tickCountdowns() {
+  const now = Date.now();
+  document.querySelectorAll("[data-cd]").forEach(el => { el.textContent = dur(Number(el.dataset.cd) - now); });
+  document.querySelectorAll("[data-cdbox]").forEach(box => {
+    let s = Math.max(0, Math.floor((Number(box.dataset.cdbox) - now) / 1000));
+    const v = { d: Math.floor(s / 86400), h: Math.floor(s / 3600) % 24, m: Math.floor(s / 60) % 60, s: s % 60 };
+    box.querySelectorAll("[data-u]").forEach(b => { b.textContent = String(v[b.dataset.u]).padStart(b.dataset.u === "d" ? 1 : 2, "0"); });
+  });
+}
+function ordinal(n) { const s = ["th", "st", "nd", "rd"], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); }
+function showToast(msg, type) {
+  const host = document.getElementById("toastContainer");
+  const el = document.createElement("div");
+  el.className = `toast ${type || ""}`;
+  el.textContent = msg;
+  host.appendChild(el);
+  setTimeout(() => { el.style.opacity = "0"; el.style.transition = "opacity .3s"; }, 3200);
+  setTimeout(() => el.remove(), 3600);
+}
+
+// ─── Dialogs ────────────────────────────────────────────────────────────────
+let dialogOk = null;
+function openDialog(o) {
+  const d = document.getElementById("dialog");
+  document.getElementById("dialogTitle").textContent = o.title || "";
+  document.getElementById("dialogMessage").textContent = o.message || "";
+  document.getElementById("dialogMessage").style.display = o.message ? "" : "none";
+  document.getElementById("dialogMsg").textContent = "";
+  const extra = document.getElementById("dialogExtra");
+  extra.innerHTML = o.input ? `<input class="input" id="dialogInput" style="margin-bottom:12px" ${o.input.type ? `type="${o.input.type}"` : ""} ${o.input.inputmode ? `inputmode="${o.input.inputmode}"` : ""} placeholder="${esc(o.input.placeholder || "")}" value="${esc(o.input.value || "")}" maxlength="${o.input.maxlength || 40}" autocomplete="off">` : (o.html || "");
+  const ok = document.getElementById("dialogOk"), cancel = document.getElementById("dialogCancel");
+  ok.textContent = o.okText || "OK";
+  ok.className = `btn ${o.okClass == null ? "primary" : o.okClass}`;
+  cancel.textContent = o.cancelText || "Cancel";
+  cancel.style.display = o.noCancel ? "none" : "";
+  dialogOk = async () => {
+    const inp = document.getElementById("dialogInput");
+    const r = o.onOk ? await o.onOk(inp ? inp.value.trim() : undefined) : undefined;
+    if (r !== false) closeDialog();
+  };
+  d.classList.add("show");
+  const inp = document.getElementById("dialogInput");
+  if (inp) { setTimeout(() => inp.focus(), 60); inp.onkeydown = e => { if (e.key === "Enter") dialogOk(); }; }
+}
+function closeDialog() { document.getElementById("dialog").classList.remove("show"); dialogOk = null; }
+function setDialogMsg(t) { document.getElementById("dialogMsg").textContent = t; }
+function customConfirm(msg, cb, opts) {
+  opts = opts || {};
+  openDialog({ title: opts.title || "Are you sure?", message: msg, okText: opts.okText || "OK", okClass: opts.okClass === "secondary" ? "" : (opts.okClass || "primary"), noCancel: opts.noCancel, onOk: () => { if (cb) cb(); } });
+}
+function requirePin(msg, cb, opts) {
+  opts = opts || {};
+  openDialog({
+    title: opts.title || "League PIN", message: msg, okText: "Continue",
+    input: { type: "password", inputmode: "numeric", placeholder: "League PIN", maxlength: 8 },
+    onOk: v => { if (v !== LEAGUE_PIN) { setDialogMsg("That's not the league PIN."); return false; } cb(); }
+  });
+}
+function promptText(title, msg, placeholder, cb, value) {
+  openDialog({ title, message: msg, okText: "Save", input: { placeholder, value }, onOk: v => { if (!v) { setDialogMsg("Type something first."); return false; } return cb(v); } });
+}
+
+// ─── Sheets ─────────────────────────────────────────────────────────────────
+function openSheet(id) { document.getElementById(id).classList.add("show"); }
+function closeSheet(id) { document.getElementById(id).classList.remove("show"); }
+function showSheet(title, html) {
+  document.getElementById("sheetTitle").innerHTML = title;
+  document.getElementById("sheetBody").innerHTML = html;
+  openSheet("sheet");
+}
+
+// ─── Navigation + rendering ─────────────────────────────────────────────────
+let tab = "home";
+let renderQueued = false, renderDeferred = false;
+const ui = { team: null, round: null, draftQuery: "", draftFilter: "avail", draftView: "riders", draftAll: false, poolQuery: "", openDetails: new Set(), adminRound: null };
+
+function goTab(name) {
+  if (name === "admin" && !isAdmin()) name = "home";
+  tab = name;
+  document.querySelectorAll(".page").forEach(p => p.classList.toggle("active", p.id === `page-${name}`));
+  document.querySelectorAll(".tab").forEach(b => b.classList.toggle("on", b.dataset.tab === name));
+  document.getElementById("adminBtn").classList.toggle("active", name === "admin");
+  renderAll(true);
+  window.scrollTo(0, 0);
+}
+function goToPage(id) { goTab({ standingsPage: "home", draftPage: "draft", swapPage: "teams", resultsPage: "results", settingsPage: "admin" }[id] || id); }
+function scheduleRender() {
+  if (renderQueued) return;
+  renderQueued = true;
+  requestAnimationFrame(() => { renderQueued = false; renderAll(); });
+}
+function isEditing() {
+  const a = document.activeElement;
+  return !!(a && a.closest && a.closest("main") && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
+}
+function renderAll(force) {
+  renderHeader();
+  renderTabDots();
+  if (typeof renderBell === "function") { renderAccountChip(); renderBell(); }
+  if (!force && isEditing()) { renderDeferred = true; return; }
+  const page = document.getElementById(`page-${tab}`);
+  const fn = { home: renderHome, draft: renderDraft, teams: renderTeams, results: renderResults, league: renderLeague, admin: renderAdmin }[tab];
+  if (page && fn) {
+    page.innerHTML = fn();
+    page.querySelectorAll("details[data-key]").forEach(d => {
+      if (ui.openDetails.has(d.dataset.key)) d.open = true;
+      d.addEventListener("toggle", () => { d.open ? ui.openDetails.add(d.dataset.key) : ui.openDetails.delete(d.dataset.key); });
+    });
+    afterRender(tab, page);
+  }
+  tickCountdowns();
+}
+document.addEventListener("focusout", () => setTimeout(() => { if (renderDeferred && !isEditing()) { renderDeferred = false; renderAll(); } }, 80));
+
+function phaseNow() { return L.phase(state, Date.now()); }
+function liveNow() {
+  const lv = state.live;
+  return lv && lv.positions && Date.now() - Number(lv.at) < 20 * 60000 ? lv : null;
+}
+function renderHeader() {
+  const ph = phaseNow();
+  const lv = liveNow();
+  let label = "Fantasy SMX";
+  if (lv) label = `🔴 Live · ${L.roundName(state, lv.round)}`;
+  else if (ph.phase === "signup") label = `Draft opens ${fmtShort(ph.draftOpensAt)}`;
+  else if (ph.phase === "draft") label = "Draft is live";
+  else if (ph.phase === "season") { const n = L.nextRound(state); label = n ? `Round ${n.round} of ${L.totalRounds(state)} · ${n.name}` : "Season"; }
+  else if (ph.phase === "done") label = "Season complete";
+  else if (ph.phase === "setup") label = "Off-season";
+  document.getElementById("brandTitle").textContent = L.seasonTitle(state) || "Fantasy SMX";
+  document.getElementById("seasonLabel").textContent = synced || state.teams.length ? label : "Connecting…";
+  const dot = document.getElementById("connDot");
+  dot.className = `conn ${synced && !offline ? "live" : offline && synced ? "offline" : ""}`;
+  dot.title = synced && !offline ? "Live — updates instantly" : "Offline — showing the last copy";
+  document.getElementById("adminBtn").classList.toggle("hidden", !isAdmin());
+}
+function myTeams() { return (typeof myTeamIds === "function" ? myTeamIds() : []).filter(id => teamById(id)); }
+function onClockMine() {
+  const ds = L.draftStatus(state);
+  return ds.open && ds.next && myTeams().includes(ds.next.teamId) ? ds.next : null;
+}
+function riderOutTodos() {
+  const acct = typeof myAccount === "function" ? myAccount() : null;
+  if (!acct) return [];
+  return FSMXCore.todosForAccount(Object.assign({}, state, { accounts: accountsMap() }), acct.id).filter(t => t.kind === "rider-out");
+}
+function renderTabDots() {
+  document.querySelector('.tab[data-tab="draft"]').classList.toggle("alert", !!onClockMine());
+  document.querySelector('.tab[data-tab="teams"]').classList.toggle("alert", riderOutTodos().length > 0);
+}
+
+// ═══ HOME ═══════════════════════════════════════════════════════════════════
+function renderHome() {
+  if (!synced && !state.teams.length) return `<div class="card empty"><div class="gate-spinner"></div>Loading the league…</div>`;
+  const ph = phaseNow();
+  const out = [heroHtml(ph)];
+  const lv = liveNow();
+  if (lv) out.push(liveCard(lv));
+  if (ph.phase === "draft") out.push(draftPulseCard(ph));
+  if (state.draftPicks.length && myTeams().length) out.push(myTeamsCard());
+  if (L.scoredRounds(state).length) out.push(standingsCard());
+  if (ph.phase === "signup" || ph.phase === "setup") out.push(whosInCard(ph));
+  out.push(feedCard(6));
+  return out.join("");
+}
+
+function heroHtml(ph) {
+  const title = L.seasonTitle(state);
+  const now = Date.now();
+  if (ph.phase === "setup") {
+    return `<div class="hero"><div class="eyebrow">Off-season</div><div class="hero-title">Next season is on its way</div>
+      <div class="hero-sub">The league sets itself up the moment the official schedule is out — rounds, rider pool and draft date. Nothing to do until then.</div></div>`;
+  }
+  if (ph.phase === "signup") {
+    const first = L.schedule(state)[0];
+    const opens = ph.draftOpensAt;
+    const champ = lastChampion();
+    return `<div class="hero"><div class="eyebrow">${opens > now ? "Draft opens in" : "Draft opening…"}</div>
+      <div class="hero-title">${esc(title)}</div>
+      <div class="hero-sub">${L.totalRounds(state)} rounds, starting with <b>${esc(first ? first.name : "")}</b> on ${esc(fmtDay(first && first.startsAt))}. The draft order is drawn at random when it opens on <b>${esc(fmtWhen(opens))}</b>.</div>
+      ${opens > now ? cdBoxes(opens) : ""}
+      <div class="hero-row"><span class="chip">👥 ${state.teams.length} teams</span><span class="chip">⏱️ ${L.settings(state).pickClockHours}h pick clock</span>${champ ? `<span class="chip gold">🏆 Last: ${esc(champ)}</span>` : ""}</div></div>`;
+  }
+  if (ph.phase === "draft") {
+    const ds = ph.draft, next = ds.next;
+    const mine = onClockMine();
+    const due = ph.pickDueAt;
+    if (mine) {
+      const own = myAccount() && Number(myAccount().teamId) === next.teamId;
+      return `<div class="hero"><div class="eyebrow"><span class="pulse-dot"></span> ${own ? "You're on the clock" : `${esc(L.teamName(state, next.teamId))} is on the clock`}</div>
+        <div class="hero-title">${esc(L.pickLabel(next))}</div>
+        <div class="hero-sub">${next.round === 3 ? "Reverse Pick: choose a drafted rider you think will finish worst — the further back, the more points." : "Pick your rider."} ${due ? `Auto-pick in <b>${cd(due)}</b> (the clock only runs 8 AM–10 PM).` : ""}</div>
+        <div class="hero-row"><button class="btn primary" data-act="go" data-tab="draft">Make your pick →</button></div></div>`;
+    }
+    const myNext = myNextPickIn(ds);
+    return `<div class="hero"><div class="eyebrow"><span class="pulse-dot"></span> Draft live</div>
+      <div class="hero-title">${esc(L.teamName(state, next.teamId))} is picking</div>
+      <div class="hero-sub">${esc(L.pickLabel(next))} · ${ds.made} of ${ds.total} picks made${due ? ` · auto-pick in ${cd(due)}` : ""}</div>
+      <div class="hero-row">${myNext != null ? `<span class="chip accent">You're up in ${myNext} pick${myNext === 1 ? "" : "s"}</span>` : ""}<button class="btn sm" data-act="go" data-tab="draft">Draft board</button></div></div>`;
+  }
+  if (ph.phase === "season") {
+    const lv = liveNow();
+    if (lv) {
+      const ls = L.liveScores(state);
+      const mine = myTeams().map(id => ls.rows.findIndex(r => r.teamId === id)).filter(i => i >= 0);
+      return `<div class="hero live"><div class="eyebrow"><span class="pulse-dot"></span> Live · ${esc(L.roundName(state, lv.round))}</div>
+        <div class="hero-title">${esc(lv.session || "Main event")}</div>
+        <div class="hero-sub">Points if they finished right now${lv.lapsLeft != null && lv.lapsLeft >= 0 ? ` · ${lv.lapsLeft} lap${lv.lapsLeft === 1 ? "" : "s"} to go` : ""} · updated ${esc(timeAgo(lv.at))}</div>
+        <div class="hero-row">${mine.map(i => `<span class="chip accent">${esc(ls.rows[i].name)}: ${ls.rows[i].pts} pts · ${ordinal(i + 1)}</span>`).join("")}${ls.wildcard ? `<span class="chip gold">🎯 Wildcard P${ls.wildcard}</span>` : ""}</div></div>`;
+    }
+    const next = L.nextRound(state);
+    if (next) {
+      const wc = L.announcedWildcard(state, next.round);
+      const started = Number(next.startsAt) <= now;
+      return `<div class="hero"><div class="eyebrow">Round ${next.round} of ${L.totalRounds(state)} · ${started ? "Racing today" : "Next race"}</div>
+        <div class="hero-title">${esc(next.name)}</div>
+        <div class="hero-sub">${esc([next.venue, next.city].filter((x, i, a) => x && a.indexOf(x) === i).join(" · "))}${next.venue || next.city ? " · " : ""}${esc(fmtWhen(next.startsAt))}</div>
+        ${started ? `<div class="hero-sub" style="margin-top:10px">Live points start with the ${state.season.series === "mx" ? "450 motos" : "450 main event"}; results post automatically right after.</div>` : cdBoxes(Number(next.startsAt))}
+        <div class="hero-row">${wc ? `<span class="chip gold">🎯 Wildcard: P${wc} pays +${L.settings(state).wildcardBonus}</span>` : ""}<span class="chip">⚡ Holeshot +${L.settings(state).holeshotBonus}</span></div></div>`;
+    }
+  }
+  // done (or every round scored)
+  const top = L.standings(state)[0];
+  return `<div class="hero gold"><div class="eyebrow">🏆 Season complete</div>
+    <div class="hero-title">${top ? `${esc(top.name)} wins ${esc(title)}` : esc(title)}</div>
+    <div class="hero-sub">${top ? `${top.total} points. ` : ""}The next season sets itself up as soon as its schedule is out — joining reopens then.</div></div>`;
+}
+// Home: one compact row per team you run (full details live on the Teams tab).
+function myTeamsCard() {
+  const table = L.standings(state);
+  const scored = L.scoredRounds(state);
+  const last = scored[scored.length - 1];
+  const outs = riderOutTodos();
+  const acct = myAccount();
+  const ids = myTeams();
+  return `<div class="card flush"><div class="card-head"><div class="card-title">${ids.length > 1 ? "My teams" : "My team"}</div><button class="card-link" data-act="go" data-tab="teams">Details →</button></div>
+    ${ids.map(id => {
+      const row = table.find(r => r.teamId === id);
+      const riders = [...L.teamSlots(state, id).map(sl => {
+        const eff = last ? L.effectiveSlots(state, id, last.positions).find(e => e.originalRiderId === sl.riderId) : null;
+        return `${shortName(L.riderName(state, sl.riderId))}${eff && eff.finish ? ` P${eff.finish}` : ""}`;
+      })];
+      const rv = L.reversePick(state, id);
+      if (rv) riders.push(`↩ ${shortName(L.riderName(state, rv.riderId))}${last && last.positions[rv.riderId] ? ` P${last.positions[rv.riderId]}` : ""}`);
+      const out = outs.filter(o => o.teamId === id);
+      return `<div class="row tap" data-act="team" data-team="${id}">${avatar(id)}
+        <div class="row-main"><div class="row-title"><span class="t">${esc(L.teamName(state, id))}</span>${acct && Number(acct.teamId) !== id ? `<span class="pill">kid</span>` : ""}${out.length ? `<span class="pill red">🚑 needs standby</span>` : ""}</div>
+        <div class="row-sub">${esc(riders.join(" · ") || "No riders yet")}</div></div>
+        ${row && scored.length ? `<div class="row-end"><div class="num">${row.total}</div><div class="delta">${ordinal(row.rank)}</div></div>` : ""}</div>`;
+    }).join("")}</div>`;
+}
+function lastChampion() {
+  const h = (state.seasonHistory || []).slice(-1)[0];
+  if (!h || !h.teams || !h.teams.length) return "";
+  const best = h.teams.slice().sort((a, b) => b.totalPoints - a.totalPoints)[0];
+  return best ? best.name : "";
+}
+function myNextPickIn(ds) {
+  const mine = myTeams();
+  if (!mine.length || !ds.next) return null;
+  const picks = state.draftPicks;
+  const seq = L.draftSequence(state);
+  const idx = seq.findIndex(s => mine.includes(s.teamId) && s.index >= ds.next.index && !picks.some(p => Number(p.teamId) === s.teamId && Number(p.round) === s.round));
+  return idx < 0 ? null : seq[idx].index - ds.next.index;
+}
+
+function liveCard(lv) {
+  const ls = L.liveScores(state);
+  if (!ls) return "";
+  const mine = new Set(myTeams());
+  return `<div class="card flush"><div class="card-head"><div class="card-title">Live points</div><span class="pill red">● ${esc(L.roundName(state, lv.round))}</span></div>
+    ${ls.rows.map((r, i) => `<div class="row tap ${mine.has(r.teamId) ? "me" : ""}" data-act="team" data-team="${r.teamId}">
+      <span class="rank ${i < 3 ? "r" + (i + 1) : ""}">${i + 1}</span>${avatar(r.teamId)}
+      <div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span></div>
+      <div class="row-sub">${esc(liveLine(r.lines))}</div></div>
+      <div class="row-end"><div class="num">${r.pts}</div></div></div>`).join("")}</div>`;
+}
+function liveLine(lines) {
+  if (!lines) return "";
+  const parts = lines.slots.map(s => `${shortName(L.riderName(state, s.riderId))} ${s.finish ? "P" + s.finish : "—"}${s.wc ? " 🎯" : ""}`);
+  if (lines.reverse) parts.push(`↩ ${shortName(L.riderName(state, lines.reverse.riderId))} ${lines.reverse.finish ? "P" + lines.reverse.finish : "—"}`);
+  return parts.join(" · ");
+}
+function shortName(n) { const p = String(n).split(" "); return p.length > 1 ? `${p[0][0]}. ${p.slice(1).join(" ")}` : n; }
+
+function draftPulseCard(ph) {
+  const ds = ph.draft;
+  const seq = L.draftSequence(state);
+  const upcoming = seq.filter(s => s.index >= ds.next.index).slice(0, 6);
+  const recent = state.draftPicks.slice().sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 3);
+  const mine = new Set(myTeams());
+  return `<div class="card"><div class="card-head"><div class="card-title">Up next</div><button class="card-link" data-act="go" data-tab="draft">Board →</button></div>
+    <div class="order-strip">${upcoming.map((s, i) => `<div class="order-chip ${i === 0 ? "now" : ""} ${mine.has(s.teamId) ? "mine" : ""}">${avatar(s.teamId, null, "sm")}<b>${esc(L.teamName(state, s.teamId))}</b>${s.round === 3 ? "Rev " + s.pickInRound : s.round + "." + String(s.pickInRound).padStart(2, "0")}</div>`).join("")}</div>
+    ${recent.length ? `<div class="divider" style="margin:10px 0"></div>${recent.map(p => `<div class="row-sub wrap" style="padding:3px 0">${p.auto ? "🤖" : "🏍️"} <b style="color:var(--soft)">${esc(L.teamName(state, p.teamId))}</b> took ${esc(L.riderName(state, p.riderId))}${p.round === 3 ? " (Reverse)" : ""} · ${esc(timeAgo(p.at || Date.now()))}</div>`).join("")}` : ""}</div>`;
+}
+
+function standingsCard() {
+  const rows = L.standings(state);
+  const last = L.scoredRounds(state).slice(-1)[0];
+  const mine = new Set(myTeams());
+  return `<div class="card flush"><div class="card-head"><div class="card-title">Standings</div><span class="muted small">after ${esc(L.roundName(state, last.round))}</span></div>
+    ${rows.map(r => `<div class="row tap ${mine.has(r.teamId) ? "me" : ""}" data-act="team" data-team="${r.teamId}">
+      <span class="rank ${r.rank <= 3 ? "r" + r.rank : ""}">${r.rank}</span>${avatar(r.teamId)}
+      <div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span>${r.move ? `<span class="move ${r.move > 0 ? "up" : "down"}">${r.move > 0 ? "▲" : "▼"}${Math.abs(r.move)}</span>` : ""}</div>
+      <div class="row-sub">+${r.last} last round</div></div>
+      <div class="row-end"><div class="num">${r.total}</div></div></div>`).join("")}</div>`;
+}
+
+function whosInCard(ph) {
+  const joinTxt = ph.joinOpen ? "Anyone not listed can join from the sign-in screen until the draft opens — just send them the app link." : "";
+  return `<div class="card"><div class="card-head"><div class="card-title">Who's in</div><span class="pill green">Joining open</span></div>
+    <div class="chips">${state.teams.map(t => `<span class="chip">${avatar(t.id, null, "sm")} ${esc(t.name)}</span>`).join("")}</div>
+    <div class="row-sub wrap" style="margin-top:12px">${esc(joinTxt)}</div>
+    <div class="hero-row"><button class="btn sm" data-act="share">📤 Share the app link</button></div></div>`;
+}
+
+function feedCard(limit) {
+  const items = (state.feed || []).slice().sort((a, b) => b.at - a.at);
+  const shown = limit ? items.slice(0, limit) : items;
+  return `<div class="card flush"><div class="card-head"><div class="card-title">League activity</div>${limit && items.length > limit ? `<button class="card-link" data-act="feed">See all</button>` : ""}</div>
+    ${shown.length ? shown.map(feedItem).join("") : `<div class="empty small">Draft picks, results and wildcard draws show up here as they happen.</div>`}</div>`;
+}
+function feedItem(f) {
+  return `<div class="feed-item"><div class="feed-icon">${esc(f.icon || "•")}</div><div><div class="feed-text">${esc(f.text)}</div><div class="feed-time">${esc(timeAgo(f.at))}</div></div></div>`;
+}
+
+// A team's riders: drafted slots with standby chains, plus the Reverse Pick.
+function teamCard(teamId, opts) {
+  opts = opts || {};
+  const t = teamById(teamId);
+  if (!t) return "";
+  const table = L.standings(state);
+  const row = table.find(r => r.teamId === teamId);
+  const scored = L.scoredRounds(state);
+  const last = scored[scored.length - 1];
+  const mine = myTeams().includes(teamId);
+  const own = myAccount() && Number(myAccount().teamId) === teamId;
+  const slots = L.teamSlots(state, teamId);
+  const rev = L.reversePick(state, teamId);
+  const outs = riderOutTodos().filter(x => x.teamId === teamId);
+  const fin = id => last ? Number((last.positions || {})[id] || 0) : 0;
+  const managers = FSMXCore.managersOfTeam({ accounts: accountsMap() }, teamId).map(a => a.name);
+  const slotHtml = slots.map(s => {
+    const subs = s.chain.slice(1);
+    const tail = s.chain[s.chain.length - 1];
+    const f = fin(s.riderId);
+    return `<div class="slot"><span class="slot-tag">R${s.round}</span>
+      <div class="row-main"><div class="row-title"><span class="t">${esc(L.riderName(state, s.riderId))}</span></div>
+      ${subs.length ? `<div class="chain">${subs.map(id => `↳ <b>${esc(L.riderName(state, id))}</b>${mine && !opts.readonly ? ` <a href="#" data-act="unsub" data-team="${teamId}" data-rider="${id}" title="Remove standby">✕</a>` : ""}`).join(" ")}</div>` : ""}</div>
+      ${last ? `<span class="fin">${f ? "P" + f : `<span class="muted">—</span>`}</span>` : ""}
+      ${mine && !opts.readonly ? `<button class="btn sm" data-act="standby" data-team="${teamId}" data-rider="${tail}">${subs.length ? "+" : "Standby"}</button>` : ""}</div>`;
+  }).join("");
+  const revHtml = rev ? `<div class="slot"><span class="slot-tag rev">REV</span>
+      <div class="row-main"><div class="row-title"><span class="t">${esc(L.riderName(state, rev.riderId))}</span></div><div class="chain">Reverse Pick — scores more the further back they finish</div></div>
+      ${last ? `<span class="fin">${fin(rev.riderId) ? "P" + fin(rev.riderId) : `<span class="muted">—</span>`}</span>` : ""}</div>` : "";
+  return `<div class="card"><div class="card-head">
+      <div class="inline" style="gap:10px">${avatar(teamId, null, "lg")}<div><div class="card-title" style="font-size:22px">${esc(t.name)}</div>
+      <div class="row-sub">${own ? "Your team" : mine ? "You run this team" : managers.length ? `Run by ${esc(managers.join(" & "))}` : "&nbsp;"}</div></div></div>
+      ${row && scored.length ? `<div class="row-end"><div class="num">${row.total}</div><div class="delta">${ordinal(row.rank)} place</div></div>` : ""}</div>
+    ${slotHtml || `<div class="muted small">No riders yet — they'll show up here after the draft.</div>`}${revHtml}
+    ${outs.map(o => `<div class="warn-row">🚑 <div class="grow">${esc(L.riderName(state, o.riderId))} missed ${esc(L.roundName(state, o.round))}. Add a standby so this slot still scores.</div><button class="btn sm red" data-act="standby" data-team="${teamId}" data-rider="${o.riderId}">Fix</button></div>`).join("")}
+    ${opts.compact ? `<div class="hero-row" style="margin-top:10px"><button class="btn sm" data-act="team" data-team="${teamId}">Round by round →</button></div>` : ""}</div>`;
+}
+
+// ═══ DRAFT ══════════════════════════════════════════════════════════════════
+function renderDraft() {
+  const ph = phaseNow();
+  const ds = ph.draft;
+  const out = [`<div class="page-title">Draft</div>`];
+  if (ph.phase === "setup" || ph.phase === "signup" || (!ds.open && !ds.started && !ds.complete)) {
+    const opens = ph.draftOpensAt;
+    out.push(`<div class="hero"><div class="eyebrow">${opens ? "Draft opens" : "Draft"}</div>
+      <div class="hero-title">${opens ? esc(fmtWhen(opens)) : "Date coming soon"}</div>
+      <div class="hero-sub">The order is drawn at random the moment it opens and everyone gets a notification. You'll get another buzz when it's your pick.</div>
+      ${opens && opens > Date.now() ? cdBoxes(opens) : ""}</div>`);
+    out.push(rulesCard());
+    out.push(poolCard());
+    return out.join("");
+  }
+  if (ds.open && ds.next) {
+    const mine = onClockMine();
+    const due = ph.pickDueAt;
+    out.push(`<div class="card" style="border-color:rgba(255,90,31,.4)"><div class="card-head"><div class="inline">${avatar(ds.next.teamId, null, "lg")}<div>
+      <div class="eyebrow">${mine ? "Your pick" : "On the clock"}</div><div class="card-title" style="font-size:22px">${esc(L.teamName(state, ds.next.teamId))}</div></div></div>
+      <div class="row-end"><div class="num sm">${esc(L.pickLabel(ds.next))}</div>${due ? `<div class="delta">auto in ${cd(due)}</div>` : ""}</div></div>
+      ${orderStrip(ds)}</div>`);
+    out.push(`<div class="seg"><button class="${ui.draftView === "riders" ? "on" : ""}" data-act="dview" data-v="riders">${mine ? "Make your pick" : "Riders"}</button><button class="${ui.draftView === "board" ? "on" : ""}" data-act="dview" data-v="board">Board · ${ds.made}/${ds.total}</button></div>`);
+    out.push(ui.draftView === "board" ? boardCard(ds) : pickList(ds, mine));
+    return out.join("");
+  }
+  if (ds.complete) out.push(`<div class="hero good"><div class="eyebrow">✅ Draft complete</div><div class="hero-title">Every pick is in</div><div class="hero-sub">Standbys can be added any time from the Teams tab if a rider gets hurt.</div></div>`);
+  out.push(boardCard(ds));
+  return out.join("");
+}
+function orderStrip(ds) {
+  const seq = L.draftSequence(state).filter(s => s.round === ds.next.round);
+  const picks = state.draftPicks;
+  const mine = new Set(myTeams());
+  return `<div class="order-strip" id="orderStrip">${seq.map(s => {
+    const done = picks.some(p => Number(p.teamId) === s.teamId && Number(p.round) === s.round);
+    return `<div class="order-chip ${s.index === ds.next.index ? "now" : ""} ${done ? "done" : ""} ${mine.has(s.teamId) ? "mine" : ""}">${avatar(s.teamId, null, "sm")}<b>${esc(L.teamName(state, s.teamId))}</b>${s.round === 3 ? "Rev" : "Rd " + s.round} · ${s.pickInRound}</div>`;
+  }).join("")}</div>`;
+}
+function availText(rid) {
+  const a = L.riderAvailability(state, rid);
+  const bits = [];
+  if (a.r1Team) bits.push(`R1 ${L.teamName(state, a.r1Team)}`);
+  if (a.r2Teams.length) bits.push(`R2 ${a.r2Teams.map(id => L.teamName(state, id)).join(" & ")}`);
+  if (a.reverseTeam) bits.push(`Reverse: ${L.teamName(state, a.reverseTeam)}`);
+  return bits.join(" · ");
+}
+function pickList(ds, mine) {
+  const next = ds.next;
+  return `<div class="card flush"><div class="card-head"><div class="card-title">${next.round === 3 ? "Reverse Pick" : "Riders"}</div>
+      <div class="seg" style="width:180px"><button class="${ui.draftFilter === "avail" ? "on" : ""}" data-act="dfilter" data-f="avail">Available</button><button class="${ui.draftFilter === "all" ? "on" : ""}" data-act="dfilter" data-f="all">All</button></div></div>
+    <div style="padding:4px 16px 8px"><input class="search" id="draftSearch" placeholder="Search riders" value="${esc(ui.draftQuery)}" autocomplete="off"></div>
+    <div id="draftList">${pickRows(next, mine)}</div></div>`;
+}
+function pickRows(next, mine) {
+  const q = L.normName(ui.draftQuery);
+  const list = L.rankedRiders(state).filter(r => !q || L.normName(r.name).includes(q));
+  const rows = list.map(r => ({ r, err: L.validatePick(state, next.teamId, next.round, r.id) }))
+    .filter(x => ui.draftFilter === "all" || !x.err);
+  if (next.round === 3 && ui.draftFilter !== "all") rows.reverse();
+  if (!rows.length) return `<div class="empty small">No riders match.</div>`;
+  const cap = ui.draftAll || q ? 80 : 12;
+  const more = rows.length > cap ? `<button class="btn sm more-btn" data-act="dall">Show all ${rows.length} riders</button>` : "";
+  return rows.slice(0, cap).map(({ r, err }) => `<div class="row">
+      <span class="rank">${r.rank || "–"}</span>
+      <div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span></div><div class="row-sub">${esc(availText(r.id) || (err ? err : "Available"))}</div></div>
+      ${mine && !err ? `<button class="btn sm primary" data-act="pick" data-rider="${r.id}">Pick</button>` : err ? `<span class="pill">${esc(err.replace(/\.$/, "").slice(0, 22))}</span>` : ""}</div>`).join("") + more;
+}
+function boardCard(ds) {
+  const order = (state.draftOrder || []).filter(id => teamById(id));
+  if (!order.length) return "";
+  const pick = (tid, rd) => state.draftPicks.find(p => Number(p.teamId) === tid && Number(p.round) === rd);
+  const mine = new Set(myTeams());
+  const cell = (tid, rd) => {
+    const p = pick(tid, rd);
+    if (p) return `${esc(shortName(L.riderName(state, p.riderId)))}${p.auto ? ` <span class="auto">auto</span>` : ""}`;
+    if (ds.next && ds.next.teamId === tid && ds.next.round === rd) return `<span class="next">on the clock</span>`;
+    return `<span class="muted">·</span>`;
+  };
+  return `<div class="card flush"><div class="card-head"><div class="card-title">Board</div><span class="muted small">${ds.made}/${ds.total} picks</span></div>
+    <div class="board-wrap"><table class="board"><thead><tr><th>#</th><th>Team</th><th>Round 1</th><th>Round 2</th><th>Reverse</th></tr></thead><tbody>
+    ${order.map((tid, i) => `<tr class="${mine.has(tid) ? "me" : ""}"><td class="muted">${i + 1}</td><td class="tm">${esc(L.teamName(state, tid))}</td><td>${cell(tid, 1)}</td><td>${cell(tid, 2)}</td><td>${cell(tid, 3)}</td></tr>`).join("")}
+    </tbody></table></div></div>`;
+}
+function rulesCard() {
+  const s = L.settings(state);
+  return `<div class="card"><div class="card-head"><div class="card-title">How the draft works</div></div>
+    <div class="rules">
+      <div class="rule"><b>Round 1</b><span>Snake order. Each rider goes to one team only.</span></div>
+      <div class="rule"><b>Round 2</b><span>Order reverses. A rider can be shared by 2 teams — but not a Round 1 rider.</span></div>
+      <div class="rule"><b>Reverse Pick</b><span>Pick any drafted rider (even your own). Scores more the worse they finish.</span></div>
+    </div>
+    <div class="row-sub wrap" style="margin-top:12px">⏱️ ${s.pickClockHours} hours per pick, counting only 8 AM–10 PM Pacific. Run out and the league picks the best rider left for you. Anything unpicked 2 hours before round 1 is auto-picked.</div></div>`;
+}
+function poolCard() {
+  const q = L.normName(ui.poolQuery);
+  const list = L.rankedRiders(state).filter(r => !q || L.normName(r.name).includes(q));
+  return `<div class="card flush"><div class="card-head"><div class="card-title">Rider pool</div><span class="muted small">${state.riders.length} riders · ranked by last year</span></div>
+    <div style="padding:4px 16px 8px"><input class="search" id="poolSearch" placeholder="Search riders" value="${esc(ui.poolQuery)}" autocomplete="off"></div>
+    <div id="poolList">${list.length ? list.slice(0, q || ui.draftAll ? 60 : 12).map(r => `<div class="row"><span class="rank">${r.rank || "–"}</span><div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span></div></div></div>`).join("") : `<div class="empty small">${state.riders.length ? "No riders match." : "The rider pool is built automatically from last season's results."}</div>`}</div>${!q && !ui.draftAll && list.length > 12 ? `<button class="btn sm more-btn" data-act="dall">Show all ${list.length} riders</button>` : ""}</div>`;
+}
+
+// ═══ TEAMS ══════════════════════════════════════════════════════════════════
+function renderTeams() {
+  if (!state.teams.length) return `<div class="page-title">Teams</div><div class="card empty">No teams yet.</div>`;
+  const mine = myTeams();
+  if (!ui.team || !teamById(ui.team)) ui.team = mine[0] || state.teams[0].id;
+  const ordered = [...state.teams.filter(t => mine.includes(t.id)), ...state.teams.filter(t => !mine.includes(t.id))];
+  const out = [`<div class="page-title">Teams</div>`];
+  out.push(`<div class="team-tabs">${ordered.map(t => `<button class="chip ${t.id === ui.team ? "accent" : ""}" data-act="pickteam" data-team="${t.id}">${avatar(t.id, null, "sm")} ${esc(t.name)}</button>`).join("")}</div>`);
+  out.push(teamCard(ui.team));
+  out.push(teamRoundsCard(ui.team));
+  if (mine.includes(ui.team) && state.draftPicks.length) {
+    out.push(`<div class="card"><div class="card-title" style="margin-bottom:6px">Standbys</div><div class="row-sub wrap">If a rider gets hurt or misses a main event, add a standby. The standby only scores when the rider above them didn't race, at ${L.settings(state).standbyPercent}% points. You can only use undrafted riders or riders drafted after that pick.</div></div>`);
+  }
+  return out.join("");
+}
+function teamRoundsCard(teamId) {
+  const scored = L.scoredRounds(state);
+  if (!scored.length) return "";
+  return `<div class="card flush"><div class="card-head"><div class="card-title">Round by round</div></div>
+    ${scored.slice().reverse().map(rr => {
+      const pts = Number((rr.teamPoints || {})[teamId] || 0);
+      const f = (rr.teamFlags || {})[teamId] || {};
+      return `<div class="row tap" data-act="breakdown" data-round="${rr.round}" data-team="${teamId}"><div class="row-main"><div class="row-title"><span class="t">${esc(L.roundName(state, rr.round))}</span></div>
+        <div class="row-sub">${[f.wc ? "🎯 wildcard" : "", f.hs ? "⚡ holeshot" : "", f.rev ? `↩ +${f.rev} reverse` : "", f.missing ? "⚠️ a rider didn't score" : ""].filter(Boolean).join(" · ") || "&nbsp;"}</div></div>
+        <div class="row-end"><div class="num sm">${pts}</div></div></div>`;
+    }).join("")}</div>`;
+}
+
+// ═══ RESULTS ════════════════════════════════════════════════════════════════
+function renderResults() {
+  const sched = L.schedule(state);
+  if (!sched.length) return `<div class="page-title">Results</div><div class="card empty"><div class="big">🏁</div>The schedule shows up here once the season is set up.</div>`;
+  const scored = L.scoredRounds(state);
+  const lv = liveNow();
+  if (!ui.round || !L.roundInfo(state, ui.round)) ui.round = lv ? Number(lv.round) : scored.length ? Number(scored[scored.length - 1].round) : sched[0].round;
+  const scoredSet = new Set(scored.map(r => Number(r.round)));
+  const out = [`<div class="page-title">Results</div>`];
+  out.push(`<div class="round-strip" id="roundStrip">${sched.map(r => `<button class="rchip ${r.round === ui.round ? "on" : ""} ${scoredSet.has(r.round) || (lv && Number(lv.round) === r.round) ? "" : "future"}" data-act="round" data-round="${r.round}"><small>Rd ${r.round} · ${esc(fmtShort(r.startsAt))}</small>${lv && Number(lv.round) === r.round ? "🔴 " : ""}${esc(r.name)}</button>`).join("")}</div>`);
+  const info = L.roundInfo(state, ui.round);
+  const rr = state.roundResults[ui.round];
+  if (rr && rr.positions && Object.keys(rr.positions).length) out.push(...roundDetail(info, rr));
+  else if (lv && Number(lv.round) === ui.round) out.push(liveCard(lv), finishingOrder(lv.positions, "Running order"));
+  else {
+    const wc = L.announcedWildcard(state, ui.round);
+    const future = Number(info.startsAt) > Date.now();
+    out.push(`<div class="hero"><div class="eyebrow">Round ${info.round}</div><div class="hero-title">${esc(info.name)}</div>
+      <div class="hero-sub">${esc([info.venue, info.city].filter((x, i, a) => x && a.indexOf(x) === i).join(" · "))}${info.venue || info.city ? " · " : ""}${esc(fmtWhen(info.startsAt))}</div>
+      ${future ? cdBoxes(Number(info.startsAt)) : `<div class="hero-sub" style="margin-top:10px">Waiting on official results — they post automatically.</div>`}
+      <div class="hero-row">${wc ? `<span class="chip gold">🎯 Wildcard P${wc}</span>` : `<span class="chip">🎯 Wildcard drawn after the round before</span>`}</div></div>`);
+  }
+  return out.join("");
+}
+function roundDetail(info, rr) {
+  const s = L.settings(state);
+  const sc = L.scoreRound(state, rr);
+  const rows = state.teams.map(t => ({ id: t.id, name: t.name, pts: sc.teamPoints[t.id] || 0, f: sc.teamFlags[t.id] || {} })).sort((a, b) => b.pts - a.pts || a.name.localeCompare(b.name));
+  const wcs = L.wildcardPositions(rr);
+  const hs = [rr.holeshotRiderId, rr.holeshotRiderId2].filter(Boolean).map(id => shortName(L.riderName(state, id)));
+  const mine = new Set(myTeams());
+  return [`<div class="card"><div class="eyebrow">Round ${info.round} · ${esc(fmtDay(info.startsAt))}</div>
+      <div class="hero-title" style="font-size:28px">${esc(info.name)}</div>
+      <div class="row-sub">${esc([info.venue, info.city].filter((x, i, a) => x && a.indexOf(x) === i).join(" · "))}${rr.source ? ` · ${esc(rr.source)}` : ""}</div>
+      <div class="stat-row">
+        <div class="stat"><span>Wildcard</span><b>P${wcs[wcs.length - 1] || "–"}</b>${wcs.length > 1 ? `<div class="tiny muted">drew P${wcs[0]}, reshuffled</div>` : ""}</div>
+        <div class="stat"><span>Holeshot</span><b>${esc(hs.join(" / ") || "–")}</b></div>
+        <div class="stat"><span>Top team</span><b>${esc(rows[0] ? rows[0].name : "–")}</b></div>
+      </div></div>`,
+    `<div class="card flush"><div class="card-head"><div class="card-title">Points</div><span class="muted small">tap a team for details</span></div>
+      ${rows.map((r, i) => `<div class="row tap ${mine.has(r.id) ? "me" : ""}" data-act="breakdown" data-round="${info.round}" data-team="${r.id}"><span class="rank ${i < 3 ? "r" + (i + 1) : ""}">${i + 1}</span>${avatar(r.id)}
+        <div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span></div><div class="row-sub">${esc(liveLine(sc.lines[r.id]))}</div></div>
+        <div class="row-end"><div class="num">${r.pts}</div><div class="tiny">${r.f.wc ? "🎯" : ""}${r.f.hs ? "⚡" : ""}</div></div></div>`).join("")}</div>`,
+    finishingOrder(rr.positions, "Finishing order", rr)];
+}
+function finishingOrder(positions, title, rr) {
+  const list = Object.entries(positions || {}).map(([id, p]) => ({ id: Number(id), p: Number(p) })).sort((a, b) => a.p - b.p);
+  const wcs = rr ? L.wildcardPositions(rr) : [];
+  const owners = id => {
+    const a = L.riderAvailability(state, id);
+    return [...(a.r1Team ? [a.r1Team] : []), ...a.r2Teams].map(t => L.teamName(state, t));
+  };
+  return `<details class="admin" data-key="fin-${title}"><summary>${esc(title)} <span class="muted small" style="font-family:inherit;font-weight:500;text-transform:none;letter-spacing:0">${list.length} riders</span></summary><div class="body">
+    ${list.map(x => `<div class="row" style="padding:8px 0;min-height:0"><span class="rank">${x.p}</span><div class="row-main"><div class="row-title"><span class="t">${esc(L.riderName(state, x.id))}</span>${wcs.includes(x.p) ? `<span class="pill gold">🎯</span>` : ""}${rr && (rr.holeshotRiderId === x.id || rr.holeshotRiderId2 === x.id) ? `<span class="pill blue">⚡</span>` : ""}</div><div class="row-sub">${esc(owners(x.id).join(", "))}</div></div><span class="muted small">${L.pointsForFinish(state, x.p)} pts</span></div>`).join("")}</div></details>`;
+}
+
+// ═══ LEAGUE ═════════════════════════════════════════════════════════════════
+function renderLeague() {
+  const s = L.settings(state);
+  const pts = s.pointsTable.slice(1);
+  const out = [`<div class="page-title">League</div>`];
+  out.push(`<div class="card"><div class="card-head"><div class="card-title">Scoring</div></div>
+    <div class="grid-inputs">${pts.map((p, i) => `<label>P${i + 1}<input value="${p}" disabled></label>`).join("")}<label>P${pts.length + 1}+<input value="${s.pointsLowerTier}" disabled></label></div>
+    <div class="kv" style="margin-top:14px">
+      <dt>🎯 Wildcard</dt><dd>+${s.wildcardBonus} to whoever finishes in a random spot from P${s.wildcardMin}–P${s.wildcardMax}. Drawn a week ahead; if nobody has a rider there it's redrawn until someone does.</dd>
+      <dt>⚡ Holeshot</dt><dd>+${s.holeshotBonus}${state.season.series === "mx" ? " per moto" : ""}</dd>
+      <dt>↩ Reverse Pick</dt><dd>${s.reversePointsTable[3]} pts for P3 up to ${s.reversePointsTable[22] || s.reversePointsTable[s.reversePointsTable.length - 1]} for P22. Winning = 0, never negative.</dd>
+      <dt>🚑 Standby</dt><dd>${s.standbyPercent}% of the points when they fill in.</dd>
+    </div></div>`);
+  out.push(rulesCard());
+  out.push(`<div class="card"><div class="card-head"><div class="card-title">Runs itself</div></div><div class="kv">
+    <dt>📅</dt><dd>New seasons set themselves up from the official schedule — rounds, rider pool and draft date.</dd>
+    <dt>🎲</dt><dd>The draft opens ${s.draftLeadDays} days before round 1 at 6 PM Pacific with a random order.</dd>
+    <dt>🔴</dt><dd>Live points update during the main event, every minute.</dd>
+    <dt>🏁</dt><dd>Official results are scored automatically, usually within minutes of the race ending.</dd>
+    <dt>➕</dt><dd>New people can join until the draft opens; joining reopens after the season's last race.</dd></div></div>`);
+  const sched = L.schedule(state);
+  if (sched.length) {
+    const scored = new Set(L.scoredRounds(state).map(r => Number(r.round)));
+    out.push(`<details class="admin" data-key="schedule"><summary>${esc(L.seasonTitle(state))} schedule</summary><div class="body">
+      ${sched.map(r => `<div class="row" style="padding:8px 0;min-height:0"><span class="rank">${r.round}</span><div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span>${scored.has(r.round) ? `<span class="pill green">✓</span>` : ""}</div><div class="row-sub">${esc(fmtWhen(r.startsAt))}</div></div></div>`).join("")}</div></details>`);
+  }
+  const hist = (state.seasonHistory || []).slice().reverse();
+  out.push(`<div class="card flush"><div class="card-head"><div class="card-title">History</div></div>
+    ${hist.length ? hist.map((h, i) => {
+      const top = (h.teams || []).slice().sort((a, b) => b.totalPoints - a.totalPoints);
+      return `<div class="row tap" data-act="history" data-i="${hist.length - 1 - i}"><span style="font-size:22px">🏆</span><div class="row-main"><div class="row-title"><span class="t">${esc(h.year)} ${h.type === "motocross" ? "Pro Motocross" : "Supercross"}</span></div><div class="row-sub">${top[0] ? `${esc(top[0].name)} · ${top[0].totalPoints} pts` : ""}</div></div><span class="muted">›</span></div>`;
+    }).join("") : `<div class="empty small">Past champions show up here.</div>`}</div>`);
+  out.push(`<div class="card flush"><div class="card-head"><div class="card-title">Members</div><span class="muted small">${state.teams.length} teams</span></div>
+    ${state.teams.map(t => {
+      const m = FSMXCore.managersOfTeam({ accounts: accountsMap() }, t.id).map(a => a.name);
+      return `<div class="row">${avatar(t.id)}<div class="row-main"><div class="row-title"><span class="t">${esc(t.name)}</span>${t.id === FSMXCore.ADMIN_TEAM_ID ? `<span class="pill gold">admin</span>` : ""}</div><div class="row-sub">${m.length ? "Run by " + esc(m.join(" & ")) : "Not signed in yet"}</div></div></div>`;
+    }).join("")}</div>`);
+  return out.join("");
+}
+
+// ═══ ADMIN (Jaren only) ═════════════════════════════════════════════════════
+let engineStatus = null, backups = null;
+function renderAdmin() {
+  if (!isAdmin()) return "";
+  const ph = phaseNow();
+  const ds = ph.draft;
+  const s = L.settings(state);
+  const sched = L.schedule(state);
+  if (!ui.adminRound) ui.adminRound = (L.scoredRounds(state).slice(-1)[0] || {}).round || (sched[0] && sched[0].round) || 1;
+  const rr = state.roundResults[ui.adminRound];
+  const riderOpts = (sel) => `<option value="">—</option>` + L.rankedRiders(state).map(r => `<option value="${r.id}" ${Number(sel) === r.id ? "selected" : ""}>${esc(r.name)}</option>`).join("");
+  const es = engineStatus;
+  const out = [`<div class="page-title">Admin</div>`,
+    `<div class="admin-banner">⭐ Only you see this page. Everything else in the app looks the same for you as for everyone.</div>`];
+
+  out.push(`<details class="admin" data-key="auto"><summary>🤖 Automation</summary><div class="body">
+    <dl class="kv"><dt>League bot</dt><dd>${es && es.status ? `Last run ${esc(timeAgo(es.status.at))}${es.status.engine && es.status.engine.error ? ` · ⚠️ ${esc(es.status.engine.error)}` : " · OK"}` : "Checking…"}</dd>
+    <dt>Season</dt><dd>${esc(L.seasonTitle(state) || "not set up")} (${esc(ph.phase)})</dd>
+    <dt>Draft opens</dt><dd>${esc(fmtWhen(ph.draftOpensAt) || "—")}</dd>
+    <dt>Auto-pick by</dt><dd>${esc(fmtWhen(L.draftDeadline(state)) || "—")}</dd></dl>
+    <div class="hero-row"><button class="btn sm primary" data-act="runbot">Run the league bot now</button></div>
+    <div class="row-sub wrap" style="margin-top:8px">It runs every minute on its own. "Run now" also retries results fetches straight away.</div></div></details>`);
+
+  out.push(`<details class="admin" data-key="draft"><summary>🎲 Draft</summary><div class="body">
+    <div class="field"><label>Draft opens (your time)</label><div class="inline"><input class="input grow" type="datetime-local" id="adOpens" value="${ph.draftOpensAt ? toLocalInput(ph.draftOpensAt) : ""}"><button class="btn sm" data-act="setopens">Save</button>${state.meta.draftOpensAtManual ? `<button class="btn sm" data-act="clearopens">Auto</button>` : ""}</div></div>
+    <div class="hero-row">
+      ${!ds.open && !ds.started && !ds.complete ? `<button class="btn sm green" data-act="opennow">Open the draft now</button>` : ""}
+      ${ds.open && !ds.started ? `<button class="btn sm" data-act="reshuffle">Redraw order</button>` : ""}
+      ${ds.started ? `<button class="btn sm" data-act="undopick">Undo last pick</button>` : ""}
+      <button class="btn sm red" data-act="resetdraft">Reset draft…</button></div>
+    ${ds.open && ds.next ? `<div class="divider"></div><div class="field"><label>Pick for ${esc(L.teamName(state, ds.next.teamId))} (${esc(L.pickLabel(ds.next))})</label><div class="inline"><select class="input grow" id="adPickRider">${L.rankedRiders(state).filter(r => !L.validatePick(state, ds.next.teamId, ds.next.round, r.id)).map(r => `<option value="${r.id}">${esc(r.name)}</option>`).join("")}</select><button class="btn sm primary" data-act="adminpick">Pick</button></div></div>` : ""}
+    </div></details>`);
+
+  out.push(`<details class="admin" data-key="results"><summary>🏁 Results</summary><div class="body">
+    <div class="field"><label>Round</label><select class="input" id="adRound">${sched.map(r => `<option value="${r.round}" ${r.round === Number(ui.adminRound) ? "selected" : ""}>${r.round}. ${esc(r.name)}${state.roundResults[r.round] && state.roundResults[r.round].positions ? " ✓" : ""}</option>`).join("")}</select></div>
+    ${rr && rr.positions ? `<div class="row-sub wrap" style="margin-bottom:10px">Scored ${esc(timeAgo(rr.submittedAt || Date.now()))} from ${esc(rr.source || "manual entry")}.</div>
+      <div class="field"><label>Holeshot${state.season.series === "mx" ? " (moto 1 / moto 2)" : ""}</label><div class="inline"><select class="input grow" id="adHs1">${riderOpts(rr.holeshotRiderId)}</select>${state.season.series === "mx" ? `<select class="input grow" id="adHs2">${riderOpts(rr.holeshotRiderId2)}</select>` : ""}<button class="btn sm" data-act="seths">Save</button></div></div>` : ""}
+    <div class="field"><label>Wildcard position</label><div class="inline"><input class="input" style="width:90px" type="number" min="1" max="22" id="adWc" value="${rr && rr.positions ? (rr.wildcardReshuffle || rr.wildcardPosition || "") : L.announcedWildcard(state, ui.adminRound) || ""}"><button class="btn sm" data-act="setwc">Save</button></div></div>
+    <div class="field"><label>Enter results by hand</label><textarea class="input" id="adPaste" placeholder="One rider per line, in finishing order:&#10;1 Eli Tomac&#10;2 Ken Roczen&#10;…  (pasting from the results site works too)"></textarea></div>
+    <div class="hero-row"><button class="btn sm primary" data-act="manualresults">Score this round</button>${rr && rr.positions ? `<button class="btn sm red" data-act="delresults">Delete results</button>` : ""}<button class="btn sm" data-act="runbot">Fetch official now</button></div></div></details>`);
+
+  out.push(`<details class="admin" data-key="teams"><summary>👥 Teams</summary><div class="body">
+    ${state.teams.map(t => `<div class="row" style="padding:8px 0">${avatar(t.id)}<div class="row-main"><div class="row-title"><span class="t">${esc(t.name)}</span></div><div class="row-sub">${FSMXCore.managersOfTeam({ accounts: accountsMap() }, t.id).map(a => a.name).join(" & ") || "no account yet"}</div></div>
+      <button class="btn sm" data-act="renameteam" data-team="${t.id}">Rename</button>${t.id !== FSMXCore.ADMIN_TEAM_ID ? `<button class="btn sm red" data-act="removeteam" data-team="${t.id}">✕</button>` : ""}</div>`).join("")}
+    <div class="hero-row"><button class="btn sm green" data-act="addteam">+ Add a team</button></div>
+    <div class="divider"></div>
+    <div class="field"><label>Standby for any team</label><div class="inline"><select class="input grow" id="adSbTeam">${state.teams.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join("")}</select><button class="btn sm" data-act="adminstandby">Choose…</button></div></div></div></details>`);
+
+  out.push(`<details class="admin" data-key="riders"><summary>🏍️ Rider pool</summary><div class="body">
+    <div class="hero-row" style="margin-top:0"><button class="btn sm green" data-act="addrider">+ Add rider</button><button class="btn sm" data-act="addalias">+ Name alias</button></div>
+    ${(state.riderAliases || []).length ? `<div class="row-sub wrap" style="margin:10px 0">Aliases: ${state.riderAliases.map(a => `${esc(a.alias)} → ${esc(L.riderName(state, a.riderId))}`).join(", ")}</div>` : ""}
+    ${L.rankedRiders(state).map(r => `<div class="row" style="padding:6px 0;min-height:0"><span class="rank">${r.rank || "–"}</span><div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span></div></div><button class="btn sm" data-act="renamerider" data-rider="${r.id}">Rename</button><button class="btn sm red" data-act="removerider" data-rider="${r.id}">✕</button></div>`).join("") || `<div class="muted small">Built automatically when the season is set up.</div>`}</div></details>`);
+
+  out.push(`<details class="admin" data-key="scoring"><summary>🧮 Scoring & timing</summary><div class="body">
+    <div class="field"><label>Points by finish</label><div class="grid-inputs" id="adPts">${s.pointsTable.slice(1).map((p, i) => `<label>P${i + 1}<input type="number" value="${p}"></label>`).join("")}<label>Rest<input type="number" id="adLower" value="${s.pointsLowerTier}"></label></div></div>
+    <div class="field"><label>Reverse Pick points by finish</label><div class="grid-inputs" id="adRev">${s.reversePointsTable.slice(1).map((p, i) => `<label>P${i + 1}<input type="number" value="${p}"></label>`).join("")}</div></div>
+    <div class="grid-inputs" style="grid-template-columns:repeat(auto-fill,minmax(100px,1fr))">
+      <label>Wildcard +<input type="number" id="adWcB" value="${s.wildcardBonus}"></label><label>Wildcard from P<input type="number" id="adWcMin" value="${s.wildcardMin}"></label><label>to P<input type="number" id="adWcMax" value="${s.wildcardMax}"></label>
+      <label>Holeshot +<input type="number" id="adHsB" value="${s.holeshotBonus}"></label><label>Standby %<input type="number" id="adSb" value="${s.standbyPercent}"></label>
+      <label>Pick clock (hrs)<input type="number" id="adClock" value="${s.pickClockHours}"></label><label>Draft lead (days)<input type="number" id="adLead" value="${s.draftLeadDays}"></label></div>
+    <div class="hero-row"><button class="btn sm primary" data-act="savesettings">Save & rescore</button></div></div></details>`);
+
+  out.push(`<details class="admin" data-key="accounts"><summary>🔑 Accounts</summary><div class="body">
+    ${allAccounts().map(a => `<div class="row" style="padding:8px 0"><div class="row-main"><div class="row-title"><span class="t">${esc(a.name)}</span>${FSMXCore.isAdminAccount(a) ? `<span class="pill gold">admin</span>` : ""}</div><div class="row-sub">${a.teamId != null ? `Team: ${esc(L.teamName(state, a.teamId))}` : "Helper"}${(a.kidTeamIds || []).length ? ` · runs ${esc(a.kidTeamIds.map(id => L.teamName(state, id)).join(", "))}` : ""}</div></div>
+      <button class="btn sm" data-act="resetpin" data-acct="${a.id}">Reset PIN</button>${FSMXCore.isAdminAccount(a) ? "" : `<button class="btn sm red" data-act="removeacct" data-acct="${a.id}">✕</button>`}</div>`).join("") || `<div class="muted small">No one has signed in yet.</div>`}</div></details>`);
+
+  out.push(`<details class="admin" data-key="backups"><summary>💾 Backups</summary><div class="body">
+    <div class="row-sub wrap" style="margin-bottom:10px">The league bot saves a copy every day and right before each new season.</div>
+    ${backups ? (backups.length ? backups.map(b => `<div class="row" style="padding:8px 0"><div class="row-main"><div class="row-title"><span class="t">${esc(fmtWhen(b.at))}</span>${b.label !== "daily" ? `<span class="pill">${esc(b.label)}</span>` : ""}</div><div class="row-sub">${b.picks} picks · ${b.rounds} rounds scored</div></div><button class="btn sm" data-act="restore" data-key="${esc(b.key)}">Restore</button></div>`).join("") : `<div class="muted small">None yet.</div>`) : `<button class="btn sm" data-act="loadbackups">Show backups</button>`}
+    <div class="hero-row"><button class="btn sm" data-act="export">⬇️ Download a copy</button></div></div></details>`);
+  return out.join("");
+}
+function toLocalInput(ms) {
+  const d = new Date(ms);
+  const p = n => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+async function workerCall(path, body) {
+  const r = await fetch(`${PUSH_API}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  return r.json().catch(() => ({}));
+}
+function refreshEngineStatus() {
+  workerCall("/engine-status").then(r => { engineStatus = r; if (tab === "admin") renderAll(); }).catch(() => {});
+}
+
+// ─── After render: wire inputs that need live typing ───────────────────────
+function afterRender(name, page) {
+  if (name === "draft") {
+    const s = page.querySelector("#draftSearch");
+    if (s) s.oninput = () => { ui.draftQuery = s.value; const ds = L.draftStatus(state); if (ds.next) page.querySelector("#draftList").innerHTML = pickRows(ds.next, onClockMine()); };
+    const p = page.querySelector("#poolSearch");
+    if (p) p.oninput = () => { ui.poolQuery = p.value; const tmp = document.createElement("div"); tmp.innerHTML = poolCard(); page.querySelector("#poolList").innerHTML = tmp.querySelector("#poolList").innerHTML; };
+    const strip = page.querySelector("#orderStrip .now");
+    if (strip) strip.scrollIntoView({ block: "nearest", inline: "center" });
+  }
+  if (name === "results") {
+    const on = page.querySelector("#roundStrip .on");
+    if (on) on.scrollIntoView({ block: "nearest", inline: "center" });
+  }
+  if (name === "admin") {
+    const sel = page.querySelector("#adRound");
+    if (sel) sel.onchange = () => { ui.adminRound = Number(sel.value); renderAll(true); };
+  }
+}
+
+// ═══ Actions ════════════════════════════════════════════════════════════════
+const ACTIONS = {
+  go: el => goTab(el.dataset.tab),
+  share: async () => {
+    const url = APP_URL;
+    try { if (navigator.share) { await navigator.share({ title: "Fantasy SMX", text: "Join our family Fantasy SMX league:", url }); return; } } catch (e) { return; }
+    try { await navigator.clipboard.writeText(url); showToast("Link copied — send it to whoever's joining.", "success"); } catch (e) { prompt("Copy this link:", url); }
+  },
+  feed: () => showSheet("League activity", `<div class="card flush" style="border:0;background:none">${(state.feed || []).slice().sort((a, b) => b.at - a.at).map(feedItem).join("")}</div>`),
+  team: el => { ui.team = Number(el.dataset.team); closeSheet("sheet"); goTab("teams"); },
+  pickteam: el => { ui.team = Number(el.dataset.team); renderAll(true); },
+  round: el => { ui.round = Number(el.dataset.round); renderAll(true); },
+  dfilter: el => { ui.draftFilter = el.dataset.f; renderAll(true); },
+  dview: el => { ui.draftView = el.dataset.v; renderAll(true); },
+  dall: () => { ui.draftAll = true; renderAll(true); },
+  breakdown: el => showBreakdown(Number(el.dataset.round), Number(el.dataset.team)),
+  history: el => showHistory(Number(el.dataset.i)),
+  pick: el => makePick(Number(el.dataset.rider)),
+  standby: el => openStandbySheet(Number(el.dataset.team), Number(el.dataset.rider)),
+  sbpick: el => addStandbyFor(Number(el.dataset.team), Number(el.dataset.out), Number(el.dataset.rider)),
+  unsub: (el, e) => { e.preventDefault(); removeStandbyFor(Number(el.dataset.team), Number(el.dataset.rider)); },
+  // Admin
+  runbot: async () => {
+    showToast("Running the league bot…");
+    const r = await workerCall("/run").catch(() => null);
+    const feed = r && r.engine && r.engine.feed;
+    showToast(r && r.ok ? (feed && feed.length ? feed[0] : "Done — nothing new to do.") : "Couldn't reach the league bot.", r && r.ok ? "success" : "error");
+    refreshEngineStatus();
+  },
+  setopens: () => {
+    const v = document.getElementById("adOpens").value;
+    const ms = v ? new Date(v).getTime() : 0;
+    if (!ms) return showToast("Pick a date and time.", "error");
+    commit("draft-time", cur => { cur.meta.draftOpensAtManual = ms; pushFeed(cur, "📅", `The draft now opens ${fmtWhen(ms)}.`); }).then(r => r.ok && showToast("Draft time saved.", "success"));
+  },
+  clearopens: () => commit("draft-time", cur => { delete cur.meta.draftOpensAtManual; }),
+  opennow: () => customConfirm("Open the draft right now? The order is drawn at random and everyone gets notified.", () =>
+    commit("open-draft", cur => {
+      const ds = L.draftStatus(cur);
+      if (ds.open || ds.started) fail("The draft is already open.");
+      L.openDraft(cur, Date.now());
+      pushFeed(cur, "📣", `The draft is open! Order: ${cur.draftOrder.map(id => L.teamName(cur, id)).join(", ")}.`);
+    }).then(r => r.ok && showToast("Draft opened! 🏁", "success")), { title: "Open the draft", okText: "Open it" }),
+  reshuffle: () => commit("reshuffle", cur => {
+    if (cur.draftPicks.length) fail("Picks have been made already.");
+    cur.draftOrder = L.shuffle(cur.teams.map(t => t.id));
+    pushFeed(cur, "🎲", `Draft order redrawn: ${cur.draftOrder.map(id => L.teamName(cur, id)).join(", ")}.`);
+  }),
+  undopick: () => {
+    const last = state.draftPicks.slice().sort((a, b) => (a.at || 0) - (b.at || 0)).slice(-1)[0];
+    if (!last) return;
+    customConfirm(`Undo ${L.teamName(state, last.teamId)}'s pick of ${L.riderName(state, last.riderId)}? They go back on the clock.`, () =>
+      commit("undo-pick", cur => {
+        const seqIdx = p => L.draftSequence(cur).findIndex(s => s.teamId === Number(p.teamId) && s.round === Number(p.round));
+        const lastP = cur.draftPicks.slice().sort((a, b) => seqIdx(a) - seqIdx(b)).slice(-1)[0];
+        cur.draftPicks = cur.draftPicks.filter(p => p !== lastP);
+        if (cur.draftPicks.length) { const m = cur.draftPicks.reduce((x, p) => Math.max(x, p.at || 0), 0); void m; }
+        pushFeed(cur, "↩️", `${L.teamName(cur, lastP.teamId)}'s pick of ${L.riderName(cur, lastP.riderId)} was undone.`);
+      }), { title: "Undo pick", okText: "Undo" });
+  },
+  resetdraft: () => requirePin("Reset the draft? This clears every pick, standby and result for this season and starts the draft over. (Last season's history is kept.)", () =>
+    commit("reset-draft", cur => {
+      cur.draftPicks = []; cur.replacements = []; cur.roundResults = {}; cur.preWildcards = {};
+      delete cur.meta.draftOpenedAt; delete cur.meta.draftOrderDrawnAt;
+      cur.meta.currentRound = 1;
+      cur.autoResults.ingested = {};
+      pushFeed(cur, "🔄", "The draft was reset. It reopens at the scheduled time.");
+    }).then(r => r.ok && showToast("Draft reset.", "success")), { title: "Reset draft" }),
+  adminpick: () => { const id = Number(document.getElementById("adPickRider").value); if (id) makePick(id, true); },
+  seths: () => {
+    const h1 = Number(document.getElementById("adHs1").value) || 0;
+    const h2el = document.getElementById("adHs2");
+    const h2 = h2el ? Number(h2el.value) || 0 : 0;
+    const n = Number(ui.adminRound);
+    commit("holeshot", cur => {
+      const rr = cur.roundResults[n];
+      if (!rr) fail("That round isn't scored.");
+      rr.holeshotRiderId = h1; rr.holeshotRiderId2 = h2;
+      L.recalcAll(cur);
+    }).then(r => r.ok && showToast("Holeshot saved — points updated.", "success"));
+  },
+  setwc: () => {
+    const v = Number(document.getElementById("adWc").value);
+    const n = Number(ui.adminRound);
+    if (!(v >= 1 && v <= 22)) return showToast("Wildcard must be 1–22.", "error");
+    commit("wildcard", cur => {
+      const rr = cur.roundResults[n];
+      if (rr && rr.positions) { rr.wildcardPosition = v; rr.wildcardReshuffle = 0; L.recalcAll(cur); }
+      else { cur.preWildcards[n] = v; }
+      pushFeed(cur, "🎯", `${L.roundName(cur, n)} wildcard set to P${v}.`);
+    }).then(r => r.ok && showToast("Wildcard saved.", "success"));
+  },
+  manualresults: () => {
+    const rows = parsePasted(document.getElementById("adPaste").value);
+    const n = Number(ui.adminRound);
+    if (rows.length < 10) return showToast(`Found ${rows.length} riders — need at least 10.`, "error");
+    customConfirm(`Score ${L.roundName(state, n)} with ${rows.length} riders? Winner: ${rows[0].name}.`, () =>
+      commit("manual-results", cur => {
+        const story = L.applyResults(cur, n, rows, { manual: true, source: "entered by Jaren" });
+        if (!story) fail("Couldn't match enough riders.");
+        cur.autoResults.ingested[n] = { done: true, at: Date.now(), source: "manual" };
+        pushFeed(cur, "🏁", `${L.roundName(cur, n)} is scored. Wildcard P${story.trail[story.trail.length - 1]}${story.winners.length ? ` → ${story.winners.join(" & ")}` : ""}.`);
+        return story;
+      }).then(r => { if (r.ok) { showToast("Round scored! 🏁", "success"); document.getElementById("adPaste").value = ""; } }),
+      { title: "Score round", okText: "Score it" });
+  },
+  delresults: () => {
+    const n = Number(ui.adminRound);
+    openDialog({ title: "Delete results", message: `Delete ${L.roundName(state, n)}'s results?`, okText: "Delete", okClass: "red",
+      html: `<label class="acct-row acct-toggle" style="margin-bottom:10px"><span>Fetch them again automatically</span><input type="checkbox" id="dlgRefetch" checked></label>`,
+      onOk: () => {
+        const refetch = document.getElementById("dlgRefetch").checked;
+        commit("delete-results", cur => {
+          delete cur.roundResults[n];
+          if (refetch) delete cur.autoResults.ingested[n]; else cur.autoResults.ingested[n] = { skipped: true, at: Date.now() };
+          L.recalcAll(cur);
+        });
+      } });
+  },
+  addteam: () => promptText("Add a team", "Their name as it shows in the league.", "Name", v => { joinLeague(v, "Jaren"); }),
+  renameteam: el => { const id = Number(el.dataset.team); promptText("Rename team", "", "Name", v => { commit("rename-team", cur => { const t = L.team(cur, id); if (t) t.name = v; }); }, L.teamName(state, id)); },
+  removeteam: el => {
+    const id = Number(el.dataset.team);
+    customConfirm(`Remove ${L.teamName(state, id)} from the league? Their picks and points this season go too.`, () =>
+      commit("remove-team", cur => {
+        cur.teams = cur.teams.filter(t => t.id !== id);
+        cur.draftOrder = cur.draftOrder.filter(x => Number(x) !== id);
+        cur.draftPicks = cur.draftPicks.filter(p => Number(p.teamId) !== id);
+        cur.replacements = cur.replacements.filter(p => Number(p.teamId) !== id);
+        L.recalcAll(cur);
+      }), { title: "Remove team", okText: "Remove", okClass: "red" });
+  },
+  adminstandby: () => {
+    const tid = Number(document.getElementById("adSbTeam").value);
+    const slots = L.teamSlots(state, tid);
+    if (!slots.length) return showToast("That team has no riders yet.", "error");
+    showSheet(`Standby · ${esc(L.teamName(state, tid))}`, slots.map(s => `<div class="row tap" data-act="standby" data-team="${tid}" data-rider="${s.chain[s.chain.length - 1]}"><span class="slot-tag">R${s.round}</span><div class="row-main"><div class="row-title"><span class="t">${esc(s.chain.map(id => L.riderName(state, id)).join(" → "))}</span></div></div><span class="muted">›</span></div>`).join(""));
+  },
+  addrider: () => promptText("Add rider", "Full name, e.g. Haiden Deegan.", "Rider name", v => { commit("add-rider", cur => { if (L.resolveRider(cur, v)) fail("That rider is already in the pool."); L.addRider(cur, v); }); }),
+  addalias: () => openDialog({ title: "Name alias", message: "If the results site spells a rider differently, map that spelling to the rider.", okText: "Save",
+    html: `<input class="input" id="dlgAlias" placeholder="Spelling on the results site" style="margin-bottom:8px"><select class="input" id="dlgAliasRider" style="margin-bottom:12px">${L.rankedRiders(state).map(r => `<option value="${r.id}">${esc(r.name)}</option>`).join("")}</select>`,
+    onOk: () => {
+      const alias = document.getElementById("dlgAlias").value.trim(), rid = Number(document.getElementById("dlgAliasRider").value);
+      if (!alias) { setDialogMsg("Type the spelling."); return false; }
+      commit("alias", cur => { cur.riderAliases.push({ alias, riderId: rid }); });
+    } }),
+  renamerider: el => { const id = Number(el.dataset.rider); promptText("Rename rider", "", "Name", v => { commit("rename-rider", cur => { const r = L.rider(cur, id); if (r) r.name = v; }); }, L.riderName(state, id)); },
+  removerider: el => {
+    const id = Number(el.dataset.rider);
+    if (state.draftPicks.some(p => Number(p.riderId) === id) || state.replacements.some(r => Number(r.replacementRiderId) === id)) return showToast("That rider is on a team — can't remove.", "error");
+    customConfirm(`Remove ${L.riderName(state, id)} from the pool?`, () => commit("remove-rider", cur => { cur.riders = cur.riders.filter(r => r.id !== id); }), { okText: "Remove", okClass: "red" });
+  },
+  savesettings: () => {
+    const nums = sel => [...document.querySelectorAll(sel)].map(i => Number(i.value) || 0);
+    const pts = nums("#adPts label:not(:last-child) input");
+    const rev = nums("#adRev input");
+    const g = id => Number(document.getElementById(id).value);
+    const next = { pointsTable: [0, ...pts], reversePointsTable: [0, ...rev], pointsLowerTier: g("adLower"), wildcardBonus: g("adWcB"), wildcardMin: g("adWcMin"), wildcardMax: g("adWcMax"), holeshotBonus: g("adHsB"), standbyPercent: g("adSb"), pickClockHours: g("adClock"), draftLeadDays: g("adLead") };
+    if (next.wildcardMin > next.wildcardMax) return showToast("Wildcard range is backwards.", "error");
+    commit("settings", cur => {
+      cur.settings = Object.assign({}, cur.settings, next);
+      L.recalcAll(cur);
+      if (!cur.meta.draftOpenedAt && cur.season && cur.season.key) cur.meta.draftOpensAt = L.autoDraftOpensAt(cur);
+    }).then(r => r.ok && showToast("Saved — all rounds rescored.", "success"));
+  },
+  resetpin: el => {
+    const a = allAccounts().find(x => x.id === el.dataset.acct);
+    if (a) customConfirm(`Reset ${a.name}'s PIN? They'll choose a new one next time they sign in.`, async () => { a.pinHash = ""; await saveAccount(a); showToast("PIN reset.", "success"); renderAll(true); }, { title: "Reset PIN", okText: "Reset" });
+  },
+  removeacct: el => {
+    const a = allAccounts().find(x => x.id === el.dataset.acct);
+    if (a) customConfirm(`Remove ${a.name}'s account? Their team stays — they can sign in again.`, async () => { a.deleted = true; await saveAccount(a); renderAll(true); }, { title: "Remove account", okText: "Remove", okClass: "red" });
+  },
+  loadbackups: async () => { const r = await workerCall("/backups").catch(() => null); backups = (r && r.backups) || []; renderAll(true); },
+  restore: el => {
+    const key = el.dataset.key;
+    customConfirm("Restore this backup? The league goes back to exactly how it was then (accounts are kept).", async () => {
+      const r = await workerCall("/backup", { key }).catch(() => null);
+      const b = r && r.backup && r.backup.state;
+      if (!b) return showToast("Couldn't load that backup.", "error");
+      const res = await commit("restore", cur => {
+        new Set([...Object.keys(cur), ...Object.keys(b)]).forEach(k => { if (!SERVER_ONLY.has(k)) cur[k] = b[k]; });
+        normalize(cur);
+        pushFeed(cur, "💾", "The league was restored from a backup.");
+      });
+      if (res.ok) showToast("Restored.", "success");
+    }, { title: "Restore backup", okText: "Restore" });
+  },
+  export: () => {
+    const copy = clone(state); delete copy.accounts;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(copy, null, 2)], { type: "application/json" }));
+    a.download = `fantasy-smx-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+  }
+};
+document.addEventListener("click", e => {
+  const el = e.target.closest("[data-act]");
+  if (!el) return;
+  const fn = ACTIONS[el.dataset.act];
+  if (fn) fn(el, e);
+});
+
+// Results pasted from the official site or typed by hand → [{position, name}]
+function parsePasted(text) {
+  const lines = String(text || "").split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const rows = [];
+  let auto = 1;
+  lines.forEach(line => {
+    const cols = line.split(/\t|\s{2,}/).map(c => c.trim()).filter(Boolean);
+    let pos = 0, name = "";
+    const m = line.match(/^(\d{1,2})[\s.)\-:\t]+(.+)$/);
+    if (m) { pos = Number(m[1]); name = m[2].split(/\t|\s{2,}/)[0]; }
+    else if (cols.length >= 2 && /^\d{1,2}$/.test(cols[0])) { pos = Number(cols[0]); name = cols[1]; }
+    else if (/^[A-Za-z][A-Za-z .'\-]+$/.test(line)) { pos = auto; name = line; }
+    name = name.replace(/^#?\d+\s+/, "").replace(/\s+\d.*$/, "").trim();
+    if (!pos || !/[A-Za-z]{2}/.test(name) || rows.some(r => r.position === pos)) return;
+    rows.push({ position: pos, name });
+    auto = pos + 1;
+  });
+  return rows.sort((a, b) => a.position - b.position);
+}
+
+// ─── Draft pick ─────────────────────────────────────────────────────────────
+function makePick(riderId, asAdmin) {
+  const ds = L.draftStatus(state);
+  if (!ds.open || !ds.next) return showToast("The draft isn't open.", "error");
+  const next = ds.next;
+  if (!asAdmin && !myTeams().includes(next.teamId)) return showToast("It's not your pick.", "error");
+  const err = L.validatePick(state, next.teamId, next.round, riderId);
+  if (err) return showToast(err, "error");
+  customConfirm(`${L.riderName(state, riderId)} → ${L.teamName(state, next.teamId)}${next.round === 3 ? " as the Reverse Pick" : ""}.`, () =>
+    commit("pick", cur => {
+      const d = L.draftStatus(cur);
+      if (!d.open || !d.next || d.next.teamId !== next.teamId || d.next.round !== next.round) fail("The draft moved on — take another look.");
+      const e = L.validatePick(cur, next.teamId, next.round, riderId);
+      if (e) fail(e);
+      L.addPick(cur, next.teamId, next.round, riderId, Date.now(), { by: (myAccount() || {}).id || "" });
+      pushFeed(cur, "🏍️", `${L.teamName(cur, next.teamId)} took ${L.riderName(cur, riderId)} (${L.pickLabel(next)}).`);
+      if (L.draftStatus(cur).complete) pushFeed(cur, "✅", "The draft is complete — good luck this season!", { kind: "draft-done", notify: "all" });
+    }).then(r => { if (r.ok) { showToast("Pick is in! ✅", "success"); ui.draftQuery = ""; } }),
+    { title: `Draft ${L.riderName(state, riderId)}?`, okText: "Draft him" });
+}
+
+// ─── Standbys ───────────────────────────────────────────────────────────────
+function openStandbySheet(teamId, outRiderId) {
+  const pool = L.rankedRiders(state).filter(r => L.standbyPool(state, teamId, outRiderId).some(p => p.id === r.id));
+  showSheet(`Standby for ${esc(L.riderName(state, outRiderId))}`,
+    `<div class="row-sub wrap" style="margin-bottom:10px">Scores ${L.settings(state).standbyPercent}% of the points in any race ${esc(L.riderName(state, outRiderId))} misses. Only undrafted riders or riders drafted after this pick can be used.</div>
+     <input class="search" id="sbSearch" placeholder="Search riders" autocomplete="off" style="margin-bottom:6px">
+     <div id="sbList">${pool.map(r => `<div class="row tap" data-act="sbpick" data-team="${teamId}" data-out="${outRiderId}" data-rider="${r.id}" data-name="${esc(L.normName(r.name))}"><span class="rank">${r.rank || "–"}</span><div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span></div><div class="row-sub">${esc(availText(r.id) || "Undrafted")}</div></div><span class="btn sm">Use</span></div>`).join("") || `<div class="empty small">No eligible riders.</div>`}</div>`);
+  const s = document.getElementById("sbSearch");
+  s.oninput = () => { const q = L.normName(s.value); document.querySelectorAll("#sbList [data-name]").forEach(r => { r.style.display = !q || r.dataset.name.includes(q) ? "" : "none"; }); };
+}
+function addStandbyFor(teamId, outId, repId) {
+  closeSheet("sheet");
+  commit("standby", cur => {
+    const e = L.addStandby(cur, teamId, outId, repId);
+    if (e) fail(e);
+    L.recalcAll(cur);
+    pushFeed(cur, "🚑", `${L.teamName(cur, teamId)}: ${L.riderName(cur, repId)} is standing by for ${L.riderName(cur, outId)}.`);
+  }).then(r => r.ok && showToast("Standby added.", "success"));
+}
+function removeStandbyFor(teamId, repId) {
+  customConfirm(`Remove ${L.riderName(state, repId)} as a standby?`, () =>
+    commit("standby-remove", cur => { L.removeStandby(cur, teamId, repId); L.recalcAll(cur); }).then(r => r.ok && showToast("Standby removed.", "success")),
+    { title: "Remove standby", okText: "Remove" });
+}
+
+// ─── Joining the league (open until the draft, reopens after the season) ───
+async function joinLeague(name, addedBy) {
+  name = String(name || "").trim().replace(/\s+/g, " ").slice(0, 24);
+  if (name.length < 2) { showToast("Type a name.", "error"); return null; }
+  const admin = isAdmin();
+  const res = await commit("join", cur => {
+    if (!L.phase(cur, Date.now()).joinOpen && !admin) fail("Joining is closed while the season is on — it reopens after the last race.");
+    if (cur.teams.some(t => L.normName(t.name) === L.normName(name))) fail(`${name} is already in the league.`);
+    const id = cur.teams.reduce((m, t) => Math.max(m, Number(t.id) || 0), 0) + 1;
+    cur.teams.push({ id, name });
+    if (!cur.draftOrder.map(Number).includes(id)) cur.draftOrder.push(id);
+    pushFeed(cur, "👋", addedBy ? `${addedBy} added ${name} to the league.` : `${name} joined the league!`);
+    return id;
+  });
+  if (res.ok) { state = normalize(state); if (!teamById(res.result)) state.teams.push({ id: res.result, name }); }
+  return res.ok ? res.result : null;
+}
+
+// ─── Sheets: round breakdown + history ─────────────────────────────────────
+function showBreakdown(round, teamId) {
+  const rr = state.roundResults[round];
+  if (!rr) return;
+  const sc = L.scoreRound(state, rr);
+  const ln = sc.lines[teamId];
+  if (!ln) return;
+  const rows = ln.slots.map(s => `<div class="row"><span class="slot-tag">R${teamSlotRound(teamId, s.originalRiderId)}</span><div class="row-main"><div class="row-title"><span class="t">${esc(L.riderName(state, s.riderId))}</span>${s.usedStandby ? `<span class="pill blue">standby ${L.settings(state).standbyPercent}%</span>` : ""}</div>
+      <div class="row-sub">${s.finish ? `P${s.finish} · ${s.base} pts${s.hs ? ` · ⚡ +${s.hs}` : ""}${s.wc ? ` · 🎯 +${s.wc}` : ""}` : "Didn't race"}</div></div><div class="num sm">${s.pts}</div></div>`);
+  if (ln.reverse) rows.push(`<div class="row"><span class="slot-tag rev">REV</span><div class="row-main"><div class="row-title"><span class="t">${esc(L.riderName(state, ln.reverse.riderId))}</span></div><div class="row-sub">${ln.reverse.finish ? `P${ln.reverse.finish}` : "Didn't race"}</div></div><div class="num sm">${ln.reverse.pts}</div></div>`);
+  rows.push(`<div class="row"><div class="row-main"><div class="row-title">Total</div></div><div class="num">${ln.total}</div></div>`);
+  showSheet(`${esc(L.teamName(state, teamId))} · ${esc(L.roundName(state, round))}`, rows.join(""));
+}
+function teamSlotRound(teamId, riderId) { const s = L.teamSlots(state, teamId).find(x => x.riderId === riderId); return s ? s.round : ""; }
+function showHistory(i) {
+  const h = state.seasonHistory[i];
+  if (!h) return;
+  const teams = (h.teams || []).slice().sort((a, b) => b.totalPoints - a.totalPoints);
+  showSheet(`${esc(h.year)} ${h.type === "motocross" ? "Pro Motocross" : "Supercross"}`,
+    teams.map((t, j) => {
+      const roster = (h.rosters || []).find(r => r.id === t.id);
+      return `<div class="row"><span class="rank ${j < 3 ? "r" + (j + 1) : ""}">${j + 1}</span><div class="row-main"><div class="row-title"><span class="t">${esc(t.name)}</span></div><div class="row-sub">${roster ? esc(roster.picks.map(p => p.name).join(" · ")) : ""}</div></div><div class="num sm">${t.totalPoints}</div></div>`;
+    }).join(""));
+}
+// ═══════════════════════════════════════════════════
+//  APP SHELL — install as an app → sign in → notifications on
+// ═══════════════════════════════════════════════════
+// The league runs as an installed app so every phone can get push alerts
+// (iPhones only allow web push for Home Screen apps). Each device signs in to
+// one family account; that account can edit its own team plus any kids'
+// teams it manages. Alerts come from the Cloudflare worker (worker/worker.js),
+// which reads the same league document and uses the same notify-core.js rules.
+const PUSH_API = "https://fantasy-smx-push.jarens-contests.workers.dev";
+const VAPID_PUBLIC_KEY = "BCS-NAOjbx_Pf2fDQ3qZfjq4ddm3pM18PHp7lDt6D-ys2kMK1npI8pTzM3ecctfJI8wHv-itFuo5XXr8CS__6o8";
+const SESSION_KEY = STORAGE_KEY + "_session";
+const PUSH_SYNC_KEY = STORAGE_KEY + "_pushsync";
+const BROWSER_PASS_KEY = "fsmx_browser_pass";
+const APP_URL = "https://jeells96.github.io/FantasySuperMotocross/";
+
+let remoteAccounts = null;        // accounts from the latest server snapshot
+let remoteTeams = null;
+let remoteLoaded = false;
+let deferredInstallPrompt = null;
+let commissionerOverrideUntil = 0;
+let gateState = { step: null, view: null, teamId: null, accountId: null, pin: "", pin1: "", error: "", creating: null };
+let pendingDeepLink = null;
+let swRegistration = null;
+let appReady = false;
+
+// ─── Accounts ───────────────────────────────────────────────────────────────
+function accountsMap(){ return remoteAccounts || state.accounts || {}; }
+function allAccounts(){ return FSMXCore.accountsList({ accounts: accountsMap() }); }
+function gateTeams(){ return (remoteTeams && remoteTeams.length ? remoteTeams : state.teams) || []; }
+function getSession(){ try { return JSON.parse(localStorage.getItem(SESSION_KEY) || "null"); } catch(e){ return null; } }
+function setSession(accountId){
+  const copy = accountsMap()[accountId] || null;
+  try { localStorage.setItem(SESSION_KEY, JSON.stringify({ accountId, at: Date.now(), copy })); } catch(e){}
+  tellServiceWorkerAccount(accountId);
+}
+function clearSession(){ try { localStorage.removeItem(SESSION_KEY); localStorage.removeItem(PUSH_SYNC_KEY); } catch(e){} }
+function myAccount(){
+  const s = getSession();
+  if(!s) return null;
+  const live = allAccounts().find(a => a.id === s.accountId);
+  if(live) return live;
+  // Not in the league copy (yet, or it got lost) — use this phone's own copy
+  // unless the commissioner deliberately removed the account.
+  const raw = accountsMap()[s.accountId];
+  if(raw && raw.deleted) return null;
+  return s.copy && s.copy.id === s.accountId ? s.copy : null;
+}
+function myTeamIds(){ return FSMXCore.teamsForAccount(myAccount()); }
+// Jaren is the league's one and only admin.
+function isAdmin(){ return FSMXCore.isAdminAccount(myAccount()); }
+function adminName(){ return teamById(FSMXCore.ADMIN_TEAM_ID)?.name || "Jaren"; }
+function commissionerMode(){ return isAdmin(); }
+function grantCommissionerOverride(){ /* admin rights come from the account now */ }
+function canEditTeam(teamId){ return isAdmin() || myTeamIds().includes(Number(teamId)); }
+function showAdminOnly(msg, title){
+  customConfirm(msg || `Only ${adminName()} (admin) can do this.`, () => {}, { title: title || "🔒 Admin only", okText: "OK", okClass: "secondary", noCancel: true });
+}
+
+function onAccountsSnapshot(data){
+  remoteAccounts = (data && typeof data.accounts === "object" && data.accounts) || {};
+  remoteTeams = Array.isArray(data?.teams) ? data.teams : null;
+  remoteLoaded = true;
+  const s = getSession();
+  if(s){
+    const raw = remoteAccounts[s.accountId];
+    if(raw && raw.deleted){
+      // The commissioner removed this account → sign this phone out.
+      clearSession();
+      showToast("You've been signed out on this device.", "warn");
+    } else if(!raw && s.copy && s.copy.id === s.accountId){
+      // Account missing from the league copy → put it back from this phone.
+      saveAccount(Object.assign({}, s.copy));
+    } else if(raw){
+      try { localStorage.setItem(SESSION_KEY, JSON.stringify(Object.assign({}, s, { copy: raw }))); } catch(e){}
+    }
+  }
+  // Re-evaluate the steps (e.g. "loading" → "sign in"), but don't yank someone
+  // out of the middle of typing a PIN or choosing kids.
+  if(gateVisible()){
+    if(gateState.view) renderGate();
+    else runGates();
+  }
+  renderAccountChip();
+  renderBell();
+}
+
+async function hashPin(pin, salt){
+  const bytes = new TextEncoder().encode(`fsmx:${salt}:${pin}`);
+  const d = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(d)).map(b => b.toString(16).padStart(2, "0")).join("");
+}
+function newId(prefix){ return `${prefix}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`; }
+function deviceTz(){ try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch(e){ return ""; } }
+
+// Accounts are merged field-by-field so two people setting up at once never
+// overwrite each other, and league saves (which skip this field) never touch them.
+function saveAccount(acct){
+  acct.updatedAt = Date.now();
+  const clean = JSON.parse(JSON.stringify(acct));
+  state.accounts = Object.assign({}, state.accounts || {}, { [acct.id]: clean });
+  remoteAccounts = Object.assign({}, remoteAccounts || {}, { [acct.id]: clean });
+  writeLocalCache();
+  const sess = getSession();
+  if(sess && sess.accountId === acct.id){
+    try { localStorage.setItem(SESSION_KEY, JSON.stringify(Object.assign({}, sess, { copy: clean }))); } catch(e){}
+  }
+  renderAccountChip();
+  renderBell();
+  return LEAGUE_DOC.set({ accounts: { [acct.id]: clean } }, { merge: true })
+    .then(() => { kickPushWorker(); return true; })
+    .catch(err => {
+      console.error("Account save failed:", err);
+      showToast("Couldn't save — check your connection and try again.", "error");
+      return false;
+    });
+}
+
+// ─── Platform detection (for install / notification instructions) ─────────
+function detectPlatform(){
+  const ua = navigator.userAgent || "";
+  const isIPadOS = navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1;
+  const ios = /iPad|iPhone|iPod/.test(ua) || isIPadOS;
+  const android = /Android/i.test(ua);
+  const ipad = /iPad/.test(ua) || isIPadOS;
+  let os = ios ? "ios" : android ? "android" : /Mac OS X/.test(ua) ? "mac" : /Windows/.test(ua) ? "windows" : /CrOS/.test(ua) ? "chromeos" : /Linux/.test(ua) ? "linux" : "other";
+  let iosVersion = null, iosVersionText = "";
+  if(ios){
+    const m = ua.match(/OS (\d+)[_.](\d+)/) || ua.match(/Version\/(\d+)\.(\d+)/);
+    if(m){ iosVersion = Number(m[1]) + Number(m[2]) / 100; iosVersionText = `${m[1]}.${m[2]}`; }
+  }
+  const inAppMatch = ua.match(/FBAN|FBAV|FB_IAB|Instagram|Messenger|Snapchat|TikTok|musical_ly|LinkedInApp|Pinterest|Line\/|MicroMessenger|Twitter|GSA\//);
+  const androidWebView = android && /; wv\)/.test(ua);
+  let browser = "other";
+  if(inAppMatch || androidWebView) browser = "inapp";
+  else if(/Ddg\/|DuckDuckGo/.test(ua)) browser = "duckduckgo";
+  else if(/SamsungBrowser/.test(ua)) browser = "samsung";
+  else if(/EdgiOS|EdgA|Edg\//.test(ua)) browser = "edge";
+  else if(/OPiOS|OPT\/|OPR\/|Opera/.test(ua)) browser = "opera";
+  else if(/FxiOS|Firefox\//.test(ua)) browser = "firefox";
+  else if(navigator.brave) browser = "brave";
+  else if(/CriOS|Chrome\//.test(ua)) browser = "chrome";
+  else if(/Safari\//.test(ua) && (ios || os === "mac")) browser = "safari";
+  let inAppName = "";
+  if(inAppMatch){
+    const n = inAppMatch[0];
+    inAppName = /FB|Messenger/.test(n) ? "Facebook" : /Instagram/.test(n) ? "Instagram" : /Snapchat/.test(n) ? "Snapchat" : /TikTok|musical/.test(n) ? "TikTok" : /GSA/.test(n) ? "Google" : /Twitter/.test(n) ? "X" : n.replace(/\W/g, "");
+  }
+  let safariVersion = null;
+  if(browser === "safari"){ const m = ua.match(/Version\/(\d+)/); if(m) safariVersion = Number(m[1]); }
+  return { os, ios, android, ipad, iosVersion, iosVersionText, browser, inAppName, safariVersion, mobile: ios || android };
+}
+
+function isStandalone(){
+  try {
+    if(navigator.standalone === true) return true;
+    return ["standalone", "fullscreen", "minimal-ui", "window-controls-overlay"].some(m => window.matchMedia(`(display-mode: ${m})`).matches);
+  } catch(e){ return false; }
+}
+function browserPassRequested(){ try { return sessionStorage.getItem(BROWSER_PASS_KEY) === "1"; } catch(e){ return false; } }
+// Only the admin may use the league in a plain browser tab (e.g. on a laptop).
+function hasBrowserPass(){ return !isStandalone() && browserPassRequested() && isAdmin(); }
+function pushSupported(){ return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window; }
+
+// ─── Gate flow ──────────────────────────────────────────────────────────────
+function gateVisible(){ return document.getElementById("appGate")?.classList.contains("show"); }
+function currentGateStep(){
+  const standalone = isStandalone();
+  if(!standalone && !browserPassRequested()) return "install";
+  if(!myAccount()) return (remoteLoaded || allAccounts().length || getSession()) ? "signin" : "loading";
+  if(!myAccount().kidsAsked) return "kids";          // one yes/no: do you run any kids' teams?
+  if(!standalone){
+    if(isAdmin()) return null;                       // admin in a browser tab: no install / push needed
+    try { sessionStorage.removeItem(BROWSER_PASS_KEY); } catch(e){}
+    showToast(`Only ${adminName()} can use the league in a browser — install the app instead.`, "warn");
+    return "install";
+  }
+  if(!pushSupported()) return "nopush";
+  if(Notification.permission !== "granted") return "notify";
+  return null;
+}
+function runGates(){
+  const step = currentGateStep();
+  const gate = document.getElementById("appGate");
+  if(!step){
+    if(gate.classList.contains("show")){
+      gate.classList.remove("show");
+      document.documentElement.classList.remove("gate-open");
+    }
+    gateState.step = null;
+    onAppReady();
+    return;
+  }
+  if(gateState.step !== step){
+    gateState = Object.assign(gateState, { step, view: null, pin: "", pin1: "", error: "", kidSel: null });
+  }
+  gate.classList.add("show");
+  document.documentElement.classList.add("gate-open");
+  renderGate();
+}
+
+function onAppReady(){
+  const first = !appReady;
+  appReady = true;
+  renderAccountChip();
+  renderBell();
+  // Cheap when nothing changed; also covers signing in as someone else.
+  syncPushSubscription(false);
+  fetchInbox();
+  if(first) refreshAccountTz();
+  if(pendingDeepLink){ const l = pendingDeepLink; pendingDeepLink = null; handleDeepLink(l); }
+  if(first && isAdmin()) refreshEngineStatus();
+  renderAll();
+}
+
+const SHARE_ICON = `<svg class="gi" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7.5 7.5 12 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 10H6a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1h-2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`;
+const ADD_ICON = `<svg class="gi" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 8v8M8 12h8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`;
+const DOTS_V = `<b class="gk">⋮</b>`;
+const DOTS_H = `<b class="gk">•••</b>`;
+const MENU_ICON = `<b class="gk">☰</b>`;
+const k = (t) => `<b class="gk">${t}</b>`;
+const CHEVRON_ICON = `<svg class="gi" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+
+function stepsHtml(steps){
+  return `<ol class="gate-steps">${steps.map((s, i) => `<li class="gate-step"><span class="gate-step-num">${i + 1}</span><div>${s}</div></li>`).join("")}</ol>`;
+}
+
+function installInstructions(p){
+  const openFromHome = p.os === "mac" ? `Open <b>Fantasy SMX</b> from your Dock or Launchpad.`
+    : p.mobile ? `Close this browser and open <b>Fantasy SMX</b> from your Home Screen.` : `Open <b>Fantasy SMX</b> from your desktop, Start menu, or app launcher.`;
+  const copyLink = `<button class="btn sm" data-gate="copy">📋 Copy link</button>`;
+
+  if(p.browser === "inapp"){
+    const where = p.ios ? "Safari" : "Chrome";
+    return {
+      heading: `Open this page in ${where} first`,
+      intro: `You're viewing this inside ${p.inAppName ? `the ${p.inAppName} app` : "another app"}, which can't install apps.`,
+      steps: [
+        p.ios ? `Tap ${DOTS_H} or the ${k("🧭")} compass/share button in the corner and choose <b>Open in Safari</b> (or <b>Open in browser</b>).`
+              : `Tap ${DOTS_V} in the corner and choose <b>Open in Chrome</b> (or <b>Open in browser</b>).`,
+        `No option? ${copyLink} and paste it into ${where}'s address bar.`,
+        `Then follow the install steps shown there.`
+      ]
+    };
+  }
+
+  if(p.ios){
+    // iosVersion = major + minor/100, so iOS 16.4 is 16.04
+    if(p.iosVersion && p.iosVersion < 16.04){
+      return {
+        heading: "Update your iPhone first",
+        intro: `App notifications need iOS 16.4 or newer — this ${p.ipad ? "iPad" : "iPhone"} is on iOS ${p.iosVersionText}.`,
+        steps: [
+          `Open the <b>Settings</b> app → <b>General</b> → <b>Software Update</b>.`,
+          `Install the update, then come back to this page in Safari.`,
+          `Can't update (iPhone 7 or older)? Ask a parent or Jaren to manage your team from their phone — they can add you as a kid's team.`
+        ]
+      };
+    }
+    // iOS 26 Safari (its UA still says iOS 18, but Safari reports Version/26):
+    // Share lives behind ••• / ☰, and the new share sheet hides
+    // "Add to Home Screen" behind "View More".
+    if(p.browser === "safari" && (p.safariVersion >= 26 || p.iosVersion >= 26)){
+      return {
+        heading: `Add Fantasy SMX to your Home Screen`,
+        intro: `Takes 15 seconds. ${p.ipad ? "iPads" : "iPhones"} only send notifications to apps on the Home Screen.`,
+        steps: [
+          `Tap ${DOTS_H} next to the address bar, then tap <b>Share</b> ${k(SHARE_ICON)}.<div class="gate-tip">Address bar at the top? Tap ${MENU_ICON} on its left side instead. Don't see the bar? Scroll up a little.</div>`,
+          `In the row of round buttons at the bottom, tap <b>View More</b> ${k(CHEVRON_ICON)}.<div class="gate-tip">It's the last button, after Copy, Add to Bookmarks and Add to Reading List.</div>`,
+          `Scroll down and tap <b>Add to Home Screen</b> ${k(ADD_ICON)}.`,
+          `Keep <b>Open as Web App</b> switched on, then tap <b>Add</b>.`,
+          openFromHome
+        ]
+      };
+    }
+    if(p.browser === "safari"){
+      const shareWhere = p.ipad ? "at the top right of the address bar" : "in the toolbar at the bottom of the screen";
+      return {
+        heading: `Add Fantasy SMX to your Home Screen`,
+        intro: `Takes 15 seconds. ${p.ipad ? "iPads" : "iPhones"} only send notifications to apps on the Home Screen.`,
+        arrow: !p.ipad,
+        steps: [
+          `Tap the <b>Share</b> button ${k(SHARE_ICON)} ${shareWhere}.<div class="gate-tip">Don't see it? Tap ${DOTS_H} or ${MENU_ICON} next to the address bar, then <b>Share</b>. No toolbar at all? Scroll up a little.</div>`,
+          `Scroll down and tap <b>Add to Home Screen</b> ${k(ADD_ICON)}.<div class="gate-tip">Only see round buttons like Copy and Add to Bookmarks? Tap <b>View More</b> ${k(CHEVRON_ICON)} first. Still missing? Tap <b>Edit Actions…</b> at the bottom and add it.</div>`,
+          `Keep <b>Open as Web App</b> switched on, then tap <b>Add</b>.`,
+          openFromHome
+        ]
+      };
+    }
+    const viaMenu = {
+      chrome: `Tap the <b>Share</b> button ${k(SHARE_ICON)} in the address bar (top right).<div class="gate-tip">Older Chrome: tap ${DOTS_H} at the bottom right, then <b>Share</b>.</div>`,
+      firefox: `Tap ${MENU_ICON} at the bottom right, then <b>Share</b> ${k(SHARE_ICON)}.`,
+      edge: `Tap ${DOTS_H} at the bottom, then <b>Share</b> ${k(SHARE_ICON)}.`,
+      opera: `Tap ${MENU_ICON} at the bottom, then <b>Share</b> ${k(SHARE_ICON)}.`,
+      duckduckgo: `Tap ${DOTS_H} (or ${MENU_ICON}), then <b>Share</b> ${k(SHARE_ICON)}.`,
+      brave: `Tap ${DOTS_H} at the bottom right, then <b>Share</b> ${k(SHARE_ICON)}.`
+    }[p.browser];
+    return {
+      heading: `Add Fantasy SMX to your Home Screen`,
+      intro: `${p.ipad ? "iPads" : "iPhones"} only send notifications to apps on the Home Screen.`,
+      steps: [
+        viaMenu || `Easiest: open this page in <b>Safari</b>. ${copyLink}`,
+        `Scroll down and tap <b>Add to Home Screen</b> ${k(ADD_ICON)}.<div class="gate-tip">Don't see it? Tap <b>View More</b> ${k(CHEVRON_ICON)} or <b>More</b> first.</div>`,
+        `Keep <b>Open as Web App</b> on if you see it, then tap <b>Add</b>.`,
+        openFromHome,
+        `Stuck? ${copyLink} — paste it into <b>Safari</b> and follow the Safari steps.`
+      ]
+    };
+  }
+
+  if(p.android){
+    const menus = {
+      chrome: [`Tap ${DOTS_V} at the top right.`, `Tap <b>Add to Home screen</b> (or <b>Install app</b>), then <b>Install</b>.`],
+      samsung: [`Tap the ${k("⤓")} install icon in the address bar — or ${MENU_ICON} at the bottom right.`, `Choose <b>Add page to</b> → <b>Home screen</b> (or <b>Install</b>).`],
+      firefox: [`Tap ${DOTS_V} (top or bottom right).`, `Tap <b>Add app to Home screen</b> (or <b>Install</b>), then <b>Add</b>.`],
+      edge: [`Tap ${DOTS_H} at the bottom.`, `Tap <b>Add to phone</b> (or <b>Install app</b>), then <b>Install</b>.`],
+      opera: [`Tap ${DOTS_V} at the top right.`, `Tap <b>Add to…</b> → <b>Home screen</b>.`],
+      brave: [`Tap ${DOTS_V}.`, `Tap <b>Install app</b> (or <b>Add to Home screen</b>), then <b>Install</b>.`],
+      duckduckgo: [`Tap ${DOTS_V}.`, `Tap <b>Add to Home Screen</b>.`]
+    };
+    const m = menus[p.browser] || [`Open your browser's menu (${DOTS_V} or ${MENU_ICON}).`, `Tap <b>Install app</b> or <b>Add to Home screen</b>.<div class="gate-tip">Not there? ${copyLink} and open it in <b>Chrome</b>.</div>`];
+    return {
+      heading: "Install Fantasy SMX",
+      intro: "Install it once and you'll get alerts like a normal app.",
+      oneTap: true,
+      steps: [...m, openFromHome]
+    };
+  }
+
+  // Desktop
+  if(p.browser === "safari"){
+    if(p.safariVersion && p.safariVersion < 17){
+      return {
+        heading: "Update Safari or use Chrome",
+        intro: "Installing web apps on a Mac needs Safari 17 (macOS Sonoma) or newer.",
+        steps: [`Update macOS (Apple menu → <b>System Settings</b> → <b>General</b> → <b>Software Update</b>) — or open this page in <b>Chrome</b> or <b>Edge</b>. ${copyLink}`]
+      };
+    }
+    return {
+      heading: "Add Fantasy SMX to your Dock",
+      intro: "Macs send notifications to web apps added to the Dock.",
+      steps: [`In the menu bar, click <b>File</b> → <b>Add to Dock…</b> (or the Share button ${k(SHARE_ICON)} → <b>Add to Dock</b>).`, `Click <b>Add</b>.`, openFromHome]
+    };
+  }
+  if(p.browser === "firefox" || p.browser === "opera" || p.browser === "duckduckgo" || p.browser === "other"){
+    return {
+      heading: "Open this page in Chrome or Edge",
+      intro: `${p.browser === "firefox" ? "Firefox" : "This browser"} can't install web apps with notifications on a computer.`,
+      steps: [`${copyLink} and paste it into <b>Google Chrome</b> or <b>Microsoft Edge</b>.`, `Then use the install steps shown there.`]
+    };
+  }
+  const desk = p.browser === "edge"
+    ? [`Click ${DOTS_H} at the top right → <b>Apps</b> → <b>Install this site as an app</b>.`, `Click <b>Install</b>.`]
+    : [`Click the install icon ${k("⊕")} at the right end of the address bar.<div class="gate-tip">Or ${DOTS_V} → <b>Cast, save, and share</b> → <b>Install page as app…</b></div>`, `Click <b>Install</b>.`];
+  return { heading: "Install Fantasy SMX", intro: "Install it as an app on this computer to get alerts.", oneTap: true, steps: [...desk, openFromHome] };
+}
+
+function gateShell(inner, opts){
+  opts = opts || {};
+  const steps = ["install", "signin", "notify"];
+  const prog = opts.progress || (gateState.step === "kids" ? "signin" : gateState.step);
+  const idx = Math.max(0, steps.indexOf(prog));
+  return `
+    <div class="gate-wrap">
+      <div class="gate-head">
+        <img class="gate-logo" src="icons/icon-192.png" alt="" />
+        <div class="gate-progress">${steps.map((s, i) => `<span class="gate-dot ${i < idx ? "done" : i === idx ? "on" : ""}"></span>`).join("")}</div>
+      </div>
+      ${inner}
+    </div>`;
+}
+
+function renderGate(){
+  const gate = document.getElementById("appGate");
+  if(!gate) return;
+  const step = gateState.step;
+  if(step === "install") gate.innerHTML = renderInstallGate();
+  else if(step === "loading") gate.innerHTML = gateShell(`<div class="gate-title">Loading the league…</div><div class="gate-sub">Connecting to the family league.</div><div class="gate-spinner"></div>`, { progress: "signin" });
+  else if(step === "signin") gate.innerHTML = renderSigninGate();
+  else if(step === "kids") gate.innerHTML = renderKidsGate();
+  else if(step === "notify" || step === "nopush") gate.innerHTML = renderNotifyGate();
+  wireGate();
+}
+
+function renderInstallGate(){
+  const p = detectPlatform();
+  const info = installInstructions(p);
+  const oneTap = info.oneTap && deferredInstallPrompt
+    ? `<button class="gate-big-btn" data-gate="install-now">⬇️ Install Fantasy SMX</button><div class="gate-or">or do it by hand</div>` : "";
+  return gateShell(`
+    <div class="gate-title">${escHtml(info.heading)}</div>
+    <div class="gate-sub">${info.intro}</div>
+    ${oneTap}
+    ${stepsHtml(info.steps)}
+    <div class="gate-note">✅ Already installed? Open <b>Fantasy SMX</b> from your ${p.mobile ? "Home Screen" : "apps"} — the league only runs in the app so everyone gets their alerts.</div>
+    <button class="gate-link" data-gate="browser-pass">Admin: sign in to use this browser</button>
+    ${info.arrow ? `<div class="gate-arrow" aria-hidden="true">↓</div>` : ""}
+  `, { progress: "install" });
+}
+
+function teamStatusFor(teamId){
+  const owner = FSMXCore.ownerOfTeam({ accounts: accountsMap() }, teamId);
+  const managers = FSMXCore.managersOfTeam({ accounts: accountsMap() }, teamId).filter(a => !owner || a.id !== owner.id);
+  return { owner, managers };
+}
+
+function renderSigninGate(){
+  const v = gateState.view;
+  const teams = gateTeams();
+  if(v === "pin" || v === "create" || v === "confirm"){
+    const acct = gateState.accountId ? allAccounts().find(a => a.id === gateState.accountId) : null;
+    const name = acct ? acct.name : (gateState.creating?.name || "");
+    const title = v === "pin" ? `Hi ${escHtml(name)} 👋` : v === "create" ? `Create a PIN for ${escHtml(name)}` : "Type it once more";
+    const sub = v === "pin" ? "Enter your 4-digit PIN." : v === "create" ? "Pick any 4 digits. You'll only need it when you sign in on a new phone." : "Just to be sure.";
+    return gateShell(`
+      <button class="gate-back" data-gate="back">‹ Back</button>
+      <div class="gate-title">${title}</div>
+      <div class="gate-sub">${sub}</div>
+      <div class="pin-dots">${[0,1,2,3].map(i => `<span class="${i < gateState.pin.length ? "on" : ""}"></span>`).join("")}</div>
+      <div class="pin-error">${escHtml(gateState.error || "")}</div>
+      <div class="pin-pad">
+        ${[1,2,3,4,5,6,7,8,9].map(n => `<button data-pin="${n}">${n}</button>`).join("")}
+        <span></span><button data-pin="0">0</button><button data-pin="del" aria-label="Delete">⌫</button>
+      </div>
+      ${v === "pin" ? `<button class="gate-link" data-gate="forgot">Forgot your PIN?</button>` : ""}
+    `, { progress: "signin" });
+  }
+  if(v === "join"){
+    return gateShell(`
+      <button class="gate-back" data-gate="back">‹ Back</button>
+      <div class="gate-title">Join the league 🏁</div>
+      <div class="gate-sub">You'll get your own team for ${escHtml(L.seasonTitle(state) || "the next season")}. Type your name the way the family knows you.</div>
+      <input id="gateJoinName" class="gate-input" placeholder="e.g. Uncle Mike" maxlength="24" autocomplete="off" />
+      <div class="pin-error">${escHtml(gateState.error || "")}</div>
+      <button class="gate-big-btn" data-gate="join-next">Next — choose a PIN</button>
+    `, { progress: "signin" });
+  }
+  if(v === "helper"){
+    return gateShell(`
+      <button class="gate-back" data-gate="back">‹ Back</button>
+      <div class="gate-title">What's your name?</div>
+      <div class="gate-sub">For parents and helpers who don't have a team of their own but run a kid's team.</div>
+      <input id="gateHelperName" class="gate-input" placeholder="e.g. Mom" maxlength="24" autocomplete="off" />
+      <div class="pin-error">${escHtml(gateState.error || "")}</div>
+      <button class="gate-big-btn" data-gate="helper-next">Next</button>
+    `, { progress: "signin" });
+  }
+  // Team picker
+  return gateShell(`
+    <div class="gate-title">Which one is <span style="color:var(--accent)">you</span>?</div>
+    <div class="gate-sub">Tap <b>your own name</b> — not your kids'. You'll add any kids you run on the next screen. This phone stays signed in as you, and you can only change your own team plus your kids' teams.</div>
+    <div class="gate-team-grid">
+      ${teams.map(t => {
+        const { owner, managers } = teamStatusFor(t.id);
+        const meta = owner ? "Sign in" : managers.length ? `👦 Kid's team · run by ${managers.map(m => m.name).join(" & ")}` : "New — set up";
+        return `<button class="gate-team-btn ${owner ? "claimed" : ""}" data-team="${t.id}">
+          ${avatar(t.id, t.name)}
+          <span class="gt-name">${escHtml(t.name)}</span>
+          <span class="gt-meta">${escHtml(meta)}</span>
+        </button>`;
+      }).join("")}
+    </div>
+    ${allAccounts().filter(a => a.teamId == null || a.teamId === "").map(a => `
+      <button class="gate-team-btn wide claimed" data-account="${a.id}">
+        <span class="av" style="background:var(--panel-3);color:var(--text)">${escHtml(a.name.slice(0, 1).toUpperCase())}</span>
+        <span class="gt-name">${escHtml(a.name)}</span><span class="gt-meta">Helper · Sign in</span>
+      </button>`).join("")}
+    ${joinBlock()}
+    <button class="gate-link" data-gate="helper">I don't have my own team — I only run a kid's team</button>
+  `, { progress: "signin" });
+}
+
+// The "I'm new" button on the sign-in screen (only while joining is open).
+function joinBlock(){
+  const ph = L.phase(state, Date.now());
+  if(!synced && !state.teams.length) return "";
+  if(ph.joinOpen){
+    return `<button class="gate-team-btn wide join" data-gate="join">
+      <span class="gt-name">➕ I'm new — add me to the league</span>
+      <span class="gt-meta">Not on the list? Join any time before the draft${ph.draftOpensAt ? ` (opens ${escHtml(fmtWhen(ph.draftOpensAt))})` : ""}.</span></button>`;
+  }
+  return `<div class="gate-note warn">🔒 New players can't join right now — the ${escHtml(L.seasonTitle(state))} ${ph.phase === "draft" ? "draft is underway" : "season is underway"}. Joining reopens after the last race. Ask ${escHtml(adminName())} if you need in.</div>`;
+}
+function kidTeamOptions(acct){
+  // Any team without its own account (other than yours). A kid can have several
+  // parents — every parent who picks them gets their alerts and can manage them.
+  return gateTeams().filter(t => t.id !== Number(acct.teamId) && !FSMXCore.ownerOfTeam({ accounts: accountsMap() }, t.id));
+}
+function renderKidsGate(){
+  const acct = myAccount();
+  if(!acct) return "";
+  const view = gateState.kidsView || (acct.teamId == null ? "pick" : "ask");
+  if(view === "ask"){
+    return gateShell(`
+      <div class="gate-title">Do you run a team for any kids?</div>
+      <div class="gate-sub">Kids don't need their own phone. If you make picks for a kid, add their team and you'll manage it and get their alerts. Both parents can add the same kid.</div>
+      <button class="gate-big-btn" data-gate="kids-yes">👦 Yes, I run a kid's team</button>
+      <button class="gate-big-btn gate-btn-secondary" data-gate="kids-no">No, just me</button>
+      <div class="gate-note">You can change this anytime from your name at the top of the app.</div>
+    `);
+  }
+  if(view === "newkid"){
+    return gateShell(`
+      <button class="gate-back" data-gate="kids-pick">‹ Back</button>
+      <div class="gate-title">Add a kid to the league</div>
+      <div class="gate-sub">They'll get their own team and you'll run it — picks, standbys and their alerts come to you.</div>
+      <input id="gateKidName" class="gate-input" placeholder="Kid's name" maxlength="24" autocomplete="off" />
+      <div class="pin-error">${escHtml(gateState.error || "")}</div>
+      <button class="gate-big-btn" data-gate="kid-new-save">Add to the league</button>
+    `);
+  }
+  if(!gateState.kidSel) gateState.kidSel = [...(acct.kidTeamIds || [])];
+  const sel = new Set(gateState.kidSel);
+  const options = kidTeamOptions(acct);
+  return gateShell(`
+    ${acct.teamId != null ? `<button class="gate-back" data-gate="kids-back">‹ Back</button>` : ""}
+    <div class="gate-title">Pick your kids' teams</div>
+    <div class="gate-sub">Tap every kid you run. If the other parent already added them, add them too — you'll <b>both</b> get their alerts and can both manage their team.</div>
+    <div class="gate-team-grid">
+      ${options.map(t => {
+        const others = FSMXCore.managersOfTeam({ accounts: accountsMap() }, t.id).filter(m => m.id !== acct.id);
+        return `<button class="gate-team-btn ${sel.has(t.id) ? "sel" : ""}" data-kidpick="${t.id}">
+          <span class="gt-check">${sel.has(t.id) ? "✓" : ""}</span>
+          <span class="gt-name">${escHtml(t.name)}</span>
+          <span class="gt-meta">${others.length ? `Also run by ${escHtml(others.map(m => m.name).join(" & "))}` : "Kid's team"}</span>
+        </button>`;
+      }).join("") || `<div class="gate-sub">Every team already has its own account.</div>`}
+    </div>
+    ${L.phase(state, Date.now()).joinOpen ? `<button class="gate-team-btn wide join" data-gate="kid-new"><span class="gt-name">➕ Add a kid who isn't listed</span><span class="gt-meta">Creates their team — you'll run it.</span></button>` : ""}
+    <button class="gate-big-btn" data-gate="kids-done">${sel.size ? `Done — I run ${sel.size} kid${sel.size > 1 ? "s'" : "'s"} team${sel.size > 1 ? "s" : ""}` : "Done"}</button>
+  `);
+}
+
+function renderNotifyGate(){
+  const p = detectPlatform();
+  if(gateState.step === "nopush"){
+    const steps = p.ios
+      ? [`Update to iOS 16.4 or newer: <b>Settings</b> → <b>General</b> → <b>Software Update</b>.`, `Then open Fantasy SMX from your Home Screen again.`]
+      : [`Open this page in <b>Chrome</b> or <b>Edge</b> and install it from there. <button class="btn sm" data-gate="copy">📋 Copy link</button>`];
+    return gateShell(`<div class="gate-title">This device can't get alerts</div><div class="gate-sub">Notifications are how the league tells you it's your pick or a rider is hurt, so they're required.</div>${stepsHtml(steps)}`, { progress: "notify" });
+  }
+  const perm = Notification.permission;
+  if(perm === "denied"){
+    let steps;
+    if(p.ios) steps = [`Open the iPhone <b>Settings</b> app.`, `Tap <b>Notifications</b> → <b>Fantasy SMX</b>.`, `Turn on <b>Allow Notifications</b> (Banners + Sounds recommended).`, `Come back here and tap <b>Check again</b>.`];
+    else if(p.android) steps = [`Press and hold the <b>Fantasy SMX</b> icon on your Home screen → <b>App info</b> ${k("ⓘ")}.`, `Tap <b>Notifications</b> and switch them <b>on</b>.`, `<span class="gate-tip-inline">No App info? Chrome → ${DOTS_V} → <b>Settings</b> → <b>Site settings</b> → <b>Notifications</b> → allow this site.</span>`, `Come back and tap <b>Check again</b>.`];
+    else if(p.os === "mac" && p.browser === "safari") steps = [`Open  → <b>System Settings</b> → <b>Notifications</b>.`, `Choose <b>Fantasy SMX</b> and turn on <b>Allow notifications</b>.`, `Come back and click <b>Check again</b>.`];
+    else steps = [`Click the ${k("ⓘ")} / ${k("🔒")} icon at the left of the app's title or address bar.`, `Set <b>Notifications</b> to <b>Allow</b>.`, `On Windows/Mac also make sure ${p.browser === "edge" ? "Edge" : "Chrome"} is allowed in the system notification settings.`, `Click <b>Check again</b>.`];
+    return gateShell(`
+      <div class="gate-title">Notifications are blocked</div>
+      <div class="gate-sub">They're switched off for Fantasy SMX on this device. Here's how to turn them back on:</div>
+      ${stepsHtml(steps)}
+      <button class="gate-big-btn" data-gate="recheck">Check again</button>
+    `, { progress: "notify" });
+  }
+  const acct = myAccount();
+  const kids = (acct?.kidTeamIds || []).map(id => teamById(id)?.name).filter(Boolean);
+  return gateShell(`
+    <div class="gate-title">Last step: turn on alerts</div>
+    <div class="gate-sub">The league only buzzes you when it matters${kids.length ? ` — for you and ${escHtml(kids.join(" & "))}` : ""}:</div>
+    <div class="gate-perks">
+      <div>🏍️ <b>It's your pick</b> in the draft</div>
+      <div>🚑 <b>A rider got hurt</b> or missed a race and needs a standby</div>
+      <div>🏁 <b>Results are in</b> — your points and where you rank</div>
+      <div>🆕 <b>New season</b> and draft announcements</div>
+    </div>
+    <button class="gate-big-btn" data-gate="enable-push">🔔 Turn on notifications</button>
+    <div class="pin-error">${escHtml(gateState.error || "")}</div>
+    <div class="gate-note">When your ${p.ios ? "iPhone" : p.android ? "phone" : "browser"} asks, tap <b>Allow</b>.</div>
+  `, { progress: "notify" });
+}
+
+function wireGate(){
+  const gate = document.getElementById("appGate");
+  gate.querySelectorAll("[data-gate]").forEach(el => { el.onclick = () => onGateAction(el.dataset.gate, el); });
+  gate.querySelectorAll("[data-team]").forEach(el => { el.onclick = () => onPickTeam(Number(el.dataset.team)); });
+  gate.querySelectorAll("[data-account]").forEach(el => {
+    el.onclick = () => {
+      const a = allAccounts().find(x => x.id === el.dataset.account);
+      if(!a) return;
+      gateState.accountId = a.id; gateState.pin = ""; gateState.error = "";
+      if(!a.pinHash){ gateState.creating = { existingId: a.id, name: a.name }; gateState.view = "create"; }
+      else gateState.view = "pin";
+      renderGate();
+    };
+  });
+  gate.querySelectorAll("[data-kidpick]").forEach(el => {
+    el.onclick = () => {
+      const id = Number(el.dataset.kidpick);
+      const set = new Set(gateState.kidSel || []);
+      set.has(id) ? set.delete(id) : set.add(id);
+      gateState.kidSel = [...set];
+      renderGate();
+    };
+  });
+  gate.querySelectorAll("[data-pin]").forEach(el => { el.onclick = () => onPinKey(el.dataset.pin); });
+  ["gateJoinName", "gateKidName"].forEach(id => {
+    const el = document.getElementById(id);
+    if(el){ setTimeout(() => el.focus(), 50); el.onkeydown = (e) => { if(e.key === "Enter") onGateAction(id === "gateJoinName" ? "join-next" : "kid-new-save"); }; }
+  });
+  const helper = document.getElementById("gateHelperName");
+  if(helper){ setTimeout(() => helper.focus(), 50); helper.onkeydown = (e) => { if(e.key === "Enter") onGateAction("helper-next"); }; }
+}
+
+document.addEventListener("keydown", (e) => {
+  if(!gateVisible() || !["pin", "create", "confirm"].includes(gateState.view)) return;
+  if(/^[0-9]$/.test(e.key)) onPinKey(e.key);
+  else if(e.key === "Backspace") onPinKey("del");
+});
+
+function onPickTeam(teamId, confirmed){
+  const { owner, managers } = teamStatusFor(teamId);
+  if(!owner && managers.length && !confirmed){
+    const nm = gateTeams().find(t => t.id === teamId)?.name || "This team";
+    customConfirm(`${nm} is a kid's team run by ${managers.map(m => m.name).join(" & ")}. Kids don't need their own phone.\n\nIf you're a parent, tap Cancel and pick YOUR name — you can add ${nm} right after.\n\nOnly continue if you are ${nm}, on your own phone.`,
+      () => onPickTeam(teamId, true), { title: `Are you ${nm}?`, okText: `Yes, I'm ${nm}` });
+    return;
+  }
+  gateState.teamId = teamId;
+  gateState.error = "";
+  gateState.pin = "";
+  if(owner && !owner.pinHash){
+    // PIN was reset by the commissioner → straight to choosing a new one.
+    gateState.accountId = owner.id;
+    gateState.creating = { existingId: owner.id, name: owner.name };
+    gateState.view = "create";
+  } else if(owner){
+    gateState.accountId = owner.id;
+    gateState.view = "pin";
+  } else {
+    gateState.accountId = null;
+    gateState.creating = { teamId, name: teamById(teamId)?.name || gateTeams().find(t => t.id === teamId)?.name || "Player", kidTeamIds: [] };
+    if(teamId === FSMXCore.ADMIN_TEAM_ID){
+      // The admin team can't be claimed by just anyone — prove it with the league PIN.
+      requirePin(`${gateState.creating.name} is the admin account. Enter the league PIN to set it up.`, () => {
+        gateState.view = "create"; renderGate();
+      }, { title: "Admin setup", leaguePin: true });
+      return;
+    }
+    gateState.view = "create";
+  }
+  renderGate();
+}
+
+async function onPinKey(key){
+  if(key === "del"){ gateState.pin = gateState.pin.slice(0, -1); gateState.error = ""; renderGate(); return; }
+  if(gateState.pin.length >= 4) return;
+  gateState.pin += key;
+  gateState.error = "";
+  renderGate();
+  if(gateState.pin.length < 4) return;
+  const pin = gateState.pin;
+  await new Promise(r => setTimeout(r, 120));
+  if(gateState.view === "pin"){
+    const acct = allAccounts().find(a => a.id === gateState.accountId);
+    if(!acct){ gateState.view = null; renderGate(); return; }
+    // The league PIN doubles as a recovery key, but only for the admin account.
+    const recovery = pin === RESULTS_PIN && FSMXCore.isAdminAccount(acct);
+    const ok = (await hashPin(pin, acct.salt)) === acct.pinHash || recovery;
+    if(!ok){ gateState.pin = ""; gateState.error = "That's not it — try again."; renderGate(); shakePin(); return; }
+    if(recovery && (await hashPin(pin, acct.salt)) !== acct.pinHash){
+      // League PIN works as a recovery key → set a fresh personal PIN.
+      gateState.creating = { existingId: acct.id, name: acct.name };
+      gateState.view = "create"; gateState.pin = "";
+      showToast("League PIN accepted — choose a new personal PIN.", "info");
+      renderGate();
+      return;
+    }
+    setSession(acct.id);
+    showToast(`Signed in as ${acct.name}`, "success");
+    runGates();
+    return;
+  }
+  if(gateState.view === "create"){
+    gateState.pin1 = pin; gateState.pin = ""; gateState.view = "confirm"; renderGate(); return;
+  }
+  if(gateState.view === "confirm"){
+    if(pin !== gateState.pin1){ gateState.pin = ""; gateState.pin1 = ""; gateState.view = "create"; gateState.error = "Those didn't match — start again."; renderGate(); shakePin(); return; }
+    const c = gateState.creating || {};
+    if(c.existingId){
+      const acct = allAccounts().find(a => a.id === c.existingId);
+      if(acct){
+        acct.salt = newId("s");
+        acct.pinHash = await hashPin(pin, acct.salt);
+        await saveAccount(acct);
+        setSession(acct.id);
+        showToast("New PIN saved.", "success");
+      }
+      runGates();
+      return;
+    }
+    gateState.creating.pin = pin;
+    gateState.pin = "";
+    await finishCreateAccount();
+  }
+}
+function shakePin(){
+  const el = document.querySelector("#appGate .pin-dots");
+  if(el){ el.classList.remove("shake"); void el.offsetWidth; el.classList.add("shake"); }
+  try { navigator.vibrate && navigator.vibrate(120); } catch(e){}
+}
+
+async function finishCreateAccount(){
+  const c = gateState.creating || {};
+  if(!c.pin) return;
+  if(c.newTeam && c.teamId == null){
+    const id = await joinLeague(c.name);
+    if(!id){ gateState.view = "join"; gateState.error = "Couldn't add you — joining may have just closed."; renderGate(); return; }
+    c.teamId = id;
+  }
+  // Someone else may have claimed this team a moment ago.
+  if(c.teamId != null && FSMXCore.ownerOfTeam({ accounts: accountsMap() }, c.teamId)){
+    gateState.view = null; gateState.error = "";
+    showToast("Someone just set up that team — tap it to sign in.", "warn");
+    renderGate();
+    return;
+  }
+  const salt = newId("s");
+  const acct = {
+    id: newId("a_"),
+    name: c.name,
+    salt,
+    pinHash: await hashPin(c.pin, salt),
+    teamId: c.teamId != null ? c.teamId : null,
+    kidTeamIds: [],
+    // Helpers exist to run kids' teams, so they go straight to picking them.
+    kidsAsked: false,
+    prefs: { results: true },
+    tz: deviceTz(),
+    createdAt: Date.now()
+  };
+  // A kid getting their own phone: they take over their team from the parents.
+  allAccounts().forEach(other => {
+    if(acct.teamId != null && (other.kidTeamIds || []).includes(acct.teamId)){
+      other.kidTeamIds = other.kidTeamIds.filter(id => id !== acct.teamId);
+      saveAccount(other);
+    }
+  });
+  const ok = await saveAccount(acct);
+  if(!ok) return;
+  setSession(acct.id);
+  gateState.creating = null;
+  showToast(`Welcome, ${acct.name}! 🏁`, "success");
+  gateState.step = null;                    // fresh start for the kids question
+  gateState.kidsView = acct.teamId == null ? "pick" : "ask";
+  runGates();
+}
+
+async function onGateAction(action){
+  const p = detectPlatform();
+  if(action === "copy"){
+    const url = APP_URL;
+    try { await navigator.clipboard.writeText(url); showToast("Link copied — paste it into your browser.", "success"); }
+    catch(e){ prompt("Copy this link:", url); }
+    return;
+  }
+  if(action === "install-now" && deferredInstallPrompt){
+    const ev = deferredInstallPrompt;
+    deferredInstallPrompt = null;
+    ev.prompt();
+    try {
+      const choice = await ev.userChoice;
+      if(choice && choice.outcome === "accepted") showGateInstalled();
+      else renderGate();
+    } catch(e){ renderGate(); }
+    return;
+  }
+  if(action === "browser-pass"){
+    // Goes to sign-in; only the admin account is let through without the app.
+    try { sessionStorage.setItem(BROWSER_PASS_KEY, "1"); } catch(e){}
+    runGates();
+    return;
+  }
+  if(action === "back"){
+    // Backing out of "Change PIN" while signed in just closes the screen.
+    if(gateState.view === "create" && gateState.creating?.existingId && myAccount()){ gateState.creating = null; runGates(); return; }
+    if(gateState.view === "confirm"){ gateState.view = "create"; }
+    else gateState.view = null;
+    gateState.pin = ""; gateState.error = "";
+    renderGate();
+    return;
+  }
+  if(action === "forgot"){
+    const acct = allAccounts().find(a => a.id === gateState.accountId);
+    customConfirm(FSMXCore.isAdminAccount(acct)
+      ? "Type the league PIN in the PIN box to choose a new personal PIN."
+      : `Ask ${adminName()} to reset it (Settings → Accounts). You'll pick a new one the next time you sign in.`, () => {}, { title: "Forgot PIN", okText: "Got it", okClass: "secondary" });
+    return;
+  }
+  if(action === "helper"){ gateState.view = "helper"; gateState.error = ""; renderGate(); return; }
+  if(action === "join"){ gateState.view = "join"; gateState.error = ""; renderGate(); return; }
+  if(action === "join-next"){
+    const name = (document.getElementById("gateJoinName")?.value || "").trim().replace(/\s+/g, " ");
+    if(name.length < 2){ gateState.error = "Type your name."; renderGate(); return; }
+    if(gateTeams().some(t => L.normName(t.name) === L.normName(name))){ gateState.error = `${name} is already on the list — go back and tap it to sign in.`; renderGate(); return; }
+    if(allAccounts().some(a => a.name.toLowerCase() === name.toLowerCase())){ gateState.error = "That name's taken — sign in from the list instead."; renderGate(); return; }
+    gateState.creating = { newTeam: true, name, kidTeamIds: [] };
+    gateState.view = "create"; gateState.pin = ""; gateState.error = "";
+    renderGate();
+    return;
+  }
+  if(action === "kid-new"){ gateState.kidsView = "newkid"; gateState.error = ""; renderGate(); return; }
+  if(action === "kids-pick"){ gateState.kidsView = "pick"; gateState.error = ""; renderGate(); return; }
+  if(action === "kid-new-save"){
+    const name = (document.getElementById("gateKidName")?.value || "").trim();
+    if(name.length < 2){ gateState.error = "Type their name."; renderGate(); return; }
+    const id = await joinLeague(name, myAccount()?.name);
+    if(!id){ gateState.error = "Couldn't add them — see the message above."; renderGate(); return; }
+    gateState.kidSel = [...new Set([...(gateState.kidSel || []), id])];
+    gateState.kidsView = "pick"; gateState.error = "";
+    renderGate();
+    return;
+  }
+  if(action === "helper-next"){
+    const name = (document.getElementById("gateHelperName")?.value || "").trim();
+    if(name.length < 2){ gateState.error = "Type your name."; renderGate(); return; }
+    if(allAccounts().some(a => a.name.toLowerCase() === name.toLowerCase())){ gateState.error = "That name's taken — sign in from the list instead."; renderGate(); return; }
+    gateState.creating = { teamId: null, name, kidTeamIds: [] };
+    gateState.view = "create"; gateState.pin = ""; gateState.error = "";
+    renderGate();
+    return;
+  }
+  if(action === "kids-no" || action === "kids-done"){
+    const acct = myAccount();
+    if(!acct) return;
+    acct.kidTeamIds = action === "kids-no" ? (acct.kidTeamIds || []) : [...(gateState.kidSel || [])];
+    acct.kidsAsked = true;
+    await saveAccount(acct);
+    gateState.kidsView = null; gateState.kidSel = null;
+    if(acct.kidTeamIds.length) showToast(`You run ${acct.kidTeamIds.map(id => teamById(id)?.name || "").join(" & ")} — their alerts come to you.`, "success");
+    runGates();
+    return;
+  }
+  if(action === "kids-yes"){ gateState.kidsView = "pick"; renderGate(); return; }
+  if(action === "kids-back"){ gateState.kidsView = "ask"; renderGate(); return; }
+  if(action === "recheck"){ runGates(); if(Notification.permission === "granted") syncPushSubscription(true); return; }
+  if(action === "enable-push"){
+    try {
+      const perm = await Notification.requestPermission();
+      if(perm !== "granted"){ runGates(); return; }
+      gateState.error = "";
+      const ok = await syncPushSubscription(true);
+      if(ok) sendTestPush(true);
+    } catch(err){
+      gateState.error = `Couldn't turn them on: ${err.message || err}`;
+      renderGate();
+      return;
+    }
+    runGates();
+    return;
+  }
+  void p;
+}
+
+function showGateInstalled(){
+  const p = detectPlatform();
+  document.getElementById("appGate").innerHTML = gateShell(`
+    <div class="gate-title">Installed! 🎉</div>
+    <div class="gate-sub">Now open <b>Fantasy SMX</b> from your ${p.mobile ? "Home Screen" : "apps"} to sign in and turn on alerts. You can close this ${p.mobile ? "browser tab" : "tab"}.</div>
+  `, { progress: "signin" });
+}
+
+// ─── Push subscription ──────────────────────────────────────────────────────
+function urlB64ToUint8Array(base64){
+  const pad = "=".repeat((4 - base64.length % 4) % 4);
+  const raw = atob((base64 + pad).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(raw, c => c.charCodeAt(0));
+}
+function deviceLabel(){
+  const p = detectPlatform();
+  const dev = p.ios ? (p.ipad ? "iPad" : "iPhone") : p.android ? "Android" : p.os === "mac" ? "Mac" : p.os === "windows" ? "Windows PC" : p.os === "chromeos" ? "Chromebook" : "Computer";
+  const br = { safari: "Safari", chrome: "Chrome", edge: "Edge", firefox: "Firefox", samsung: "Samsung Internet", opera: "Opera", brave: "Brave" }[p.browser] || "";
+  return br && !p.ios ? `${dev} · ${br}` : dev;
+}
+async function registerServiceWorker(){
+  if(!("serviceWorker" in navigator)) return null;
+  try {
+    swRegistration = await navigator.serviceWorker.register("sw.js", { scope: "./" });
+    navigator.serviceWorker.addEventListener("message", (e) => {
+      const msg = e.data || {};
+      if(msg.type === "navigate" && msg.url) handleDeepLink(msg.url);
+      if(msg.type === "push"){
+        // Bump the count right away, then sync with the log once it's written.
+        inbox.unread = Math.max(inbox.unread, Number(msg.data?.badge) || inbox.unread + 1);
+        renderBell();
+        fetchInbox(5000);
+      }
+    });
+    const s = getSession();
+    if(s) tellServiceWorkerAccount(s.accountId);
+    return swRegistration;
+  } catch(err){
+    console.warn("Service worker registration failed:", err);
+    return null;
+  }
+}
+function tellServiceWorkerAccount(accountId){
+  try {
+    navigator.serviceWorker?.ready.then(reg => reg.active && reg.active.postMessage({ type: "account", accountId }));
+  } catch(e){}
+}
+// Makes sure this device has a push subscription and the worker knows which
+// account it belongs to. Cheap to call: only talks to the worker when needed.
+async function syncPushSubscription(force){
+  if(!pushSupported() || Notification.permission !== "granted") return false;
+  const acct = myAccount();
+  if(!acct) return false;
+  try {
+    const reg = swRegistration || await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if(!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8Array(VAPID_PUBLIC_KEY) });
+    const json = sub.toJSON();
+    let last = null;
+    try { last = JSON.parse(localStorage.getItem(PUSH_SYNC_KEY) || "null"); } catch(e){}
+    const fresh = last && last.accountId === acct.id && last.endpoint === json.endpoint && Date.now() - last.at < 3 * 86400000;
+    if(fresh && !force) return true;
+    const res = await fetch(`${PUSH_API}/subscribe`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ accountId: acct.id, subscription: json, device: deviceLabel() })
+    });
+    if(!res.ok) throw new Error(`push service said ${res.status}`);
+    localStorage.setItem(PUSH_SYNC_KEY, JSON.stringify({ accountId: acct.id, endpoint: json.endpoint, at: Date.now() }));
+    return true;
+  } catch(err){
+    console.warn("Push subscription sync failed:", err);
+    return false;
+  }
+}
+async function unregisterPushForThisDevice(){
+  try {
+    const reg = swRegistration || await navigator.serviceWorker?.ready;
+    const sub = reg && await reg.pushManager.getSubscription();
+    if(sub) await fetch(`${PUSH_API}/unsubscribe`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: sub.endpoint }) });
+  } catch(e){}
+}
+async function sendTestPush(quiet){
+  const acct = myAccount();
+  if(!acct) return;
+  try {
+    const reg = swRegistration || await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    const res = await fetch(`${PUSH_API}/test`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ accountId: acct.id, endpoint: sub?.endpoint })
+    });
+    const out = await res.json().catch(() => ({}));
+    if(!quiet) showToast(out.ok ? "Test sent — watch for it! 🔔" : (out.error || "Test didn't go through."), out.ok ? "success" : "error");
+  } catch(err){
+    if(!quiet) showToast("Couldn't reach the notification service.", "error");
+  }
+}
+let kickTimer = null;
+function kickPushWorker(){
+  clearTimeout(kickTimer);
+  kickTimer = setTimeout(() => {
+    try { fetch(`${PUSH_API}/kick`, { method: "POST", keepalive: true, headers: { "Content-Type": "application/json" }, body: "{}" }).catch(() => {}); } catch(e){}
+  }, 2500);
+}
+function refreshAccountTz(){
+  const acct = myAccount();
+  const tz = deviceTz();
+  if(acct && tz && acct.tz !== tz){ acct.tz = tz; saveAccount(acct); }
+}
+
+// ─── Header: account chip + to-do bell ──────────────────────────────────────
+function renderAccountChip(){
+  const host = document.getElementById("acctChip");
+  if(!host) return;
+  const acct = myAccount();
+  if(!acct){ host.style.display = "none"; return; }
+  host.style.display = "inline-flex";
+  const kids = (acct.kidTeamIds || []).length;
+  host.innerHTML = `${acct.teamId != null ? avatar(acct.teamId, acct.name, "sm") : `<span class="av sm" style="background:var(--panel-3);color:var(--text)">${escHtml(acct.name.slice(0, 1).toUpperCase())}</span>`}<span class="nm">${escHtml(acct.name)}</span>${kids ? `<span class="muted small">+${kids}</span>` : ""}`;
+}
+function myTodos(){
+  const acct = myAccount();
+  if(!acct) return [];
+  return FSMXCore.todosForAccount(Object.assign({}, state, { accounts: accountsMap() }), acct.id);
+}
+// ─── Personal notification log + app badge ──────────────────────────────────
+// Every alert the worker sends is also saved to that person's log. The app-icon
+// badge (and the red number on the bell) = unread alerts; opening the bell
+// marks them read and clears the badge. To-dos show as a gold dot until done.
+let inbox = { items: [], unread: 0, loaded: false, accountId: null };
+async function inboxCall(path, extra){
+  const acct = myAccount();
+  if(!acct) return null;
+  const res = await fetch(`${PUSH_API}${path}`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(Object.assign({ accountId: acct.id }, extra || {}))
+  });
+  return res.ok ? res.json() : null;
+}
+let inboxFetchTimer = null;
+function fetchInbox(delay){
+  clearTimeout(inboxFetchTimer);
+  inboxFetchTimer = setTimeout(async () => {
+    try {
+      const acct = myAccount();
+      if(!acct) return;
+      const out = await inboxCall("/inbox");
+      if(!out) return;
+      inbox = { items: out.items || [], unread: out.unread || 0, loaded: true, accountId: acct.id };
+      renderBell();
+    } catch(e){ /* offline — keep what we have */ }
+  }, delay || 0);
+}
+async function closeDeliveredNotifications(){
+  try {
+    const reg = swRegistration || await navigator.serviceWorker?.ready;
+    const list = reg ? await reg.getNotifications() : [];
+    list.forEach(n => n.close());
+  } catch(e){}
+}
+function markInboxRead(){
+  closeDeliveredNotifications();
+  if(!inbox.unread){ setAppBadgeCount(0); return; }
+  inbox.items.forEach(i => { i.read = true; });
+  inbox.unread = 0;
+  renderBell();
+  inboxCall("/inbox/read").catch(() => {});
+}
+function clearInbox(){
+  inbox.items = []; inbox.unread = 0;
+  renderBell();
+  closeDeliveredNotifications();
+  inboxCall("/inbox/clear").catch(() => {});
+}
+function setAppBadgeCount(n){
+  try {
+    if(!("setAppBadge" in navigator)) return;
+    n > 0 ? navigator.setAppBadge(n) : navigator.clearAppBadge();
+  } catch(e){}
+}
+function timeAgo(ts){
+  const m = Math.round((Date.now() - ts) / 60000);
+  if(m < 1) return "just now";
+  if(m < 60) return `${m}m ago`;
+  const h = Math.round(m / 60);
+  if(h < 24) return `${h}h ago`;
+  const d = Math.round(h / 24);
+  return d < 7 ? `${d}d ago` : new Date(ts).toLocaleDateString();
+}
+
+function renderBell(){
+  const btn = document.getElementById("bellBtn");
+  if(!btn) return;
+  const acct = myAccount();
+  btn.style.display = acct ? "flex" : "none";
+  if(acct && inbox.accountId && inbox.accountId !== acct.id){ inbox = { items: [], unread: 0, loaded: false, accountId: null }; }
+  const todos = myTodos();
+  const unread = acct ? inbox.unread : 0;
+  const badge = document.getElementById("bellBadge");
+  badge.textContent = unread > 99 ? "99+" : unread;
+  badge.style.display = unread ? "flex" : "none";
+  document.getElementById("bellDot").style.display = !unread && todos.length ? "block" : "none";
+  btn.classList.toggle("has-todos", unread > 0 || todos.length > 0);
+  if(acct && inbox.loaded) setAppBadgeCount(unread);
+  if(document.getElementById("todoSheet")?.classList.contains("show")) renderTodoSheet();
+}
+function openSheet(id){ document.getElementById(id).classList.add("show"); }
+function closeSheet(id){ document.getElementById(id).classList.remove("show"); }
+
+function renderTodoSheet(){
+  const body = document.getElementById("todoSheetBody");
+  const todos = myTodos();
+  const st = Object.assign({}, state, { accounts: accountsMap() });
+  const ds = FSMXCore.draftStatus(st);
+  const acct = myAccount();
+  let html = `<div class="sheet-section-head" style="margin-top:0;"><span>To-dos</span><span>${todos.length || ""}</span></div>`;
+  if(!todos.length){
+    html += `<div class="todo-empty"><div class="todo-empty-icon">✅</div><div><b>You're all caught up.</b></div><div class="muted small">We'll buzz you when there's something to do.</div></div>`;
+  } else {
+    html += todos.map((t, i) => {
+      const d = FSMXCore.describeTodo(st, t);
+      return `<div class="todo-item todo-${t.kind}">
+        <div class="todo-text"><div class="todo-title">${escHtml(d.title)}</div><div class="todo-body">${escHtml(d.body)}</div></div>
+        <button class="btn green sm" data-todo="${i}">${escHtml(d.action)}</button>
+      </div>`;
+    }).join("");
+  }
+  // League pulse
+  const pulse = [];
+  if(ds.open && ds.next) pulse.push(`🏍️ Draft: <b>${escHtml(teamById(ds.next.teamId)?.name || "")}</b> is on the clock (${escHtml(FSMXCore.pickLabel(ds))}) · ${ds.made}/${ds.total} picks made`);
+  else if(ds.complete) pulse.push(`✅ Draft complete`);
+  const last = FSMXCore.latestScoredRound(st);
+  if(last) pulse.push(`🏁 Last scored: <b>${escHtml(FSMXCore.shortRoundName(st, last.round))}</b>`);
+  const table = FSMXCore.standingsTable(st);
+  if(table[0] && last) pulse.push(`🏆 Leader: <b>${escHtml(table[0].name)}</b> (${table[0].total})`);
+  if(pulse.length) html += `<div class="card" style="margin-top:6px;padding:12px 14px;font-size:13px;color:var(--soft);display:flex;flex-direction:column;gap:6px">${pulse.map(x => `<div>${x}</div>`).join("")}</div>`;
+  // Personal notification log
+  html += `<div class="sheet-section-head"><span>Recent notifications</span>${inbox.items.length ? `<button class="btn sm" id="clearInboxBtn">Clear all</button>` : ""}</div>`;
+  if(!inbox.items.length){
+    html += `<div class="muted small" style="padding:6px 2px 10px;">${inbox.loaded ? "Nothing yet — alerts you get will show up here." : "Loading…"}</div>`;
+  } else {
+    html += inbox.items.map((n, i) => `<div class="notif-item ${n.read ? "" : "unread"}" data-notif="${i}">
+      <span class="notif-dot"></span>
+      <div><div class="notif-title">${escHtml(n.title)}</div><div class="notif-body">${escHtml(n.body)}</div><div class="notif-time">${escHtml(timeAgo(n.at))}</div></div>
+    </div>`).join("");
+  }
+  if(acct && hasBrowserPass()) html += `<div class="muted small" style="margin-top:10px;">This browser tab doesn't get push alerts — your installed app does.</div>`;
+  body.innerHTML = html;
+  const clr = document.getElementById("clearInboxBtn");
+  if(clr) clr.onclick = () => clearInbox();
+  body.querySelectorAll("[data-notif]").forEach(el => {
+    el.onclick = () => {
+      const n = inbox.items[Number(el.dataset.notif)];
+      closeSheet("todoSheet");
+      if(n && n.url) handleDeepLink(new URL(n.url, location.href).href);
+    };
+  });
+  body.querySelectorAll("[data-todo]").forEach(btn => {
+    btn.onclick = () => {
+      const t = todos[Number(btn.dataset.todo)];
+      closeSheet("todoSheet");
+      if(t.kind === "draft-turn") goTab("draft");
+      else if(t.kind === "rider-out"){ ui.team = t.teamId; goTab("teams"); setTimeout(() => openStandbySheet(t.teamId, t.riderId), 150); }
+    };
+  });
+}
+
+function renderAccountSheet(){
+  const body = document.getElementById("acctSheetBody");
+  const acct = myAccount();
+  if(!acct){ body.innerHTML = ""; return; }
+  const teams = state.teams || [];
+  const kidOptions = teams.filter(t => t.id !== acct.teamId && !(acct.kidTeamIds || []).includes(t.id) && !FSMXCore.ownerOfTeam({ accounts: accountsMap() }, t.id));
+  const coParents = (id) => FSMXCore.managersOfTeam({ accounts: accountsMap() }, id).filter(m => m.id !== acct.id).map(m => m.name);
+  const perm = pushSupported() ? Notification.permission : "unsupported";
+  const prefs = acct.prefs || {};
+  body.innerHTML = `
+    <div class="acct-hero">
+      ${acct.teamId != null ? avatar(acct.teamId, acct.name, "lg") : `<span class="av lg" style="background:var(--panel-3);color:var(--text)">${escHtml(acct.name.slice(0, 1).toUpperCase())}</span>`}
+      <div><div class="acct-hero-name">${escHtml(acct.name)}</div><div class="muted small">Signed in on this ${escHtml(deviceLabel())}</div></div>
+    </div>
+
+    <div class="acct-section">
+      <div class="acct-label">My team</div>
+      <div class="acct-row"><span>${acct.teamId != null ? escHtml(teamById(acct.teamId)?.name || "—") : "<span class='muted'>No team (helper)</span>"}</span></div>
+    </div>
+
+    <div class="acct-section">
+      <div class="acct-label">Kids' teams I run</div>
+      ${(acct.kidTeamIds || []).map(id => `<div class="acct-row"><span>👦 ${escHtml(teamById(id)?.name || "Team " + id)}${coParents(id).length ? ` <span class="muted small">with ${escHtml(coParents(id).join(" & "))}</span>` : ""}</span><button class="btn sm" data-acct="remove-kid" data-id="${id}">Remove</button></div>`).join("") || `<div class="muted small">None yet. Kids don't need a phone — add their team and you'll handle their picks, standbys and alerts. Both parents can add the same kid.</div>`}
+      ${kidOptions.length ? `<div class="acct-row" style="gap:8px;"><select id="addKidSelect" class="input" style="flex:1;">${kidOptions.map(t => `<option value="${t.id}">${escHtml(t.name)}${coParents(t.id).length ? ` (also run by ${escHtml(coParents(t.id).join(" & "))})` : ""}</option>`).join("")}</select><button class="btn green sm" data-acct="add-kid">+ Add</button></div>` : ""}
+      ${L.phase(state, Date.now()).joinOpen ? `<button class="btn sm" style="margin-top:6px" data-acct="new-kid">➕ Add a kid who isn't in the league</button>` : ""}
+    </div>
+
+    <div class="acct-section">
+      <div class="acct-label">Notifications</div>
+      <div class="acct-row"><span>${perm === "granted" ? "🔔 On for this device" : perm === "denied" ? "🔕 Blocked on this device" : perm === "unsupported" ? "Not supported here" : "Off"}</span>${perm === "granted" ? `<button class="btn sm" data-acct="test">Send test</button>` : ""}</div>
+      <label class="acct-row acct-toggle"><span>Results recaps after each round</span><input type="checkbox" id="prefResults" ${prefs.results !== false ? "checked" : ""}></label>
+      <div class="muted small">Your pick, injured riders and new-season alerts are always on.</div>
+    </div>
+
+    <div class="acct-section">
+      <div class="acct-label">Account</div>
+      <div class="acct-row"><span>PIN</span><button class="btn sm" data-acct="change-pin">Change PIN</button></div>
+      ${FSMXCore.isAdminAccount(acct) ? `<div class="acct-row"><span>⭐ League admin</span><button class="btn sm" data-acct="admin">Open Admin</button></div>` : `<div class="acct-row"><span class="muted small">League admin: ${escHtml(adminName())}</span></div>`}
+      <button class="btn red" style="width:100%;margin-top:10px;" data-acct="signout">Sign out of this device</button>
+    </div>
+  `;
+  body.querySelectorAll("[data-acct]").forEach(el => { el.onclick = () => onAccountAction(el.dataset.acct, el); });
+  const pr = document.getElementById("prefResults");
+  if(pr) pr.onchange = () => { acct.prefs = Object.assign({}, acct.prefs || {}, { results: pr.checked }); saveAccount(acct); };
+}
+
+function onAccountAction(action, el){
+  const acct = myAccount();
+  if(!acct) return;
+  if(action === "add-kid"){
+    const id = Number(document.getElementById("addKidSelect")?.value);
+    if(!id) return;
+    acct.kidTeamIds = [...new Set([...(acct.kidTeamIds || []), id])];
+    saveAccount(acct).then(() => { renderAccountSheet(); showToast(`You now run ${teamById(id)?.name || "that team"}.`, "success"); });
+    return;
+  }
+  if(action === "remove-kid"){
+    const id = Number(el.dataset.id);
+    customConfirm(`Stop running ${teamById(id)?.name || "this team"}? You won't get their alerts or be able to edit their team.`, () => {
+      acct.kidTeamIds = (acct.kidTeamIds || []).filter(x => x !== id);
+      saveAccount(acct).then(renderAccountSheet);
+    }, { title: "Remove kid's team", okText: "Remove" });
+    return;
+  }
+  if(action === "test"){ syncPushSubscription(true).then(() => sendTestPush(false)); return; }
+  if(action === "admin"){ closeSheet("acctSheet"); goTab("admin"); return; }
+  if(action === "new-kid"){
+    promptText("Add a kid", "They'll get their own team in the league, run by you.", "Kid's name", async (v) => {
+      const id = await joinLeague(v, acct.name);
+      if(!id) return false;
+      acct.kidTeamIds = [...new Set([...(acct.kidTeamIds || []), id])];
+      await saveAccount(acct);
+      renderAccountSheet();
+      showToast(`${v} is in — you run their team.`, "success");
+    });
+    return;
+  }
+  if(action === "change-pin"){
+    closeSheet("acctSheet");
+    gateState = Object.assign(gateState, { step: "signin", view: "create", creating: { existingId: acct.id, name: acct.name }, pin: "", pin1: "", error: "" });
+    document.getElementById("appGate").classList.add("show");
+    renderGate();
+    return;
+  }
+  if(action === "signout"){
+    customConfirm("Sign out of this device? You'll need your PIN to sign back in, and this device stops getting your alerts.", async () => {
+      await unregisterPushForThisDevice();
+      clearSession();
+      closeSheet("acctSheet");
+      renderAccountChip(); renderBell();
+      runGates();
+    }, { title: "Sign out", okText: "Sign out" });
+  }
+}
+
+// ─── Deep links (?go=draft from a notification) ─────────────────────────────
+function handleDeepLink(href){
+  if(!appReady){ pendingDeepLink = href; return; }
+  let url;
+  try { url = new URL(href, location.href); } catch(e){ return; }
+  const go = url.searchParams.get("go");
+  const map = { standings: "home", home: "home", draft: "draft", swap: "teams", teams: "teams", results: "results", league: "league", settings: "admin", admin: "admin" };
+  if(url.searchParams.get("team")) ui.team = Number(url.searchParams.get("team"));
+  if(url.searchParams.get("round")) ui.round = Number(url.searchParams.get("round"));
+  if(map[go]) goTab(map[go]);
+  try { history.replaceState(null, "", location.pathname); } catch(e){}
+}
+
+// ─── Boot ───────────────────────────────────────────────────────────────────
+function startAppShell(){
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    if(gateState.step === "install") renderGate();
+  });
+  window.addEventListener("appinstalled", () => { deferredInstallPrompt = null; if(gateState.step === "install") showGateInstalled(); });
+  document.addEventListener("visibilitychange", () => {
+    if(document.hidden) return;
+    runGates();                       // permission may have changed in Settings
+    if(appReady){ syncPushSubscription(false); fetchInbox(); }
+    renderBell();
+  });
+  document.getElementById("bellBtn").onclick = () => {
+    renderTodoSheet();
+    openSheet("todoSheet");
+    fetchInbox();
+    // Seeing the list = read: clears the app badge and the bell's number.
+    setTimeout(markInboxRead, 600);
+  };
+  document.getElementById("acctChip").onclick = () => { renderAccountSheet(); openSheet("acctSheet"); };
+  document.querySelectorAll("[data-close-sheet]").forEach(el => { el.onclick = () => closeSheet(el.dataset.closeSheet); });
+  document.querySelectorAll(".tab").forEach(b => { b.onclick = () => goTab(b.dataset.tab); });
+  document.getElementById("adminBtn").onclick = () => goTab(tab === "admin" ? "home" : "admin");
+  document.getElementById("dialogOk").onclick = () => dialogOk && dialogOk();
+  document.getElementById("dialogCancel").onclick = closeDialog;
+  document.querySelectorAll(".sheet").forEach(sh => { sh.addEventListener("click", (e) => { if(e.target === sh) sh.classList.remove("show"); }); });
+
+  if(new URL(location.href).searchParams.get("go")) pendingDeepLink = location.href;
+  registerServiceWorker();
+  // If the league is slow to load, fall back to the cached copy for sign-in.
+  setTimeout(() => { if(!remoteLoaded){ remoteLoaded = true; if(gateVisible()) runGates(); } }, 8000);
+  runGates();
+}
+
+
+// ═══ Boot ═══════════════════════════════════════════════════════════════════
+renderAll(true);
+startSync();
+startAppShell();
+// Countdowns tick every second; the page refreshes itself when the phase flips
+// (draft opens, race starts) even if nothing else changed.
+let lastPhaseKey = "";
+setInterval(() => {
+  tickCountdowns();
+  const ph = phaseNow();
+  const key = `${ph.phase}|${(L.nextRound(state) || {}).round}|${!!liveNow()}|${ph.pickDueAt}`;
+  if (key !== lastPhaseKey) { lastPhaseKey = key; scheduleRender(); }
+}, 1000);
+setInterval(() => { if (!document.hidden && !isEditing()) scheduleRender(); }, 60000);

@@ -1,30 +1,26 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   Fantasy SMX — push notification worker (Cloudflare Workers)
+   Fantasy SMX — league bot + push notifications (Cloudflare Workers)
    ---------------------------------------------------------------------------
-   • Stores each device's Web Push subscription in KV, keyed by account.
-   • Every 5 minutes (and right after anyone saves in the app) it reads the
-     league from Firestore, works out who needs to do what (shared logic in
-     notify-core.js), and sends each alert once — with gentle reminders.
-   • Nudges everyone when a race has finished but the league hasn't scored it
-     yet, so the app opens and Auto-Results takes care of the rest.
+   • Every minute (and right after anyone saves in the app) it reads the league
+     from Firestore, runs the league engine (engine.js: seasons, draft, auto-
+     picks, live race positions, scoring), saves what changed, then works out
+     who needs to hear about what (notify-core.js) and sends each alert once.
+   • Stores each device's Web Push subscription in KV, keyed by account, and a
+     personal notification log per account (the bell + app badge).
    Web Push (RFC 8291 aes128gcm + RFC 8292 VAPID) is implemented directly on
    WebCrypto — no dependencies.
    Deploy: see worker/README.md
    ═══════════════════════════════════════════════════════════════════════════ */
+import "../league-core.js";
 import "../notify-core.js";
+import "./engine.js";
 
 const Core = globalThis.FSMXCore;
 
 const FIRESTORE_DOC = "https://firestore.googleapis.com/v1/projects/fantasy-supermotocross/databases/(default)/documents/league/state";
-const RESULTS_SITES = {
-  sx: "https://results.supercrosslive.com/results",
-  mx: "https://results.promotocross.com/results"
-};
-const SUPPORT_EVENT_RE = /combine|wmx|women|amateur|vet|futures|mini|support|practice/i;
 const LOG_KEY = "log";
 const INBOX_MAX = 60;                 // personal notification log: newest 60
 const INBOX_DAYS = 60;
-const EVENTS_KEY = "events-cache";
 
 const enc = new TextEncoder();
 
@@ -66,7 +62,7 @@ export default {
         await env.SUBS.put(`sub:${accountId}:${h}`, JSON.stringify(record));
         await env.SUBS.put(`dev:${h}`, accountId);
         // Bring the new device up to date (open to-dos) straight away.
-        ctx.waitUntil(runCheck(env, { source: "subscribe", onlyAccount: accountId }));
+        ctx.waitUntil(runCheck(env, { source: "subscribe", onlyAccount: accountId, skipEngine: true }));
         return json(req, { ok: true });
       }
 
@@ -129,6 +125,29 @@ export default {
         return json(req, { ok: true, unread: 0 });
       }
 
+      // Admin: run the league engine right now (skips the retry timers).
+      if (path === "/run") {
+        const out = await runCheck(env, { source: "manual", force: true, lockWaitMs: 200 });
+        return json(req, out);
+      }
+      // Admin: list / fetch the automatic backups.
+      if (path === "/backups") {
+        const page = await env.SUBS.list({ prefix: "backup:" });
+        const list = [];
+        for (const k of page.keys) {
+          const v = await env.SUBS.get(k.name, "json");
+          if (v) list.push({ key: k.name, at: v.at, label: v.label, picks: (v.state.draftPicks || []).length, rounds: Object.keys(v.state.roundResults || {}).length });
+        }
+        return json(req, { ok: true, backups: list.sort((a, b) => b.at - a.at) });
+      }
+      if (path === "/backup") {
+        const v = body.key && String(body.key).startsWith("backup:") ? await env.SUBS.get(body.key, "json") : null;
+        return v ? json(req, { ok: true, backup: v }) : json(req, { error: "not found" }, 404);
+      }
+      if (path === "/engine-status") {
+        return json(req, { ok: true, status: await env.SUBS.get("engine-status", "json") });
+      }
+
       if (path === "/status") {
         const { accountId } = body;
         const subs = accountId ? await listSubs(env, accountId) : [];
@@ -141,19 +160,42 @@ export default {
     }
   },
 
+  // Cron fires every minute. A full run (engine + alerts) happens every 5
+  // minutes, and every minute while it matters: race nights (live points) and
+  // when a pick clock or the draft opening is due. Quiet minutes cost one
+  // Firestore read and no KV writes (KV writes are capped on the free plan).
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(runCheck(env, { source: "cron" }));
+    ctx.waitUntil((async () => {
+      const now = Date.now();
+      if (Math.floor(now / 60000) % 5 !== 0) {
+        const loaded = await loadLeague().catch(() => null);
+        if (!loaded || !isHot(loaded.state, now)) return;
+      }
+      await runCheck(env, { source: "cron", lockWaitMs: 300 });
+    })());
   }
 };
 
 // ─── The check ──────────────────────────────────────────────────────────────
 // Only one check at a time (cron, a save "kick" and a new device can all fire
 // together). Losers leave a "rerun" note so the winner goes round once more.
+function isHot(state, now) {
+  const L = globalThis.LeagueCore;
+  if (!state || !state.season) return false;
+  const scored = new Set(L.scoredRounds(state).map(r => Number(r.round)));
+  const raceNight = L.schedule(state).some(r => !scored.has(Number(r.round)) && now >= Number(r.startsAt) - 15 * 60000 && now <= Number(r.startsAt) + 5 * 3600000);
+  if (raceNight) return true;
+  const ph = L.phase(state, now);
+  const soon = t => t && Math.abs(t - now) < 3 * 60000;
+  return (ph.phase === "signup" && soon(ph.draftOpensAt)) || (ph.phase === "draft" && soon(ph.pickDueAt));
+}
+
+// The lock is a short-lived KV key (it simply expires — no delete, to save writes).
 async function runCheck(env, opts = {}) {
   const token = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const held = await env.SUBS.get("lock");
-  if (held && Date.now() - Number(held.split("-")[0]) < 50000) {
-    await env.SUBS.put("rerun", "1", { expirationTtl: 300 });
+  if (held && Date.now() - Number(held.split("-")[0]) < 55000) {
+    if (opts.source !== "cron") await env.SUBS.put("rerun", "1", { expirationTtl: 300 });
     return { ok: true, skipped: "busy" };
   }
   await env.SUBS.put("lock", token, { expirationTtl: 60 });
@@ -169,23 +211,47 @@ async function runCheck(env, opts = {}) {
       out = await runCheckLocked(env, Object.assign({}, opts, { onlyAccount: null }));
     }
     return out;
-  } finally {
-    if ((await env.SUBS.get("lock")) === token) await env.SUBS.delete("lock");
+  } catch (err) {
+    return { ok: false, error: String(err && err.message || err) };
   }
 }
 
 async function runCheckLocked(env, opts = {}) {
   const now = Date.now();
-  const state = await loadLeague();
-  if (!state) return { ok: false, error: "league unavailable" };
+  let loaded = await loadLeague();
+  if (!loaded) return { ok: false, error: "league unavailable" };
+  let state = loaded.state;
+  let engine = { actions: 0 };
+
+  // ── League engine: do whatever is due, save only what changed ──
+  if (!opts.skipEngine) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const before = JSON.parse(JSON.stringify(state));
+      let feed = [];
+      try { feed = await runEngine(env, state, now, opts); }
+      catch (err) { engine.error = String(err && err.message || err); break; }
+      if (feed.length) state.feed = [...feed, ...(state.feed || [])].slice(0, FEED_MAX);
+      const keys = changedKeys(before, state);
+      const saved = await saveLeague(env, state, keys, loaded.updateTime);
+      engine = { actions: feed.length, keys, saved: saved.ok, error: saved.error, feed: feed.map(f => `${f.icon} ${f.text}`) };
+      if (saved.ok) break;
+      // Someone saved in the app at the same moment — reload and redo.
+      loaded = await loadLeague();
+      if (!loaded) break;
+      state = loaded.state;
+    }
+    const prevStatus = await env.SUBS.get("engine-status", "json");
+    if (engine.actions || engine.error || (engine.keys && engine.keys.length) || !prevStatus || now - prevStatus.at > 30 * 60000) {
+      await env.SUBS.put("engine-status", JSON.stringify({ at: now, source: opts.source || "", engine }), { expirationTtl: 7 * 86400 });
+    }
+  }
 
   const subs = await listSubs(env);
-  if (!subs.length) return { ok: true, sent: 0, note: "no devices" };
+  if (!subs.length) return { ok: true, sent: 0, note: "no devices", engine };
   const byAccount = {};
   subs.forEach(s => { (byAccount[s.accountId] = byAccount[s.accountId] || []).push(s); });
 
   const alerts = Core.computeAlerts(state, now);
-  alerts.push(...await resultsWaitingAlerts(env, state, now));
 
   // Race-weekend reminders follow each person's own timezone
   // (saved by their phone), falling back to the commissioner's, then Pacific.
@@ -248,7 +314,7 @@ async function runCheckLocked(env, opts = {}) {
   }
   if (changed) await env.SUBS.put(LOG_KEY, JSON.stringify(log));
   for (const acctId of Object.keys(inboxAdds)) await addToInbox(env, acctId, inboxAdds[acctId]);
-  return { ok: true, sent, alerts: alerts.length };
+  return { ok: true, sent, alerts: alerts.length, engine };
 }
 
 function shouldSend(a, entry, now, local) {
@@ -281,54 +347,6 @@ function localClock(now, tz) {
   }
 }
 
-// A race finished but the league hasn't scored it → poke everyone once the
-// next morning. Opening the app is all Auto-Results needs.
-async function resultsWaitingAlerts(env, state, now) {
-  const ar = state.autoResults || {};
-  if (ar.enabled === false || !(state.draftPicks || []).length) return [];
-  if (Core.draftStatus(state).open) return [];
-  let events = await env.SUBS.get(EVENTS_KEY, "json");
-  if (!events || now - events.at > 30 * 60000) {
-    const list = [];
-    for (const series of ["sx", "mx"]) {
-      try {
-        const r = await fetch(`${RESULTS_SITES[series]}/events/`, { headers: { "User-Agent": "Mozilla/5.0 (FantasySMX notifier)" } });
-        if (!r.ok) continue;
-        const html = await r.text();
-        const re = /view_event&(?:amp;)?id=(\d+)"[^>]*>([^<]+)<\/a>\s*<\/td>\s*<td[^>]*>\s*([A-Z][a-z]{2}\s+\d{1,2},\s+\d{4})/g;
-        let m;
-        while ((m = re.exec(html))) list.push({ id: m[1], name: m[2].trim(), date: m[3], series });
-      } catch (e) { /* try again next tick */ }
-    }
-    events = { at: now, list };
-    await env.SUBS.put(EVENTS_KEY, JSON.stringify(events), { expirationTtl: 86400 });
-  }
-  const ingested = ar.ingested || {};
-  const out = [];
-  events.list.forEach(ev => {
-    const d = new Date(`${ev.date} 12:00:00 GMT`);
-    if (isNaN(d)) return;
-    if (d.getUTCDay() !== 6 || SUPPORT_EVENT_RE.test(ev.name)) return;      // championship Saturdays only
-    const age = now - d.getTime();
-    if (age < 20 * Core.HOUR || age > 4 * Core.DAY) return;               // from the next morning, for a few days
-    if (ingested[ev.id] && (ingested[ev.id].done || ingested[ev.id].skipped)) return;
-    const series = ar.seasonKey ? ar.seasonKey.split("-")[1] : null;
-    if (series && series !== ev.series) return;
-    Core.accountsList(state).forEach(acct => {
-      out.push({
-        accountId: acct.id,
-        key: `wait:${ev.id}`,
-        kind: "results-waiting",
-        title: `🏁 ${ev.name} results are in`,
-        body: "Tap to score the round — the app grabs the official results and updates the standings automatically.",
-        url: "./?go=standings",
-        tag: "results"
-      });
-    });
-  });
-  return out;
-}
-
 // ─── Personal notification log ──────────────────────────────────────────────
 async function readInbox(env, accountId) {
   const box = (await env.SUBS.get(`inbox:${accountId}`, "json")) || { items: [] };
@@ -351,10 +369,12 @@ async function addToInbox(env, accountId, messages) {
 
 // ─── Firestore (public read via REST) ───────────────────────────────────────
 async function loadLeague() {
-  const r = await fetch(FIRESTORE_DOC);
+  const r = await fetch(FIRESTORE_DOC, { cf: { cacheTtl: 0 } });
   if (!r.ok) return null;
   const doc = await r.json();
-  return fromFirestore({ mapValue: { fields: doc.fields || {} } });
+  const state = fromFirestore({ mapValue: { fields: doc.fields || {} } });
+  ["__lastSavedBy", "__lastSavedAt", "__lastSavedReason"].forEach(k => delete state[k]);
+  return { state, updateTime: doc.updateTime };
 }
 function fromFirestore(v) {
   if (!v || typeof v !== "object") return null;
@@ -502,4 +522,4 @@ async function sendWebPush(env, subscription, payload, opts = {}) {
 }
 
 // Exposed for the local test harness only (Workers allow only handler exports).
-globalThis.__FSMX_WORKER_TEST__ = { encryptPayload, sendWebPush, vapidJWT, runCheck, shouldSend, localClock, fromFirestore, resultsWaitingAlerts };
+globalThis.__FSMX_WORKER_TEST__ = { encryptPayload, sendWebPush, vapidJWT, runCheck, shouldSend, localClock, fromFirestore, toFirestore, runEngine, changedKeys };
