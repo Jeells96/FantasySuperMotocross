@@ -218,6 +218,37 @@
     rows.slice(0, 22).forEach((r, i) => { out[r.id] = i + 1; });
     return out;
   }
+  // Is this Supercross round a Triple Crown? (announced list, or the results say so)
+  function isTripleCrown(state, round) {
+    const s = state.season || {};
+    if (s.series !== "sx") return false;
+    const rr = (state.roundResults || {})[round];
+    return (s.tripleCrowns || []).map(Number).includes(Number(round)) || !!(rr && rr.tripleCrown);
+  }
+  // "Triple Crown Races Round 3 / Angel Stadium – Anaheim, California / January 23 Round 8 / …"
+  // → [3, 8, 12]. A round only counts if its date matches our schedule.
+  function parseTripleCrowns(text, season) {
+    const t = String(text || "");
+    if (!season || !season.rounds) return [];
+    const MON = ["january","february","march","april","may","june","july","august","september","october","november","december"];
+    const out = [];
+    const re = /Round\s+(\d{1,2})\s*\/[^\/]{3,80}\/\s*([A-Za-z]+)\.?\s+(\d{1,2})/g;
+    // Every "Triple Crown Races/Rounds" heading; the list follows one of them.
+    for (const h of t.matchAll(/Triple Crown (?:Races|Rounds)/gi)) {
+    const chunk = t.slice(h.index, h.index + 400);
+    re.lastIndex = 0;
+    let m;
+    while ((m = re.exec(chunk))) {
+      const n = Number(m[1]), mo = MON.findIndex(x => x.startsWith(m[2].toLowerCase().slice(0, 3))) + 1, d = Number(m[3]);
+      const r = season.rounds.find(x => Number(x.round) === n);
+      if (!r || !mo || !r.date) continue;
+      const [, rm, rd] = r.date.split("-").map(Number);
+      if (rm === mo && rd === d && !out.includes(n)) out.push(n);
+    }
+    if (out.length) break;
+    }
+    return out.sort((a, b) => a - b);
+  }
   function scoreRound(state, rr) {
     const s = settings(state);
     const HS = Number(s.holeshotBonus) || 0, WC = Number(s.wildcardBonus) || 0;
@@ -669,7 +700,7 @@
     if (!state.meta) state.meta = {};
     state.season = {
       key: plan.key, series: plan.series, year: plan.year,
-      rounds: plan.rounds.map(r => ({ round: r.round, name: r.name, venue: r.venue || "", city: r.city || "", date: r.date, startsAt: r.startsAt, tz: r.tz || "" }))
+      rounds: plan.rounds.map(r => ({ round: r.round, name: r.name, venue: r.venue || "", city: r.city || "", state: r.state || "", date: r.date, startsAt: r.startsAt, tz: r.tz || "" }))
     };
     if (!state.autoResults) state.autoResults = {};
     state.autoResults.seasonKey = plan.key;
@@ -1146,7 +1177,7 @@
     settings, clone, rider, team, riderName, teamName, zoned, zonedToUtc,
     normName, resolveRider, titleCaseName, addRider, keepOut, putBack, isKeptOut, riderInUse, parseEntryList,
     pointsForFinish, reversePointsForFinish, wildcardPositions, standbyChain, teamSlots, reversePick,
-    effectiveSlots, scoreRound, recalcAll, holeshotIds, tripleCrownOverall, parseLineupResults, wildcardPaid, scoredRounds, standings,
+    effectiveSlots, scoreRound, recalcAll, holeshotIds, isTripleCrown, parseTripleCrowns, tripleCrownOverall, parseLineupResults, wildcardPaid, scoredRounds, standings,
     pickNumbers, slotFor, standbyPool, addStandby, removeStandby, standbyUsed,
     announceFirstWildcard, draftSequence, draftStatus, pickLabel, draftDoneAt, validatePick, shareFactor, riderAvailability, rankedRiders, autoPickRider,
     daytimeDeadline, schedule, roundInfo, roundName, totalRounds, firstRaceAt, lastRaceAt, seasonOver,

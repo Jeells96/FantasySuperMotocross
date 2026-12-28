@@ -423,6 +423,21 @@ function retireCheck(state, now, note) {
 // ─── Rider careers (Racer X: season standings + race-by-race) ───────────────
 // Asked for by the app when someone opens a rider. Cached a week in KV.
 const ENT = { nbsp: " ", amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“", ndash: "–", mdash: "—", hellip: "…", eacute: "é", oslash: "ø", Oslash: "Ø", uuml: "ü", ouml: "ö", auml: "ä", aring: "å" };
+// Which Supercross rounds are Triple Crowns? The league announces them in a news
+// story (usually with tickets going on sale). Checked once a day until found.
+async function tripleCrownCheck(state, now) {
+  const s = state.season;
+  if (!s || s.series !== "sx" || (s.tripleCrowns || []).length || now > L.lastRaceAt(state)) return;
+  if (!state.meta) state.meta = {};
+  if (state.meta.tcCheckedAt && now - state.meta.tcCheckedAt < 24 * L.HOUR) return;
+  state.meta.tcCheckedAt = now;
+  const posts = JSON.parse(await getText(`https://www.supercrosslive.com/wp-json/wp/v2/posts?search=${encodeURIComponent(`triple crown ${s.year}`)}&per_page=6&_fields=link`)) || [];
+  for (const p of posts) {
+    if (!/^https:\/\/www\.supercrosslive\.com\//.test(p.link || "")) continue;
+    const rounds = L.parseTripleCrowns(stripTags(await getText(p.link).catch(() => "")), s);
+    if (rounds.length) { s.tripleCrowns = rounds; return; }
+  }
+}
 function stripTags(t) {
   return String(t || "").replace(/<[^>]+>/g, " ")
     .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
@@ -558,6 +573,7 @@ async function runEngine(env, state, now, opts = {}) {
   await scanRiders(state, now);
   await newsWatch(env, state, now).catch(() => {});
   await entryListCheck(env, state, now, note);
+  await tripleCrownCheck(state, now).catch(() => {});
   retireCheck(state, now, note);
 
   // 2) Draft ──────────────────────────────────────────────────────────────
@@ -670,9 +686,9 @@ function refreshSchedule(state, plan) {
   let changed = false;
   plan.rounds.forEach(p => {
     const c = cur.find(x => Number(x.round) === p.round);
-    if (!c) { cur.push({ round: p.round, name: p.name, venue: p.venue, city: p.city, date: p.date, startsAt: p.startsAt, tz: p.tz }); changed = true; return; }
+    if (!c) { cur.push({ round: p.round, name: p.name, venue: p.venue, city: p.city, state: p.state || "", date: p.date, startsAt: p.startsAt, tz: p.tz }); changed = true; return; }
     if (scored.has(p.round)) return;
-    ["name", "venue", "city", "date", "startsAt", "tz"].forEach(k => { if (p[k] && c[k] !== p[k]) { c[k] = p[k]; changed = true; } });
+    ["name", "venue", "city", "state", "date", "startsAt", "tz"].forEach(k => { if (p[k] && c[k] !== p[k]) { c[k] = p[k]; changed = true; } });
   });
   if (changed) {
     state.season.rounds = cur.sort((a, b) => a.round - b.round);

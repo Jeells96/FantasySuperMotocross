@@ -474,7 +474,7 @@ function heroHtml(ph) {
       <div class="hero-title">${esc(first ? first.name : title)}</div>
       <div class="hero-sub">${esc(title)} · round 1 of ${L.totalRounds(state)} · ${esc(fmtWhen(gate))}</div>
       ${gate > now ? cdBoxes(gate) : ""}
-      <div class="hero-row"><span class="chip">${inTeams().length} in</span><span class="chip">3-round draft</span>${champ ? `<span class="chip gold">🏆 Last: ${esc(champ)}</span>` : ""}</div></div>`;
+      <div class="hero-row">${first ? formatChip(first.round) : ""}<span class="chip">${inTeams().length} in</span><span class="chip">3-round draft</span>${champ ? `<span class="chip gold">🏆 Last: ${esc(champ)}</span>` : ""}</div>${first ? weatherLine(first) : ""}</div>`;
   }
   if (ph.phase === "draft") {
     const ds = ph.draft, next = ds.next;
@@ -510,7 +510,7 @@ function heroHtml(ph) {
         <div class="hero-title">${esc(next.name)}</div>
         <div class="hero-sub">${esc([next.venue, next.city].filter((x, i, a) => x && a.indexOf(x) === i).join(" · "))}${next.venue || next.city ? " · " : ""}${esc(fmtWhen(next.startsAt))}</div>
         ${started ? "" : cdBoxes(Number(next.startsAt))}
-        <div class="hero-row">${wc ? `<span class="chip gold">Wildcard: P${wc} pays +${L.settings(state).wildcardBonus}</span>` : `<span class="chip">Wildcard ${esc(wildcardPending(next.round))}</span>`}<span class="chip">Holeshot +${L.settings(state).holeshotBonus}</span></div></div>`;
+        <div class="hero-row">${formatChip(next.round)}${wc ? `<span class="chip gold">Wildcard: P${wc} pays +${L.settings(state).wildcardBonus}</span>` : `<span class="chip">Wildcard ${esc(wildcardPending(next.round))}</span>`}<span class="chip">Holeshot +${L.settings(state).holeshotBonus}${L.isTripleCrown(state, next.round) ? " each race" : ""}</span></div>${weatherLine(next)}</div>`;
     }
   }
   // done (or every round scored)
@@ -518,6 +518,74 @@ function heroHtml(ph) {
   return `<div class="hero gold"><div class="eyebrow">🏆 Season complete</div>
     <div class="hero-title">${top ? `${esc(top.name)} wins ${esc(title)}` : esc(title)}</div>
     ${top ? `<div class="hero-sub">${top.total} points</div>` : ""}</div>`;
+}
+// Race format: Supercross is one main event or a Triple Crown (3 races); outdoors is 2 motos.
+function formatChip(round) {
+  const s = (state.season || {}).series;
+  if (s === "sx") return L.isTripleCrown(state, round) ? `<span class="chip accent">👑 Triple Crown · 3 races</span>` : `<span class="chip">1 main event · not a Triple Crown</span>`;
+  return `<span class="chip">2 motos</span>`;
+}
+
+// ─── Race-day weather (at gate drop, from the venue's forecast) ─────────────
+// Open-Meteo (16 days) with the National Weather Service as backup (~6 days).
+// Asked from each phone and cached, so nothing runs on our server.
+const ROOF_FIXED = /alamodome|ford field|dome at america|allegiant|u\.?s\.? bank stadium|superdome|jma wireless dome|carrier dome/i;
+const ROOF_RETRACT = /at&t stadium|state farm stadium|lucas oil|nrg stadium|mercedes-benz stadium|rogers centre|daikin park|minute maid/i;
+const US_STATES = { AL: "Alabama", AZ: "Arizona", AR: "Arkansas", CA: "California", CO: "Colorado", CT: "Connecticut", DE: "Delaware", FL: "Florida", GA: "Georgia", ID: "Idaho", IL: "Illinois", IN: "Indiana", IA: "Iowa", KS: "Kansas", KY: "Kentucky", LA: "Louisiana", ME: "Maine", MD: "Maryland", MA: "Massachusetts", MI: "Michigan", MN: "Minnesota", MS: "Mississippi", MO: "Missouri", MT: "Montana", NE: "Nebraska", NV: "Nevada", NH: "New Hampshire", NJ: "New Jersey", NM: "New Mexico", NY: "New York", NC: "North Carolina", ND: "North Dakota", OH: "Ohio", OK: "Oklahoma", OR: "Oregon", PA: "Pennsylvania", RI: "Rhode Island", SC: "South Carolina", SD: "South Dakota", TN: "Tennessee", TX: "Texas", UT: "Utah", VT: "Vermont", VA: "Virginia", WA: "Washington", WV: "West Virginia", WI: "Wisconsin", WY: "Wyoming" };
+const wxPending = new Set();
+function wxEmoji(code, text) {
+  if (text) { const t = text.toLowerCase(); return /thunder/.test(t) ? "⛈️" : /snow|sleet|flurr/.test(t) ? "🌨️" : /rain|shower|drizzle/.test(t) ? "🌧️" : /fog/.test(t) ? "🌫️" : /partly|mostly sunny|mostly clear/.test(t) ? "🌤️" : /cloudy|overcast/.test(t) ? "☁️" : "☀️"; }
+  return code >= 95 ? "⛈️" : (code >= 71 && code <= 77) || code === 85 || code === 86 ? "🌨️" : code >= 51 ? "🌧️" : code >= 45 ? "🌫️" : code === 3 ? "☁️" : code >= 1 ? "🌤️" : "☀️";
+}
+function weatherLine(r) {
+  if (!r || !r.startsAt) return "";
+  const venue = r.venue || "";
+  if (ROOF_FIXED.test(venue)) return `<div class="wx">🏟️ Indoors under a roof. Weather won't matter.</div>`;
+  const until = Number(r.startsAt) - Date.now();
+  if (until > 7 * 86400000 || until < -6 * 3600000) return "";
+  const key = `fsmx_wx_${(state.season || {}).key}_${r.round}`;
+  let c = null;
+  try { c = JSON.parse(localStorage.getItem(key) || "null"); } catch (e) {}
+  if (!c || Date.now() - c.at > 90 * 60000) loadWeather(r, key);
+  if (!c || !c.w) return "";
+  const w = c.w;
+  return `<div class="wx">${w.icon} <b>${w.temp}°F</b>${w.rain != null ? ` · ${w.rain}% rain` : ""}${w.wind ? ` · wind ${esc(w.wind)}` : ""}${w.text ? ` · ${esc(w.text)}` : ""} <span class="muted">at gate drop${ROOF_RETRACT.test(venue) ? " · roof can close" : ""}</span></div>`;
+}
+async function loadWeather(r, key) {
+  if (wxPending.has(key)) return;
+  wxPending.add(key);
+  try {
+    const geoKey = `fsmx_geo_${r.city}_${r.state || ""}`;
+    let geo = null;
+    try { geo = JSON.parse(localStorage.getItem(geoKey) || "null"); } catch (e) {}
+    if (!geo) {
+      const j = await (await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(r.city || r.name)}&count=10&countryCode=US`)).json();
+      const list = j.results || [];
+      const want = US_STATES[String(r.state || "").toUpperCase()];
+      const hit = (want && list.find(x => x.admin1 === want)) || list[0];
+      if (!hit) throw new Error("no place");
+      geo = { lat: hit.latitude, lon: hit.longitude };
+      try { localStorage.setItem(geoKey, JSON.stringify(geo)); } catch (e) {}
+    }
+    const at = Number(r.startsAt);
+    let w = null;
+    try {
+      const j = await (await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${geo.lat}&longitude=${geo.lon}&hourly=temperature_2m,precipitation_probability,weather_code,wind_speed_10m&temperature_unit=fahrenheit&wind_speed_unit=mph&timeformat=unixtime&forecast_days=16`)).json();
+      const h = j.hourly;
+      if (h && h.time) {
+        const i = h.time.reduce((b, t, k) => Math.abs(t * 1000 - at) < Math.abs(h.time[b] * 1000 - at) ? k : b, 0);
+        if (Math.abs(h.time[i] * 1000 - at) < 2 * 3600000) w = { temp: Math.round(h.temperature_2m[i]), rain: h.precipitation_probability[i], wind: `${Math.round(h.wind_speed_10m[i])} mph`, icon: wxEmoji(h.weather_code[i]) };
+      }
+    } catch (e) { /* try the Weather Service */ }
+    if (!w) {
+      const pt = await (await fetch(`https://api.weather.gov/points/${geo.lat.toFixed(4)},${geo.lon.toFixed(4)}`)).json();
+      const per = (((await (await fetch(pt.properties.forecastHourly)).json()).properties) || {}).periods || [];
+      const p = per.find(x => Date.parse(x.startTime) <= at && Date.parse(x.endTime) > at);
+      if (p) w = { temp: p.temperature, rain: p.probabilityOfPrecipitation ? p.probabilityOfPrecipitation.value || 0 : null, wind: p.windSpeed, text: p.shortForecast, icon: wxEmoji(0, p.shortForecast) };
+    }
+    if (w) { try { localStorage.setItem(key, JSON.stringify({ at: Date.now(), w })); } catch (e) {} scheduleRender(); }
+  } catch (e) { /* no weather today */ }
+  setTimeout(() => wxPending.delete(key), 10 * 60000);
 }
 function lastChampion() {
   const h = (state.seasonHistory || []).slice(-1)[0];
@@ -1203,7 +1271,7 @@ function renderResults() {
     out.push(`<div class="hero"><div class="eyebrow">Round ${info.round}</div><div class="hero-title">${esc(info.name)}</div>
       <div class="hero-sub">${esc([info.venue, info.city].filter((x, i, a) => x && a.indexOf(x) === i).join(" · "))}${info.venue || info.city ? " · " : ""}${esc(fmtWhen(info.startsAt))}</div>
       ${future ? cdBoxes(Number(info.startsAt)) : `<div class="hero-sub" style="margin-top:10px">${(((state.autoResults || {}).ingested || {})[ui.round] || {}).preDraft ? "Didn't count (before the draft finished)." : "Waiting on official results."}</div>`}
-      <div class="hero-row">${wc ? `<span class="chip gold">Wildcard P${wc}</span>` : `<span class="chip">Wildcard ${esc(wildcardPending(ui.round))}</span>`}</div></div>`);
+      <div class="hero-row">${formatChip(ui.round)}${wc ? `<span class="chip gold">Wildcard P${wc}</span>` : `<span class="chip">Wildcard ${esc(wildcardPending(ui.round))}</span>`}</div>${future ? weatherLine(info) : ""}</div>`);
   }
   return out.join("");
 }
@@ -1318,6 +1386,7 @@ function renderAdmin() {
     <div class="field"><label>Round</label><select class="input" id="adRound">${sched.map(r => `<option value="${r.round}" ${r.round === Number(ui.adminRound) ? "selected" : ""}>${r.round}. ${esc(r.name)}${state.roundResults[r.round] && state.roundResults[r.round].positions ? " ✓" : ""}</option>`).join("")}</select></div>
     ${rr && rr.positions ? `<div class="row-sub wrap" style="margin-bottom:10px">Scored ${esc(timeAgo(rr.submittedAt || Date.now()))} from ${esc(rr.source || "manual entry")}.</div>
       <div class="field"><label>Holeshot${rr.tripleCrown ? " (race 1 / 2 / 3)" : state.season.series === "mx" ? " (moto 1 / moto 2)" : ""}</label><div class="inline" style="flex-wrap:wrap"><select class="input grow" id="adHs1">${riderOpts(rr.holeshotRiderId)}</select>${state.season.series === "mx" || rr.tripleCrown ? `<select class="input grow" id="adHs2">${riderOpts(rr.holeshotRiderId2)}</select>` : ""}${rr.tripleCrown ? `<select class="input grow" id="adHs3">${riderOpts(rr.holeshotRiderId3)}</select>` : ""}<button class="btn sm" data-act="seths">Save</button></div></div>` : ""}
+    ${state.season.series === "sx" ? `<label class="acct-row acct-toggle" style="margin-bottom:10px"><span>👑 Triple Crown round${(state.season.tripleCrowns || []).length ? "" : ` <span class="muted small">(not announced yet)</span>`}</span><input type="checkbox" id="adTc" ${L.isTripleCrown(state, ui.adminRound) ? "checked" : ""}></label>` : ""}
     <div class="field"><label>Wildcard position</label><div class="inline"><input class="input" style="width:90px" type="number" min="1" max="22" id="adWc" value="${rr && rr.positions ? (rr.wildcardReshuffle || rr.wildcardPosition || "") : L.announcedWildcard(state, ui.adminRound) || ""}"><button class="btn sm" data-act="setwc">Save</button></div></div>
     <div class="field"><label>Enter results by hand</label>
       <a class="btn sm" style="margin:2px 0 8px" target="_blank" rel="noopener" href="${PUSH_API}/results-link?series=${encodeURIComponent(state.season.series)}&date=${encodeURIComponent((L.roundInfo(state, ui.adminRound) || {}).date || "")}">Official 450 results for ${esc(L.roundName(state, ui.adminRound))} ↗</a>
@@ -1430,6 +1499,15 @@ function afterRender(name, page) {
   if (name === "admin") {
     const sel = page.querySelector("#adRound");
     if (sel) sel.onchange = () => { ui.adminRound = Number(sel.value); renderAll(true); };
+    const tc = page.querySelector("#adTc");
+    if (tc) tc.onchange = () => {
+      const n = Number(ui.adminRound), on = tc.checked;
+      commit("triple-crown", cur => {
+        const list = (cur.season.tripleCrowns || []).map(Number).filter(x => x !== n);
+        if (on) list.push(n);
+        cur.season.tripleCrowns = list.sort((a, b) => a - b);
+      }).then(r => r.ok && showToast(on ? `${L.roundName(state, n)} is a Triple Crown.` : `${L.roundName(state, n)} is a normal round.`, "success"));
+    };
   }
 }
 
