@@ -474,7 +474,7 @@ function heroHtml(ph) {
       <div class="hero-title">${esc(first ? first.name : title)}</div>
       <div class="hero-sub">${esc(title)} · round 1 of ${L.totalRounds(state)} · ${esc(fmtWhen(gate))}</div>
       ${gate > now ? cdBoxes(gate) : ""}
-      <div class="hero-row">${first ? formatChip(first.round) : ""}<span class="chip">${inTeams().length} in</span><span class="chip">3-round draft</span>${champ ? `<span class="chip gold">🏆 Last: ${esc(champ)}</span>` : ""}</div>${first ? weatherLine(first) : ""}</div>`;
+      <div class="hero-row">${first ? formatChip(first.round) + mapChip(first) : ""}${champ ? `<span class="chip gold">🏆 Last: ${esc(champ)}</span>` : ""}</div>${first ? weatherLine(first) : ""}</div>`;
   }
   if (ph.phase === "draft") {
     const ds = ph.draft, next = ds.next;
@@ -510,7 +510,7 @@ function heroHtml(ph) {
         <div class="hero-title">${esc(next.name)}</div>
         <div class="hero-sub">${esc([next.venue, next.city].filter((x, i, a) => x && a.indexOf(x) === i).join(" · "))}${next.venue || next.city ? " · " : ""}${esc(fmtWhen(next.startsAt))}</div>
         ${started ? "" : cdBoxes(Number(next.startsAt))}
-        <div class="hero-row">${formatChip(next.round)}${wc ? `<span class="chip gold">Wildcard: P${wc} pays +${L.settings(state).wildcardBonus}</span>` : `<span class="chip">Wildcard ${esc(wildcardPending(next.round))}</span>`}<span class="chip">Holeshot +${L.settings(state).holeshotBonus}${L.isTripleCrown(state, next.round) ? " each race" : ""}</span></div>${weatherLine(next)}</div>`;
+        <div class="hero-row">${formatChip(next.round)}${wc ? `<span class="chip gold">Wildcard: P${wc} pays +${L.settings(state).wildcardBonus}</span>` : `<span class="chip">Wildcard ${esc(wildcardPending(next.round))}</span>`}<span class="chip">Holeshot +${L.settings(state).holeshotBonus}${L.isTripleCrown(state, next.round) ? " each race" : ""}</span>${mapChip(next)}</div>${weatherLine(next)}</div>`;
     }
   }
   // done (or every round scored)
@@ -519,11 +519,10 @@ function heroHtml(ph) {
     <div class="hero-title">${top ? `${esc(top.name)} wins ${esc(title)}` : esc(title)}</div>
     ${top ? `<div class="hero-sub">${top.total} points</div>` : ""}</div>`;
 }
-// Race format: Supercross is one main event or a Triple Crown (3 races); outdoors is 2 motos.
+// Only says something on Triple Crown nights (3 races).
 function formatChip(round) {
   const s = (state.season || {}).series;
-  if (s === "sx") return L.isTripleCrown(state, round) ? `<span class="chip accent">👑 Triple Crown · 3 races</span>` : `<span class="chip">1 main event · not a Triple Crown</span>`;
-  return `<span class="chip">2 motos</span>`;
+  return s === "sx" && L.isTripleCrown(state, round) ? `<span class="chip accent">👑 Triple Crown · 3 races</span>` : "";
 }
 
 // ─── Race-day weather (at gate drop, from the venue's forecast) ─────────────
@@ -586,6 +585,28 @@ async function loadWeather(r, key) {
     if (w) { try { localStorage.setItem(key, JSON.stringify({ at: Date.now(), w })); } catch (e) {} scheduleRender(); }
   } catch (e) { /* no weather today */ }
   setTimeout(() => wxPending.delete(key), 10 * 60000);
+}
+// ─── Track map (Supercross overview picture / outdoor track drawing) ────────
+// The worker finds it; each phone keeps the answer a day (6h if not posted yet).
+const tmPending = new Set();
+function trackMapUrl(r) {
+  const s = state.season || {};
+  if (!r || !["sx", "mx"].includes(s.series) || !s.year) return "";
+  const key = `fsmx_tm_${s.key}_${r.round}`;
+  let c = null;
+  try { c = JSON.parse(localStorage.getItem(key) || "null"); } catch (e) {}
+  if ((!c || Date.now() - c.at > (c.url ? 24 : 6) * 3600000) && !tmPending.has(key)) {
+    tmPending.add(key);
+    fetch(`${PUSH_API}/trackmap?series=${s.series}&year=${s.year}&round=${r.round}`).then(x => x.json()).then(j => {
+      const had = c && c.url;
+      try { localStorage.setItem(key, JSON.stringify({ at: Date.now(), url: j.url || "" })); } catch (e) {}
+      if ((j.url || "") !== (had || "")) scheduleRender();
+    }).catch(() => {}).finally(() => setTimeout(() => tmPending.delete(key), 600000));
+  }
+  return c ? c.url : "";
+}
+function mapChip(r) {
+  return trackMapUrl(r) ? `<button class="chip" data-act="trackmap" data-round="${r.round}">🗺️ Track map</button>` : "";
 }
 function lastChampion() {
   const h = (state.seasonHistory || []).slice(-1)[0];
@@ -1271,7 +1292,7 @@ function renderResults() {
     out.push(`<div class="hero"><div class="eyebrow">Round ${info.round}</div><div class="hero-title">${esc(info.name)}</div>
       <div class="hero-sub">${esc([info.venue, info.city].filter((x, i, a) => x && a.indexOf(x) === i).join(" · "))}${info.venue || info.city ? " · " : ""}${esc(fmtWhen(info.startsAt))}</div>
       ${future ? cdBoxes(Number(info.startsAt)) : `<div class="hero-sub" style="margin-top:10px">${(((state.autoResults || {}).ingested || {})[ui.round] || {}).preDraft ? "Didn't count (before the draft finished)." : "Waiting on official results."}</div>`}
-      <div class="hero-row">${formatChip(ui.round)}${wc ? `<span class="chip gold">Wildcard P${wc}</span>` : `<span class="chip">Wildcard ${esc(wildcardPending(ui.round))}</span>`}</div>${future ? weatherLine(info) : ""}</div>`);
+      <div class="hero-row">${formatChip(ui.round)}${wc ? `<span class="chip gold">Wildcard P${wc}</span>` : `<span class="chip">Wildcard ${esc(wildcardPending(ui.round))}</span>`}${mapChip(info)}</div>${future ? weatherLine(info) : ""}</div>`);
   }
   return out.join("");
 }
@@ -1528,6 +1549,12 @@ const ACTIONS = {
   rider: el => showRiderSheet(Number(el.dataset.rider)),
   sheetback: () => sheetBack(),
   round: el => { ui.round = Number(el.dataset.round); renderAll(true); },
+  trackmap: el => {
+    const r = L.roundInfo(state, Number(el.dataset.round)), u = trackMapUrl(r);
+    if (!r || !u) return;
+    showSheet(`${esc(r.name)} track`, `<div class="trackmap${/\.svg(\?|$)/i.test(u) ? " drawing" : ""}"><img src="${esc(u)}" alt="${esc(r.name)} track map"></div>
+      <div class="muted small" style="margin-top:8px">${esc([r.venue, r.city].filter((x, i, a) => x && a.indexOf(x) === i).join(" · "))}</div>`);
+  },
   dview: el => { ui.draftView = el.dataset.v; renderAll(true); },
   dall: () => { ui.draftAll = true; renderAll(true); },
   breakdown: el => showBreakdown(Number(el.dataset.round), Number(el.dataset.team)),

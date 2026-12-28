@@ -587,3 +587,6 @@ body.tut-open { overflow: hidden; }
 .wx { margin-top: 12px; font-size: 14px; color: #fff; text-shadow: 0 1px 6px rgba(0,0,0,.6); }
 .wx b { font-weight: 800; }
 .wx .muted { color: rgba(255,255,255,.7); }
+.trackmap img { display: block; width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--border); }
+.trackmap.drawing { background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 18px 14px; }
+.trackmap.drawing img { border: 0; border-radius: 0; filter: invert(1) brightness(1.15); }

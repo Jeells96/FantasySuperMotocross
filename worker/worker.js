@@ -53,6 +53,7 @@ export default {
       if (path === "/vapid") return json(req, { publicKey: env.VAPID_PUBLIC_KEY });
       if (path === "/live") return liveRelay(req, url.searchParams.get("series"), ctx);
       if (path === "/results-link") return resultsLink(url, env);
+      if (path === "/trackmap") return trackMap(req, url, ctx);
       if (path === "/tc") return tcRelay(req, String(url.searchParams.get("date") || ""), ctx);
       if (path === "/calendar.ics") return calendarFeed(ctx);
       if (path === "/career") {
@@ -245,6 +246,40 @@ async function resultsLink(url, env) {
     }
   } catch (e) { /* the event list it is */ }
   return Response.redirect(to, 302);
+}
+// Track map for a round. Supercross: the league's "{year} Track Maps" page
+// (overview picture named ..._SX_RdNN_...). Outdoors: the track drawing on the
+// round's race page at promotocross.com (schedule lists races in round order).
+// Cached 12h at the edge (6h when not posted yet); no KV.
+async function trackMap(req, url, ctx) {
+  const series = url.searchParams.get("series"), year = Number(url.searchParams.get("year")), round = Number(url.searchParams.get("round"));
+  if (!["sx", "mx"].includes(series) || !(year > 2000) || !(round > 0)) return json(req, { url: "" });
+  const cache = caches.default, key = new Request(`https://trackmap.fsmx/${series}/${year}/${round}`);
+  let hit = await cache.match(key);
+  if (!hit) {
+    let img = "";
+    try {
+      if (series === "sx") {
+        const page = await getText(`https://www.supercrosslive.com/${year}-track-maps/`);
+        const rd = String(round).padStart(2, "0");
+        const all = [...page.matchAll(new RegExp(`https://[^"'\\s]*?/${year}_SX_Rd${rd}_[^"'\\s]*?Overview01(-\\d+x\\d+)?\\.(?:jpe?g|png|webp)`, "gi"))].map(m => m[0]);
+        img = all.find(u => /-1024x768\./.test(u)) || all.find(u => /-1536x/.test(u)) || all.find(u => !/-\d+x\d+\./.test(u)) || all[0] || "";
+      } else {
+        const sched = await getText("https://promotocross.com/schedule/");
+        const races = [...new Set([...sched.matchAll(/href="(\/race\/[a-z0-9-]+)"/g)].map(m => m[1]))];
+        if (races[round - 1]) {
+          const page = await getText(`https://promotocross.com${races[round - 1]}`);
+          if (new RegExp(`\\b${year}\\b`).test((page.match(/<title>[^<]*/) || [""])[0])) {
+            const m = page.match(/class="track-map__image"[^>]*src="([^"]+)"/) || page.match(/src="([^"]*track-map[^"]*\.(?:svg|png|jpe?g))"/i);
+            if (m) img = m[1].startsWith("//") ? `https:${m[1]}` : m[1];
+          }
+        }
+      }
+    } catch (e) { /* not posted */ }
+    hit = new Response(JSON.stringify({ url: img }), { headers: { "Content-Type": "application/json", "Cache-Control": `max-age=${img ? 43200 : 21600}` } });
+    ctx.waitUntil(cache.put(key, hit.clone()));
+  }
+  return new Response(await hit.text(), { headers: { "Content-Type": "application/json", "Cache-Control": "max-age=3600", ...cors(req) } });
 }
 async function tcRelay(req, date, ctx) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return json(req, { error: "date" }, 400);
