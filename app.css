@@ -581,3 +581,6 @@ body.tut-open { overflow: hidden; }
 .tut-pill button { white-space: nowrap; background: none; border: 0; color: #fff; font: inherit; font-weight: 800; cursor: pointer; }
 .tut-pill-go { padding: 11px 6px 11px 18px; font-size: 14px; }
 .tut-pill-x { padding: 11px 16px 11px 10px; font-size: 14px; opacity: .85; }
+/* Bigger text zooms the sheet, which must still fit the screen (✕ visible). */
+.sheet-card { max-height: calc(90vh / var(--zoom, 1)); max-height: calc(90dvh / var(--zoom, 1)); }
+.sheet-head { position: sticky; top: -10px; z-index: 5; background: var(--panel); margin: -10px -16px 12px; padding: 10px 16px 8px; }

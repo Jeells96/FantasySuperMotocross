@@ -3126,7 +3126,7 @@ function renderAccountSheet(){
 
     <div class="acct-section">
       <div class="acct-label">Text size on this device</div>
-      <div class="seg">${[["1", "Standard"], ["1.12", "Large"], ["1.25", "Extra large"]].map(([z, n]) => `<button class="${textZoom() === z ? "on" : ""}" data-acct="zoom" data-z="${z}" style="font-size:${13 * Number(z)}px">${n}</button>`).join("")}</div>
+      <div class="seg">${[["1", "Standard"], ["1.12", "Old"], ["1.25", "Almost blind"]].map(([z, n]) => `<button class="${textZoom() === z ? "on" : ""}" data-acct="zoom" data-z="${z}" style="font-size:${13 * Number(z)}px">${n}</button>`).join("")}</div>
     </div>
 
     <div class="acct-section">
