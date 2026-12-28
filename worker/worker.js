@@ -52,6 +52,7 @@ export default {
       }
       if (path === "/vapid") return json(req, { publicKey: env.VAPID_PUBLIC_KEY });
       if (path === "/live") return liveRelay(req, url.searchParams.get("series"), ctx);
+      if (path === "/results-link") return resultsLink(url, env);
       if (path === "/tc") return tcRelay(req, String(url.searchParams.get("date") || ""), ctx);
       if (path === "/calendar.ics") return calendarFeed(ctx);
       if (path === "/career") {
@@ -226,6 +227,25 @@ const LIVE_FEEDS = {
 // Triple Crown, live: finished races' results, read off the official line-up
 // sheets (the "450 Race #2" sheet carries race 1's finishes, #3 race 2's).
 // Cached a minute at the edge; no KV.
+// Admin "Enter results by hand": jump to that round's official 450 results
+// (box score, else the event page, else the season's event list).
+async function resultsLink(url, env) {
+  const series = ["sx", "mx", "smx"].includes(url.searchParams.get("series")) ? url.searchParams.get("series") : "sx";
+  const date = String(url.searchParams.get("date") || "");
+  const base = RESULTS_BASE[series];
+  let to = `${base}/events/`;
+  try {
+    const evs = await getEvents(env, series, Date.now(), false);
+    const day = Date.parse(`${date}T12:00:00Z`);
+    const ev = evs.find(e => e.date === date) || evs.find(e => Math.abs(e.ms - day) <= L.DAY && !/combine|wmx|futures|amateur/i.test(e.name));
+    if (ev) {
+      to = `${base}/results/?p=view_event&id=${ev.id}`;
+      const m = (await getText(to)).match(/href="([^"]*box_score_report[^"]*)"[^>]*>\s*450[^<]*Box Score/i);
+      if (m) to = base + m[1].replace(/&amp;/g, "&");
+    }
+  } catch (e) { /* the event list it is */ }
+  return Response.redirect(to, 302);
+}
 async function tcRelay(req, date, ctx) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return json(req, { error: "date" }, 400);
   const cache = caches.default;

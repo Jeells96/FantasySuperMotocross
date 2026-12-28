@@ -1319,7 +1319,9 @@ function renderAdmin() {
     ${rr && rr.positions ? `<div class="row-sub wrap" style="margin-bottom:10px">Scored ${esc(timeAgo(rr.submittedAt || Date.now()))} from ${esc(rr.source || "manual entry")}.</div>
       <div class="field"><label>Holeshot${rr.tripleCrown ? " (race 1 / 2 / 3)" : state.season.series === "mx" ? " (moto 1 / moto 2)" : ""}</label><div class="inline" style="flex-wrap:wrap"><select class="input grow" id="adHs1">${riderOpts(rr.holeshotRiderId)}</select>${state.season.series === "mx" || rr.tripleCrown ? `<select class="input grow" id="adHs2">${riderOpts(rr.holeshotRiderId2)}</select>` : ""}${rr.tripleCrown ? `<select class="input grow" id="adHs3">${riderOpts(rr.holeshotRiderId3)}</select>` : ""}<button class="btn sm" data-act="seths">Save</button></div></div>` : ""}
     <div class="field"><label>Wildcard position</label><div class="inline"><input class="input" style="width:90px" type="number" min="1" max="22" id="adWc" value="${rr && rr.positions ? (rr.wildcardReshuffle || rr.wildcardPosition || "") : L.announcedWildcard(state, ui.adminRound) || ""}"><button class="btn sm" data-act="setwc">Save</button></div></div>
-    <div class="field"><label>Enter results by hand</label><textarea class="input" id="adPaste" placeholder="One rider per line, in finishing order:&#10;1 Eli Tomac&#10;2 Ken Roczen&#10;…  (pasting from the results site works too)"></textarea></div>
+    <div class="field"><label>Enter results by hand</label>
+      <a class="btn sm" style="margin:2px 0 8px" target="_blank" rel="noopener" href="${PUSH_API}/results-link?series=${encodeURIComponent(state.season.series)}&date=${encodeURIComponent((L.roundInfo(state, ui.adminRound) || {}).date || "")}">Official 450 results for ${esc(L.roundName(state, ui.adminRound))} ↗</a>
+      <div class="tiny muted" style="margin-bottom:8px">Copy the rows (or just the names, in order) and paste them here.</div><textarea class="input" id="adPaste" placeholder="One rider per line, in finishing order:&#10;1 Eli Tomac&#10;2 Ken Roczen&#10;…  (pasting from the results site works too)"></textarea></div>
     <div class="hero-row"><button class="btn sm primary" data-act="manualresults">Score this round</button>${rr && rr.positions ? `<button class="btn sm red" data-act="delresults">Delete results</button>` : ""}<button class="btn sm" data-act="runbot">Fetch official now</button></div></div></details>`);
 
   out.push(`<details class="admin" data-key="teams"><summary>Teams</summary><div class="body">
@@ -1752,6 +1754,13 @@ function parsePasted(text) {
   lines.forEach(line => {
     const cols = line.split(/\t|\s{2,}/).map(c => c.trim()).filter(Boolean);
     let pos = 0, name = "";
+    // A copied table row: position first, then the rider somewhere after it.
+    const known = cols.length >= 3 && /^\d{1,2}$/.test(cols[0]) ? cols.slice(1).find(c => L.resolveRider(state, c.replace(/^#?\d+\s+/, ""))) : null;
+    if (known) {
+      pos = Number(cols[0]); name = known.replace(/^#?\d+\s+/, "");
+      if (!rows.some(r => r.position === pos)) { rows.push({ position: pos, name }); auto = pos + 1; }
+      return;
+    }
     const m = line.match(/^(\d{1,2})[\s.)\-:\t]+(.+)$/);
     if (m) { pos = Number(m[1]); name = m[2].split(/\t|\s{2,}/)[0]; }
     else if (cols.length >= 2 && /^\d{1,2}$/.test(cols[0])) { pos = Number(cols[0]); name = cols[1]; }
@@ -1761,7 +1770,19 @@ function parsePasted(text) {
     rows.push({ position: pos, name });
     auto = pos + 1;
   });
-  return rows.sort((a, b) => a.position - b.position);
+  if (rows.length >= 10) return rows.sort((a, b) => a.position - b.position);
+  // A table copied off the results site comes out a cell per line. Riders are
+  // in finishing order, so number them as they appear: any known rider, or a
+  // name-like cell right after a racing number (a rookie we don't know yet).
+  const toks = String(text || "").split(/[\t\r\n]+/).map(t => t.trim()).filter(Boolean);
+  const out = [];
+  toks.forEach((t, i) => {
+    const nm = t.replace(/^#?\d+\s+/, "");
+    const known = L.resolveRider(state, nm);
+    const nameLike = /^[A-Za-z][A-Za-z.'\-]*(\s+[A-Za-z][A-Za-z.'\-]*)+$/.test(nm) && toks.slice(Math.max(0, i - 3), i).some(x => /^\d{1,3}$/.test(x));
+    if ((known || nameLike) && !out.some(r => L.normName(r.name) === L.normName(nm))) out.push({ position: out.length + 1, name: nm });
+  });
+  return out.length > rows.length ? out.slice(0, 40) : rows.sort((a, b) => a.position - b.position);
 }
 
 // ─── Draft pick ─────────────────────────────────────────────────────────────
