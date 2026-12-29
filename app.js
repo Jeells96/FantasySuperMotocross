@@ -1370,6 +1370,7 @@ function renderLeague() {
 let engineStatus = null, backups = null;
 function renderAdmin() {
   if (!isAdmin()) return "";
+  if (!state.season) return `<div class="page-title">Admin</div><div class="card empty"><div class="gate-spinner"></div>Loading the league…</div>`;
   const ph = phaseNow();
   const ds = ph.draft;
   const s = L.settings(state);
@@ -1406,8 +1407,8 @@ function renderAdmin() {
   out.push(`<details class="admin" data-key="results"><summary>🏁 Results</summary><div class="body">
     <div class="field"><label>Round</label><select class="input" id="adRound">${sched.map(r => `<option value="${r.round}" ${r.round === Number(ui.adminRound) ? "selected" : ""}>${r.round}. ${esc(r.name)}${state.roundResults[r.round] && state.roundResults[r.round].positions ? " ✓" : ""}</option>`).join("")}</select></div>
     ${rr && rr.positions ? `<div class="row-sub wrap" style="margin-bottom:10px">Scored ${esc(timeAgo(rr.submittedAt || Date.now()))} from ${esc(rr.source || "manual entry")}.</div>
-      <div class="field"><label>Holeshot${rr.tripleCrown ? " (race 1 / 2 / 3)" : state.season.series === "mx" ? " (moto 1 / moto 2)" : ""}</label><div class="inline" style="flex-wrap:wrap"><select class="input grow" id="adHs1">${riderOpts(rr.holeshotRiderId)}</select>${state.season.series === "mx" || rr.tripleCrown ? `<select class="input grow" id="adHs2">${riderOpts(rr.holeshotRiderId2)}</select>` : ""}${rr.tripleCrown ? `<select class="input grow" id="adHs3">${riderOpts(rr.holeshotRiderId3)}</select>` : ""}<button class="btn sm" data-act="seths">Save</button></div></div>` : ""}
-    ${state.season.series === "sx" ? `<label class="acct-row acct-toggle" style="margin-bottom:10px"><span>👑 Triple Crown round${(state.season.tripleCrowns || []).length ? "" : ` <span class="muted small">(not announced yet)</span>`}</span><input type="checkbox" id="adTc" ${L.isTripleCrown(state, ui.adminRound) ? "checked" : ""}></label>` : ""}
+      <div class="field"><label>Holeshot${rr.tripleCrown ? " (race 1 / 2 / 3)" : (state.season || {}).series === "mx" ? " (moto 1 / moto 2)" : ""}</label><div class="inline" style="flex-wrap:wrap"><select class="input grow" id="adHs1">${riderOpts(rr.holeshotRiderId)}</select>${state.season.series === "mx" || rr.tripleCrown ? `<select class="input grow" id="adHs2">${riderOpts(rr.holeshotRiderId2)}</select>` : ""}${rr.tripleCrown ? `<select class="input grow" id="adHs3">${riderOpts(rr.holeshotRiderId3)}</select>` : ""}<button class="btn sm" data-act="seths">Save</button></div></div>` : ""}
+    ${(state.season || {}).series === "sx" ? `<label class="acct-row acct-toggle" style="margin-bottom:10px"><span>👑 Triple Crown round${((state.season || {}).tripleCrowns || []).length ? "" : ` <span class="muted small">(not announced yet)</span>`}</span><input type="checkbox" id="adTc" ${L.isTripleCrown(state, ui.adminRound) ? "checked" : ""}></label>` : ""}
     <div class="field"><label>Wildcard position</label><div class="inline"><input class="input" style="width:90px" type="number" min="1" max="22" id="adWc" value="${rr && rr.positions ? (rr.wildcardReshuffle || rr.wildcardPosition || "") : L.announcedWildcard(state, ui.adminRound) || ""}"><button class="btn sm" data-act="setwc">Save</button></div></div>
     <div class="field"><label>Enter results by hand</label>
       <a class="btn sm" style="margin:2px 0 8px" target="_blank" rel="noopener" href="${PUSH_API}/results-link?series=${encodeURIComponent(state.season.series)}&date=${encodeURIComponent((L.roundInfo(state, ui.adminRound) || {}).date || "")}">Official 450 results for ${esc(L.roundName(state, ui.adminRound))} ↗</a>
@@ -1438,7 +1439,7 @@ function renderAdmin() {
     <div class="hero-row"><button class="btn sm primary" data-act="savesettings">Save & rescore</button></div></div></details>`);
 
   out.push(`<details class="admin" data-key="accounts"><summary>Accounts</summary><div class="body">
-    ${allAccounts().map(a => `<div class="row" style="padding:8px 0"><div class="row-main"><div class="row-title"><span class="t">${esc(a.name)}</span>${FSMXCore.isAdminAccount(a) ? `<span class="pill gold">admin</span>` : ""}</div><div class="row-sub">${a.teamId != null ? `Team: ${esc(L.teamName(state, a.teamId))}` : "Helper"}${(a.kidTeamIds || []).length ? ` · runs ${esc(a.kidTeamIds.map(id => L.teamName(state, id)).join(", "))}` : ""}</div></div>
+    ${allAccounts().map(a => `<div class="row" style="padding:8px 0"><div class="row-main"><div class="row-title"><span class="t">${esc(a.name)}</span>${FSMXCore.isAdminAccount(a) ? `<span class="pill gold">admin</span>` : ""}</div><div class="row-sub">${a.teamId != null ? `Team: ${esc(L.teamName(state, a.teamId))}` : "Helper"}</div>${kidControls(a)}</div>
       ${FSMXCore.isAdminAccount(a) ? `<button class="btn sm" data-act="resetpin" data-acct="${a.id}">Reset PIN</button>` : ""}${FSMXCore.isAdminAccount(a) ? "" : `<button class="btn sm red" data-act="removeacct" data-acct="${a.id}">✕</button>`}</div>`).join("") || `<div class="muted small">No one has signed in yet.</div>`}</div></details>`);
 
   out.push(`<details class="admin" data-key="backups"><summary>Backups</summary><div class="body">
@@ -1446,6 +1447,13 @@ function renderAdmin() {
     ${backups ? (backups.length ? backups.map(b => `<div class="row" style="padding:8px 0"><div class="row-main"><div class="row-title"><span class="t">${esc(fmtWhen(b.at))}</span>${b.label !== "daily" ? `<span class="pill">${esc(b.label)}</span>` : ""}</div><div class="row-sub">${b.picks} picks · ${b.rounds} rounds scored</div></div><button class="btn sm" data-act="restore" data-key="${esc(b.key)}">Restore</button></div>`).join("") : `<div class="muted small">None yet.</div>`) : `<button class="btn sm" data-act="loadbackups">Show backups</button>`}
     <div class="hero-row"><button class="btn sm" data-act="export">⬇️ Download a copy</button></div></div></details>`);
   return out.join("");
+}
+// Admin → Accounts: the kids' teams an account runs (✕ to remove, dropdown to add).
+function kidControls(a) {
+  const kids = (a.kidTeamIds || []).map(Number).filter(id => teamById(id));
+  const opts = (state.teams || []).filter(t => t.id !== Number(a.teamId) && !kids.includes(t.id));
+  return `<div class="kid-ctl">${kids.map(id => `<span class="chip">👶 ${esc(L.teamName(state, id))}<button class="kid-x" data-act="kidremove" data-acct="${a.id}" data-team="${id}" aria-label="Remove">✕</button></span>`).join("")}
+    ${opts.length ? `<select class="kid-add" data-acct="${a.id}"><option value="">+ Add a kid…</option>${opts.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join("")}</select>` : ""}</div>`;
 }
 // The short list of things that actually need Jaren, each with a one-tap fix.
 function needsYouCard(ph, ds, es) {
@@ -1816,6 +1824,16 @@ const ACTIONS = {
     const a = allAccounts().find(x => x.id === el.dataset.acct);
     if (a) customConfirm(`Reset ${a.name}'s PIN? They'll choose a new one next time they sign in.`, async () => { a.pinHash = ""; await saveAccount(a); showToast("PIN reset.", "success"); renderAll(true); }, { title: "Reset PIN", okText: "Reset" });
   },
+  kidremove: el => {
+    const a = allAccounts().find(x => x.id === el.dataset.acct), id = Number(el.dataset.team);
+    if (!a) return;
+    const nm = L.teamName(state, id);
+    customConfirm(`Take ${nm} off ${a.name}'s account? ${a.name} won't run ${nm}'s team or get its alerts.`, async () => {
+      a.kidTeamIds = (a.kidTeamIds || []).map(Number).filter(x => x !== id);
+      if (a.kidAdded) delete a.kidAdded[id];
+      await saveAccount(a); showToast(`${nm} removed from ${a.name}.`, "success"); renderAll(true);
+    }, { title: "Remove kid", okText: "Remove", okClass: "red" });
+  },
   removeacct: el => {
     const a = allAccounts().find(x => x.id === el.dataset.acct);
     if (a) customConfirm(`Remove ${a.name}'s account? Their team stays. They can sign in again.`, async () => { a.deleted = true; await saveAccount(a); renderAll(true); }, { title: "Remove account", okText: "Remove", okClass: "red" });
@@ -1950,6 +1968,20 @@ function openStandbySheet(teamId, outRiderId) {
 }
 // Sub search (delegated, so it still works after coming back from a rider).
 document.addEventListener("change", e => {
+  if (e.target && e.target.classList && e.target.classList.contains("kid-add") && e.target.value) {
+    const sel = e.target, a = allAccounts().find(x => x.id === sel.dataset.acct), id = Number(sel.value);
+    sel.value = "";
+    if (!a) return;
+    const nm = L.teamName(state, id);
+    const others = FSMXCore.managersOfTeam({ accounts: accountsMap() }, id).filter(x => x.id !== a.id).map(x => x.name);
+    customConfirm(`Add ${nm} as a kid on ${a.name}'s account? ${a.name} gets a notification and can run ${nm}'s team.${others.length ? `\n\n${others.join(" & ")} will still run it too.` : ""}`, async () => {
+      a.kidTeamIds = [...new Set([...(a.kidTeamIds || []).map(Number), id])];
+      a.kidsAsked = true;
+      if (a.id !== (myAccount() || {}).id) a.kidAdded = Object.assign({}, a.kidAdded || {}, { [id]: Date.now() });
+      await saveAccount(a); showToast(`${a.name} now runs ${nm}'s team. They've been notified.`, "success"); renderAll(true);
+    }, { title: "Add kid", okText: "Add" });
+    return;
+  }
   if (e.target && e.target.id === "otherTeam" && e.target.value) { ui.teamView = "all"; ui.team = Number(e.target.value); renderAll(true); scrollTo(0, 0); }
 });
 document.addEventListener("input", e => {

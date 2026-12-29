@@ -421,7 +421,7 @@ async function runCheckLocked(env, opts = {}) {
     // No quiet hours — alerts go out the moment they happen.
     if (!shouldSend(a, entry, now, local)) continue;
 
-    const payload = { title: a.title, body: a.body, url: a.url, tag: a.tag, kind: a.kind, reminder: !!entry };
+    const payload = { title: (!entry && a.firstTitle) || a.title, body: (!entry && a.firstBody) || a.body, url: a.url, tag: a.tag, kind: a.kind, reminder: !!entry };
     if (entry) payload.title = payload.title.replace(/^(\S+)\s/, "$1 Reminder: ");
     // App-icon badge = unread items in this person's notification log (+ this one).
     if (unreadNow[a.accountId] == null) {
@@ -440,6 +440,7 @@ async function runCheckLocked(env, opts = {}) {
       unreadNow[a.accountId] += 1;
       (inboxAdds[a.accountId] = inboxAdds[a.accountId] || []).push(payload);
       log[lk] = { f: entry ? entry.f : now, l: now, n: (entry ? entry.n : 0) + 1 };
+      (a.alsoKeys || []).forEach(k => { if (!log[`${a.accountId}|${k}`]) log[`${a.accountId}|${k}`] = { f: now, l: now, n: 1 }; });
       changed = true;
       sent++;
     }

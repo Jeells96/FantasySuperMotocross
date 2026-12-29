@@ -293,9 +293,23 @@
         return;
       }
 
+      // Admin just put a kid's team on this account → tell them once (merged
+      // into the draft-turn alert if that kid is on the clock right now).
+      const added = Object.entries(acct.kidAdded || {}).filter(([tid, at]) => now - Number(at) < 2 * DAY && teamsForAccount(acct).includes(Number(tid)));
+      const addedNow = id => added.find(([tid]) => Number(tid) === Number(id));
+      added.forEach(([tid, at]) => {
+        if (todos.some(t => t.kind === "draft-turn" && t.teamId === Number(tid))) return;
+        const nm = teamName(state, tid);
+        alerts.push({ accountId: acct.id, key: `kid:${tid}:${at}`, kind: "kid-added", title: `👶 You run ${nm}'s team now`, body: `Jaren added ${nm} to your account. ${nm}'s alerts come to you.`, url: `./?go=team&team=${tid}`, tag: `kid-${tid}`, badge });
+      });
+
       todos.forEach(t => {
         // Spoilers on (the default): name the rider. No spoilers: keep it vague.
         const d = describeTodo(state, t, (acct.prefs || {}).spoilers === "safe");
+        // Just handed this kid and they're on the clock: one alert that says both.
+        const fresh = t.kind === "draft-turn" && addedNow(t.teamId);
+        const nm = fresh && teamName(state, t.teamId);
+        const first = fresh ? { firstTitle: `👶 You run ${nm}'s team now`, firstBody: `Jaren added ${nm} to your account, and it's their turn to draft (${t.label}).`, alsoKeys: [`kid:${t.teamId}:${fresh[1]}`] } : {};
         alerts.push({
           accountId: acct.id,
           key: t.key,
@@ -305,7 +319,8 @@
           url: t.kind === "rider-out" ? `./?go=sub&team=${t.teamId}&rider=${t.riderId}` : t.kind === "draft-turn" ? `./?go=pick&team=${t.teamId}` : `./?go=${t.go}`,
           tag: t.kind === "draft-turn" ? "draft-turn" : t.key,
           repeat: t.kind === "draft-turn" ? "daytime:6" : t.kind === "rider-out" ? "weekend" : t.kind === "rollcall" ? undefined : "hours:24",
-          badge
+          badge,
+          ...first
         });
       });
 

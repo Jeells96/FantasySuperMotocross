@@ -590,3 +590,7 @@ body.tut-open { overflow: hidden; }
 .trackmap img { display: block; width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--border); }
 .trackmap.drawing { background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 18px 14px; }
 .trackmap.drawing img { border: 0; border-radius: 0; filter: invert(1) brightness(1.15); }
+.kid-ctl { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; align-items: center; }
+.kid-ctl .chip { padding-right: 4px; }
+.kid-x { background: none; border: 0; color: var(--muted, #8a93a0); font-size: 13px; padding: 0 6px; cursor: pointer; }
+.kid-add { background: var(--panel-2); color: var(--text); border: 1px dashed var(--border); border-radius: 999px; padding: 5px 10px; font-size: 13px; font-weight: 600; }
