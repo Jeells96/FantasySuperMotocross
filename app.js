@@ -277,7 +277,7 @@ const ui = { team: null, round: null, draftQuery: "", draftView: "riders", draft
 
 // Text size (per device): scales the page content and sheets, not the bars.
 function textZoom() { try { return localStorage.getItem("fsmx_zoom") || "1"; } catch (e) { return "1"; } }
-function applyZoom() { document.documentElement.style.setProperty("--zoom", textZoom()); }
+function applyZoom() { const z = textZoom(); document.documentElement.style.setProperty("--zoom", z); document.documentElement.classList.toggle("big-text", Number(z) > 1); }
 applyZoom();
 function goTab(name, opts) {
   if (name === "admin" && !isAdmin()) name = "home";
@@ -1339,7 +1339,7 @@ function renderLeague() {
       <dt>Wildcard</dt><dd>+${s.wildcardBonus} for a random spot, P${s.wildcardMin}–P${s.wildcardMax}. Redrawn if nobody hits it.</dd>
       <dt>Holeshot</dt><dd>+${s.holeshotBonus}${state.season.series !== "sx" ? " per moto" : " (each race at a Triple Crown)"}</dd>
       ${state.season.series === "sx" ? `<dt>Triple Crown</dt><dd>Scored on the night's overall finish.</dd>` : ""}
-      <dt>🤕 Standby</dt><dd>${s.standbyPercent}% of the points when they fill in. Picking one is final.</dd>
+      <dt>🤕 Sub</dt><dd>${s.standbyPercent}% of the points when they fill in. Picking one is final.</dd>
     </div></div>`);
   out.push(`<div class="card"><div class="card-head"><div class="card-title">Reverse Pick scoring</div></div>
     <div class="row-sub wrap" style="font-size:14px;margin-bottom:12px">Didn't make the main = 0.</div>
@@ -1420,7 +1420,7 @@ function renderAdmin() {
       <button class="btn sm" data-act="renameteam" data-team="${t.id}">Rename</button>${t.id !== FSMXCore.ADMIN_TEAM_ID ? `<button class="btn sm red" data-act="removeteam" data-team="${t.id}">✕</button>` : ""}</div>`).join("")}
     <div class="hero-row"><button class="btn sm green" data-act="addteam">+ Add a team</button></div>
     <div class="divider"></div>
-    <div class="field"><label>Standby for any team</label><div class="inline"><select class="input grow" id="adSbTeam">${state.teams.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join("")}</select><button class="btn sm" data-act="adminstandby">Choose…</button></div></div></div></details>`);
+    <div class="field"><label>Sub for any team</label><div class="inline"><select class="input grow" id="adSbTeam">${state.teams.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join("")}</select><button class="btn sm" data-act="adminstandby">Choose…</button></div></div></div></details>`);
 
   out.push(`<details class="admin" data-key="riders"><summary>Riders</summary><div class="body">
     <div class="row-sub wrap" style="margin-bottom:10px">Photos: crop to a <b>square, 400 × 400 px</b> (bigger is fine), face in the middle. JPG or PNG.</div>
@@ -1434,7 +1434,7 @@ function renderAdmin() {
     <div class="field"><label>Reverse Pick points by finish</label><div class="grid-inputs" id="adRev">${s.reversePointsTable.slice(1).map((p, i) => `<label>P${i + 1}<input type="number" value="${p}"></label>`).join("")}</div></div>
     <div class="grid-inputs" style="grid-template-columns:repeat(auto-fill,minmax(100px,1fr))">
       <label>Wildcard +<input type="number" id="adWcB" value="${s.wildcardBonus}"></label><label>Wildcard from P<input type="number" id="adWcMin" value="${s.wildcardMin}"></label><label>to P<input type="number" id="adWcMax" value="${s.wildcardMax}"></label>
-      <label>Holeshot +<input type="number" id="adHsB" value="${s.holeshotBonus}"></label><label>Standby %<input type="number" id="adSb" value="${s.standbyPercent}"></label>
+      <label>Holeshot +<input type="number" id="adHsB" value="${s.holeshotBonus}"></label><label>Sub %<input type="number" id="adSb" value="${s.standbyPercent}"></label>
       <label>Remind me to start the draft (days before round 1)<input type="number" id="adLead" value="${s.draftLeadDays}"></label></div>
     <div class="hero-row"><button class="btn sm primary" data-act="savesettings">Save & rescore</button></div></div></details>`);
 
@@ -1634,7 +1634,7 @@ const ACTIONS = {
         pushFeed(cur, "↩️", `${L.teamName(cur, lastP.teamId)}'s pick of ${L.riderName(cur, lastP.riderId)} was undone.`);
       }), { title: "Undo pick", okText: "Undo" });
   },
-  resetdraft: () => requirePin("Reset the draft? This clears every pick, standby and result for this season and starts the draft over. (Last season's history is kept.)", () =>
+  resetdraft: () => requirePin("Reset the draft? This clears every pick, sub and result for this season and starts the draft over. (Last season's history is kept.)", () =>
     commit("reset-draft", cur => {
       cur.draftPicks = []; cur.replacements = []; cur.roundResults = {}; cur.preWildcards = {};
       delete cur.meta.draftOpenedAt; delete cur.meta.draftOrderDrawnAt; delete cur.meta.draftCompletedAt;
@@ -2001,8 +2001,8 @@ function addStandbyFor(teamId, outId, repId) {
 function removeStandbyFor(teamId, repId) {
   if (!isAdmin()) return showToast("Subs are final. Ask Jaren if it was a mistake.", "error");
   customConfirm(`Remove ${L.riderName(state, repId)} as a standby?`, () =>
-    commit("standby-remove", cur => { const e = L.removeStandby(cur, teamId, repId); if (e) fail(e); L.recalcAll(cur); }).then(r => r.ok && showToast("Standby removed.", "success")),
-    { title: "Remove standby", okText: "Remove" });
+    commit("standby-remove", cur => { const e = L.removeStandby(cur, teamId, repId); if (e) fail(e); L.recalcAll(cur); }).then(r => r.ok && showToast("Sub removed.", "success")),
+    { title: "Remove sub", okText: "Remove" });
 }
 
 // ─── Joining the league (open until the draft, reopens after the season) ───
@@ -2654,7 +2654,7 @@ function renderNotifyGate(){
     <div class="gate-sub">The league only buzzes you when it matters${kids.length ? `. For you and ${escHtml(kids.join(" & "))}` : ""}:</div>
     <div class="gate-perks">
       <div>🏁 <b>It's your pick</b> in the draft</div>
-      <div>🤕 <b>A rider got hurt</b> or missed a race and needs a standby</div>
+      <div>🤕 <b>A rider got hurt</b> or missed a race and needs a sub</div>
       <div>🏁 <b>Results are in</b>: your points and where you rank</div>
       <div>📅 <b>New season</b> and draft announcements</div>
     </div>
@@ -3540,3 +3540,16 @@ setInterval(() => { if (!document.hidden && !isEditing()) scheduleRender(); }, 6
 setTimeout(() => prefetchRiderInfo(), 2500);
 setInterval(() => { if (!document.hidden) prefetchRiderInfo(); }, 10 * 60000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { livePollAt = 0; pollLive(); } });
+
+// An installed app can sit open in the background for days. Coming back after a
+// while: if a newer version is out, reload into it (unless something's mid-way).
+let loadedVersion = null, hiddenAt = 0;
+function liveVersion() { return fetch("sw.js", { cache: "no-store" }).then(r => r.text()).then(t => (t.match(/VERSION = "([^"]+)"/) || [])[1] || null).catch(() => null); }
+liveVersion().then(v => { loadedVersion = v; });
+document.addEventListener("visibilitychange", async () => {
+  if (document.hidden) { hiddenAt = Date.now(); return; }
+  if (!hiddenAt || Date.now() - hiddenAt < 20 * 60000 || !loadedVersion) return;
+  const v = await liveVersion();
+  const busy = isEditing() || document.querySelector(".sheet.show, .dialog.show, .tut") || (document.getElementById("appGate") && document.getElementById("appGate").offsetParent);
+  if (v && v !== loadedVersion && !busy) location.reload();
+});

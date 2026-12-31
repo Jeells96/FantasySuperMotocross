@@ -594,3 +594,14 @@ body.tut-open { overflow: hidden; }
 .kid-ctl .chip { padding-right: 4px; }
 .kid-x { background: none; border: 0; color: var(--muted, #8a93a0); font-size: 13px; padding: 0 6px; cursor: pointer; }
 .kid-add { background: var(--panel-2); color: var(--text); border: 1px dashed var(--border); border-radius: 999px; padding: 5px 10px; font-size: 13px; font-weight: 600; }
+/* Readability polish */
+.tile { display: flex; flex-direction: column; justify-content: space-between; }
+.tile span { white-space: normal; line-height: 1.15; text-wrap: balance; }
+.slot .row-title .t { white-space: normal; line-height: 1.2; }
+.big-text .slot .rpic { display: none; }
+.admin .row { flex-wrap: wrap; }
+.kid-x { min-width: 28px; min-height: 28px; }
+.slot .row-main.tap { min-height: 36px; display: flex; flex-direction: column; justify-content: center; }
+.stat { padding: 10px 8px; }
+.stat b { overflow: visible; overflow-wrap: break-word; font-size: 16px; }
+@media (max-width: 390px) { .brand-name { font-size: 16px; letter-spacing: .2px; } .brand { gap: 8px; } .top-actions { gap: 6px; } }

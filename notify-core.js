@@ -259,7 +259,7 @@
     if (t.kind === "rider-out") {
       return {
         title: `🤕 ${riderName(state, t.riderId)} missed ${shortRoundName(state, t.round)}`,
-        body: `${whose} rider wasn't in the main event (hurt or didn't qualify) and has no standby who was. Tap to pick a sub so ${who === "You" ? "you don't" : `${t.teamName} doesn't`} score zero.`,
+        body: `${whose} rider wasn't in the main event (hurt or didn't qualify) and has no sub who was. Tap to pick a sub so ${who === "You" ? "you don't" : `${t.teamName} doesn't`} score zero.`,
         action: "Pick a sub"
       };
     }
