@@ -828,3 +828,12 @@ html:not(.rd-mode) #rdBelow { display: none; }
 .rd .rd-t tr.tap { cursor: pointer; }
 .rd .rd-t tr.tap:active td { background: rgba(255,255,255,.04); }
 .rd-who span[data-rd-team] { cursor: pointer; }
+/* Home → Race Day link */
+.rd-homelink { display: flex; align-items: center; gap: 10px; width: 100%; margin: 0 0 12px; padding: 11px 14px; border-radius: 12px; border: 1px solid rgba(255,90,31,.45);
+  background: linear-gradient(90deg, rgba(255,90,31,.14), rgba(255,90,31,.03)); color: var(--text); font: inherit; cursor: pointer; text-align: left; }
+.rd-homelink span { font-weight: 800; font-size: 14px; letter-spacing: .3px; display: inline-flex; align-items: center; gap: 6px; }
+.rd-homelink small { flex: 1; color: var(--muted); font-size: 11px; }
+.rd-homelink b { color: var(--accent); font-size: 18px; line-height: 1; }
+.rd-homelink.live { border-color: var(--accent); }
+/* team view: when each rider was drafted */
+.slot .drafted { font-size: 10.5px; color: var(--muted); margin-top: 1px; }

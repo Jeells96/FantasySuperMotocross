@@ -462,6 +462,10 @@ function renderHome() {
   if (!synced && !state.teams.length) return `<div class="card empty"><div class="gate-spinner"></div>Loading the league…</div>`;
   const ph = phaseNow();
   const out = [withPhoto(heroHtml(ph))];
+  if (L.schedule(state).length && typeof window.raceDayActive === "function") {
+    const live = window.raceDayActive(), nr = L.nextRound(state);
+    out.push(`<button class="rd-homelink${live ? " live" : ""}" data-act="rdGo"><span>${live ? `<i class="pulse-dot"></i>` : "🏁"} Race Day</span><small>${nr ? `Rd ${nr.round} · ${esc(nr.name)}` : ""}</small><b>›</b></button>`);
+  }
   const outs = riderOutTodos();
   if (outs.length) out.push(subAlertCard(outs));
   const lv = liveNow();
@@ -785,18 +789,26 @@ function teamCard(teamId, opts) {
   const outs = riderOutTodos().filter(x => x.teamId === teamId);
   const fin = id => last ? Number((last.positions || {})[id] || 0) : 0;
   const managers = FSMXCore.managersOfTeam({ accounts: accountsMap() }, teamId).map(a => a.name);
+  // When each rider was drafted: overall pick number + date/time.
+  const allPicks = (state.draftPicks || []).slice().sort((a, b) => Number(a.at || 0) - Number(b.at || 0));
+  const draftedLine = round => {
+    const pk = allPicks.find(p => Number(p.teamId) === teamId && Number(p.round) === Number(round));
+    if (!pk) return "";
+    const when = pk.at ? new Date(Number(pk.at)).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
+    return `<div class="drafted">Pick ${allPicks.indexOf(pk) + 1}${when ? ` · ${esc(when)}` : ""}</div>`;
+  };
   const slotHtml = slots.map(s => {
     const subs = s.chain.slice(1);
     const tail = s.chain[s.chain.length - 1];
     const f = fin(s.riderId);
     return `<div class="slot"><span class="slot-tag">R${s.round}</span>${riderPic(s.riderId)}
-      <div class="row-main tap" data-act="rider" data-rider="${s.riderId}"><div class="row-title"><span class="t">${esc(L.riderName(state, s.riderId))}</span></div>
+      <div class="row-main tap" data-act="rider" data-rider="${s.riderId}"><div class="row-title"><span class="t">${esc(L.riderName(state, s.riderId))}</span></div>${draftedLine(s.round)}
       ${subs.length ? `<div class="chain">${subs.map(id => `↳ <b>${esc(L.riderName(state, id))}</b>${!L.standbyUsed(state, teamId, id) && isAdmin() && !opts.readonly ? ` <a href="#" data-act="unsub" data-team="${teamId}" data-rider="${id}" title="Remove sub (admin)">✕</a>` : " 🔒"}`).join(" ")}</div>` : ""}</div>
       ${last ? `<span class="fin">${f ? "P" + f : `<span class="muted">—</span>`}</span>` : ""}
       ${mine && !opts.readonly ? `<button class="btn sm" data-act="standby" data-team="${teamId}" data-rider="${tail}">${subs.length ? "+ Sub" : "Sub"}</button>` : ""}</div>`;
   }).join("");
   const revHtml = rev ? `<div class="slot"><span class="slot-tag rev">REV</span>${riderPic(rev.riderId)}
-      <div class="row-main tap" data-act="rider" data-rider="${rev.riderId}"><div class="row-title"><span class="t">${esc(L.riderName(state, rev.riderId))}</span></div><div class="chain">Reverse Pick</div></div>
+      <div class="row-main tap" data-act="rider" data-rider="${rev.riderId}"><div class="row-title"><span class="t">${esc(L.riderName(state, rev.riderId))}</span></div><div class="chain">Reverse Pick</div>${draftedLine(3)}</div>
       ${last ? `<span class="fin">${fin(rev.riderId) ? "P" + fin(rev.riderId) : `<span class="muted">—</span>`}</span>` : ""}</div>` : "";
   return `<div class="card"><div class="card-head">
       <div class="inline" style="gap:10px">${opts.inSheet ? "" : avatar(teamId, null, "lg")}<div>${opts.inSheet ? "" : `<div class="card-title" style="font-size:22px">${esc(t.name)}</div>${t.label && !t.wall ? `<div class="team-label-sm">${esc(t.label)}</div>` : ""}`}
@@ -1580,6 +1592,7 @@ const ACTIONS = {
   rider: el => showRiderSheet(Number(el.dataset.rider)),
   sheetback: () => sheetBack(),
   round: el => { ui.round = Number(el.dataset.round); renderAll(true); },
+  rdGo: () => { ui.rdOff = false; ui.rdForce = !window.raceDayActive(); window.raceDayForce(ui.rdForce); goTab("results"); },
   rdOff: () => { ui.rdOff = true; ui.rdForce = false; window.raceDayForce(false); renderAll(true); },
   rdOn: () => { ui.rdOff = false; ui.rdForce = true; window.raceDayForce(true); renderAll(true); },
   trackmap: el => {
