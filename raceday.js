@@ -83,7 +83,7 @@
     return `<div class="rd-who fit">${own.map(o => `<span class="${viewTeams().includes(o.id) ? "me" : ""}" data-rd-team="${o.id}">${esc(L.teamName(state, o.id))}${o.rev ? "💣" : ""}</span>`).join("")}</div>`;
   }
   function riderCell(name, extra) {
-    return `<td class="l"><div class="rd-nm fit">${esc(short(name))}${extra || ""}</div>${owners(ownersOf(name))}</td>`;
+    return `<td class="l"><div class="rd-nm fit" data-rd-rider="${esc(name)}">${esc(short(name))}${extra || ""}</div>${owners(ownersOf(name))}</td>`;
   }
   // Position change: a badge that glows, then fades out after 10 seconds.
   function badge(by, at) {
@@ -256,7 +256,7 @@
     // At this track: pool riders' average 450 finish here, this series only.
     const ts = trackStats(rd.round);
     if (ts && ts.rows.length) {
-      const card = (lab, x) => `<div class="rd-tk"><small>${lab}</small><b class="fit">${esc(short(x.name))}</b><em>${x.avg.toFixed(1)}</em><span>avg finish · ${x.n} race${x.n === 1 ? "" : "s"}</span>${owners(ownersOf(x.name))}</div>`;
+      const card = (lab, x) => `<div class="rd-tk"><small>${lab}</small><b class="fit" data-rd-rider="${esc(x.name)}">${esc(short(x.name))}</b><em>${x.avg.toFixed(1)}</em><span>avg finish · ${x.n} race${x.n === 1 ? "" : "s"}</span>${owners(ownersOf(x.name))}</div>`;
       // Best / worst: drafted riders only (someone in the league has him).
       const drafted = ts.rows.filter(x => ownersOf(x.name).length);
       const pick = drafted.length ? drafted : ts.rows;
@@ -353,7 +353,7 @@
       const k = b.findIndex(r => r.teamId === id), row = b[k];
       if (!row) return "";
       const up = k > 0 ? b[k - 1] : null;
-      const line = (rid, fin, pts, rev) => `<div class="rd-mr"><span class="rd-mr-n fit">${rev ? "💣" : ""}${esc(short(L.riderName(state, rid)))}</span><b>${fin ? nth(fin) : "—"}</b><small>+${pts}</small></div>`;
+      const line = (rid, fin, pts, rev) => `<div class="rd-mr"><span class="rd-mr-n fit" data-rd-rider="${esc(L.riderName(state, rid))}">${rev ? "💣" : ""}${esc(short(L.riderName(state, rid)))}</span><b>${fin ? nth(fin) : "—"}</b><small>+${pts}</small></div>`;
       const riders = (row.lines.slots || []).map(sl => line(sl.riderId, sl.finish, sl.pts, false))
         .concat(row.lines.reverse ? [line(row.lines.reverse.riderId, row.lines.reverse.finish, row.lines.reverse.pts, true)] : []);
       return `<div class="rd-mt"><div class="rd-mt-h"><span class="rd-tm">${esc(row.name)}</span><b>${row.pts}<small>PTS</small></b></div>
@@ -461,6 +461,12 @@
 
   // Tap a team name → that team's riders (a sheet; Race Day stays put).
   document.addEventListener("click", e => {
+    const rEl = e.target.closest && e.target.closest("[data-rd-rider]");
+    if (rEl && rEl.closest(".rd") && typeof showRiderSheet === "function") {
+      const r = L.resolveRider(state, rEl.dataset.rdRider);
+      if (r) { e.preventDefault(); e.stopPropagation(); showRiderSheet(Number(r.id)); }
+      return;
+    }
     const el = e.target.closest && e.target.closest("[data-rd-team]");
     if (!el || !el.closest(".rd") || typeof showTeamSheet !== "function") return;
     e.preventDefault(); e.stopPropagation();

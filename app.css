@@ -346,7 +346,7 @@ main, .sheet-card { zoom: var(--zoom, 1); }
 .sheet-label { font-family: var(--cond); font-weight: 900; text-transform: uppercase; letter-spacing: .5px; font-size: 14px; color: var(--muted); margin: 16px 0 4px; }
 .sheet-cards > .card { margin: 0 0 12px; background: var(--panel-2); }
 .chev { color: var(--muted); font-size: 22px; padding-left: 6px; }
-.cell-link { color: inherit; text-decoration: none; border-bottom: 1px dotted rgba(255,255,255,.25); }
+.cell-link { color: inherit; }
 .live-row { border-color: rgba(255,77,77,.45); }
 .round-nav { display: flex; justify-content: space-between; gap: 8px; margin: -2px 0 12px; }
 .round-nav .btn { max-width: 48%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -837,3 +837,12 @@ html:not(.rd-mode) #rdBelow { display: none; }
 .rd-homelink.live { border-color: var(--accent); }
 /* team view: when each rider was drafted */
 .slot .drafted { font-size: 10.5px; color: var(--muted); margin-top: 1px; }
+
+/* Every team / rider name is a link → underlined */
+.nm-link, .cell-link,
+[data-act="team"] .row-title .t, [data-act="rider"] .row-title .t, button.chip[data-act="team"],
+.rd [data-rd-team] .rd-tm, .rd span[data-rd-team], .rd [data-rd-rider] {
+  color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px;
+  text-decoration-color: rgba(255,255,255,.38); cursor: pointer; }
+.nm-link:hover, .cell-link:hover { text-decoration-color: var(--accent); }
+.rider-drafted { font-size: 13px; color: var(--soft); margin-top: 3px; font-weight: 600; }

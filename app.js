@@ -509,7 +509,7 @@ function heroHtml(ph) {
     }
     const myNext = myNextPickIn(ds);
     return `<div class="hero"><div class="eyebrow"><span class="pulse-dot"></span> Draft live</div>
-      <div class="hero-title">${esc(L.teamName(state, next.teamId))} is picking</div>
+      <div class="hero-title">${teamLink(next.teamId)} is picking</div>
       <div class="hero-sub">${esc(L.pickLabel(next))} · ${ds.made} of ${ds.total} picks made${ph.turnSince ? ` · up for ${esc(timeAgo(ph.turnSince).replace(/ ago$/, ""))}` : ""}</div>
       <div class="hero-row">${myNext != null ? `<span class="chip accent">You're up in ${myNext} pick${myNext === 1 ? "" : "s"}</span>` : ""}<button class="btn sm" data-act="go" data-tab="draft">Draft board</button></div></div>`;
   }
@@ -652,13 +652,23 @@ function liveCard(lv) {
     ${ls.rows.map((r, i) => `<div class="row tap ${isMe(r.teamId) ? "me" : ""}" data-act="team" data-team="${r.teamId}">
       <span class="rank ${i < 3 ? "r" + (i + 1) : ""}">${i + 1}</span>${avatar(r.teamId)}
       <div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span></div>
-      <div class="row-sub clamp2">${esc(liveLine(r.lines))}</div></div>
+      <div class="row-sub clamp2">${liveLine(r.lines)}</div></div>
       <div class="row-end"><div class="num">${r.pts}</div></div></div>`).join("")}</div>`;
 }
+// Tappable names: teams open the team, riders open their card.
+function teamLink(id, txt) { return `<a href="#" class="nm-link" data-act="team" data-team="${id}">${esc(txt == null ? L.teamName(state, id) : txt)}</a>`; }
+function riderLink(id, txt) { return `<a href="#" class="nm-link" data-act="rider" data-rider="${id}">${esc(txt == null ? L.riderName(state, id) : txt)}</a>`; }
+// Draft spot as round.pick ("1.02"); the Reverse Pick is round 3.
+function draftSpot(teamId, round) {
+  const inRound = (state.draftPicks || []).filter(p => Number(p.round) === Number(round)).sort((a, b) => Number(a.at || 0) - Number(b.at || 0));
+  const k = inRound.findIndex(p => Number(p.teamId) === Number(teamId));
+  return k < 0 ? "" : `${Number(round)}.${String(k + 1).padStart(2, "0")}`;
+}
+// liveLine returns HTML (rider names are links).
 function liveLine(lines) {
   if (!lines) return "";
-  const parts = lines.slots.map(s => `${shortName(L.riderName(state, s.riderId))} ${s.finish ? "P" + s.finish : "—"}${s.wc ? " (WC)" : ""}`);
-  if (lines.reverse) parts.push(`💣 ${shortName(L.riderName(state, lines.reverse.riderId))} ${lines.reverse.finish ? "P" + lines.reverse.finish : "—"}`);
+  const parts = lines.slots.map(s => `${riderLink(s.riderId, shortName(L.riderName(state, s.riderId)))} ${s.finish ? "P" + s.finish : "—"}${s.wc ? " (WC)" : ""}`);
+  if (lines.reverse) parts.push(`💣 ${riderLink(lines.reverse.riderId, shortName(L.riderName(state, lines.reverse.riderId)))} ${lines.reverse.finish ? "P" + lines.reverse.finish : "—"}`);
   return parts.join(" · ");
 }
 // Last name only ("Tomac"), unless two riders share it ("H. Lawrence" / "J. Lawrence").
@@ -677,8 +687,8 @@ function draftPulseCard(ph) {
   const recent = state.draftPicks.slice().sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 3);
   const mine = new Set(myTeams());
   return `<div class="card"><div class="card-head"><div class="card-title">Up next</div><button class="card-link" data-act="go" data-tab="draft">Board →</button></div>
-    <div class="order-strip">${upcoming.map((s, i) => `<div class="order-chip ${i === 0 ? "now" : ""} ${isMe(s.teamId) ? "mine" : ""}">${avatar(s.teamId, null, "sm")}<b>${esc(L.teamName(state, s.teamId))}</b>${s.round === 3 ? "Rev " + s.pickInRound : s.round + "." + String(s.pickInRound).padStart(2, "0")}</div>`).join("")}</div>
-    ${recent.length ? `<div class="divider" style="margin:10px 0"></div>${recent.map(p => `<div class="row-sub wrap" style="padding:3px 0"><b style="color:var(--soft)">${esc(L.teamName(state, p.teamId))}</b> took ${esc(L.riderName(state, p.riderId))}${p.round === 3 ? " (Reverse)" : ""} · ${esc(timeAgo(p.at || Date.now()))}</div>`).join("")}` : ""}</div>`;
+    <div class="order-strip">${upcoming.map((s, i) => `<div class="order-chip ${i === 0 ? "now" : ""} ${isMe(s.teamId) ? "mine" : ""}">${avatar(s.teamId, null, "sm")}<b>${teamLink(s.teamId)}</b>${s.round === 3 ? "Rev " + s.pickInRound : s.round + "." + String(s.pickInRound).padStart(2, "0")}</div>`).join("")}</div>
+    ${recent.length ? `<div class="divider" style="margin:10px 0"></div>${recent.map(p => `<div class="row-sub wrap" style="padding:3px 0"><b style="color:var(--soft)">${teamLink(p.teamId)}</b> took ${riderLink(p.riderId)}${p.round === 3 ? " (Reverse)" : ""} · ${esc(timeAgo(p.at || Date.now()))}</div>`).join("")}` : ""}</div>`;
 }
 
 // When a not-yet-drawn wildcard will show up.
@@ -694,13 +704,14 @@ function lastRaceCard() {
   const wcs = L.wildcardPositions(rr);
   const sc = L.scoreRound(state, rr);
   const hit = state.teams.filter(t => (sc.teamFlags[t.id] || {}).wc).map(t => t.name);
-  const top = state.teams.map(t => ({ name: t.name, pts: sc.teamPoints[t.id] || 0 })).sort((a, b) => b.pts - a.pts)[0];
-  const hs = L.holeshotIds(rr).map(id => shortName(L.riderName(state, id)));
+  const hitIds = state.teams.filter(t => (sc.teamFlags[t.id] || {}).wc).map(t => t.id);
+  const top = state.teams.map(t => ({ id: t.id, name: t.name, pts: sc.teamPoints[t.id] || 0 })).sort((a, b) => b.pts - a.pts)[0];
+  const hs = L.holeshotIds(rr).map(id => riderLink(id, shortName(L.riderName(state, id))));
   return `<div class="card tap" data-act="lastrace" data-round="${rr.round}"><div class="card-head"><div class="card-title">Last race</div><span class="card-link">${esc(L.roundName(state, rr.round))} →</span></div>
     <div class="last-race">
-      <div class="lr-row"><span class="lr-k">Wildcard</span><div class="grow"><b>P${wcs[wcs.length - 1] || "–"}</b><span class="lr-s">${wcs.length > 1 ? `Drew P${wcs[0]}, nobody had it. Reshuffled. ` : ""}${hit.length ? `${esc(hit.join(" & "))} +${s.wildcardBonus}` : "Nobody hit it"}</span></div></div>
-      <div class="lr-row"><span class="lr-k">Holeshot</span><div class="grow"><b>${esc(hs.join(" / ") || "–")}</b></div></div>
-      <div class="lr-row"><span class="lr-k">🏆 Top team</span><div class="grow"><b>${esc(top ? top.name : "–")}</b><span class="lr-s">${top ? top.pts + " pts" : ""}</span></div></div>
+      <div class="lr-row"><span class="lr-k">Wildcard</span><div class="grow"><b>P${wcs[wcs.length - 1] || "–"}</b><span class="lr-s">${wcs.length > 1 ? `Drew P${wcs[0]}, nobody had it. Reshuffled. ` : ""}${hit.length ? `${hitIds.map(id => teamLink(id)).join(" & ")} +${s.wildcardBonus}` : "Nobody hit it"}</span></div></div>
+      <div class="lr-row"><span class="lr-k">Holeshot</span><div class="grow"><b>${hs.join(" / ") || "–"}</b></div></div>
+      <div class="lr-row"><span class="lr-k">🏆 Top team</span><div class="grow"><b>${top ? teamLink(top.id, top.name) : "–"}</b><span class="lr-s">${top ? top.pts + " pts" : ""}</span></div></div>
     </div></div>`;
 }
 function standingsCard() {
@@ -710,23 +721,23 @@ function standingsCard() {
   const acct = myAccount();
   const needSub = new Set(riderOutTodos().map(t => t.teamId));
   const riders = id => {
-    const parts = L.teamSlots(state, id).map(sl => shortName(L.riderName(state, sl.riderId)));
+    const parts = L.teamSlots(state, id).map(sl => riderLink(sl.riderId, shortName(L.riderName(state, sl.riderId))));
     const rv = L.reversePick(state, id);
-    if (rv) parts.push(`💣 ${shortName(L.riderName(state, rv.riderId))}`);
+    if (rv) parts.push(`💣 ${riderLink(rv.riderId, shortName(L.riderName(state, rv.riderId)))}`);
     return parts.join(" · ");
   };
   return `<div class="card flush board"><div class="card-head"><div class="card-title">Standings</div><span class="muted small">${last ? `after ${esc(L.roundName(state, last.round))}` : ""}</span></div>
     ${rows.map(r => `<div class="row tap ${isMe(r.teamId) ? "me" : ""}" data-act="team" data-team="${r.teamId}">
       <span class="rank ${last && r.rank === 1 ? "r1" : ""}">${last ? r.rank : "–"}</span>
       <div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span>${teamLabel(r.teamId) ? `<span class="tlabel">${esc(teamLabel(r.teamId))}</span>` : ""}${needSub.has(r.teamId) ? `<span class="pill red">🤕 needs a sub</span>` : ""}${r.move ? `<span class="move ${r.move > 0 ? "up" : "down"}">${r.move > 0 ? "▲" : "▼"}${Math.abs(r.move)}</span>` : ""}</div>
-      <div class="row-sub clamp2">${last ? `+${r.last} last round · ` : ""}${esc(riders(r.teamId))}</div></div>
+      <div class="row-sub clamp2">${last ? `+${r.last} last round · ` : ""}${riders(r.teamId)}</div></div>
       <div class="row-end"><div class="num">${r.total}</div></div></div>`).join("")}</div>`;
 }
 // Home, top: a rider of yours (or your kid's) missed the race → one tap to fix.
 function subAlertCard(outs) {
   return `<div class="card sub-alert">${outs.map(o => `<div class="needs-row">
       <span class="needs-icon">🤕</span>
-      <div class="grow"><b>${esc(L.riderName(state, o.riderId))}</b> missed ${esc(L.roundName(state, o.round))}${o.kid ? ` <span class="muted">(${esc(o.teamName)})</span>` : ""}
+      <div class="grow"><b>${riderLink(o.riderId)}</b> missed ${esc(L.roundName(state, o.round))}${o.kid ? ` <span class="muted">(${esc(o.teamName)})</span>` : ""}
         <div class="row-sub wrap">Pick a sub so ${o.kid ? esc(o.teamName) + " still scores" : "you still score"}.</div></div>
       <button class="btn primary" data-act="standby" data-team="${o.teamId}" data-rider="${o.riderId}">Pick a sub</button></div>`).join("")}</div>`;
 }
@@ -769,8 +780,19 @@ function feedCard(limit) {
   return `<div class="card flush"><div class="card-head"><div class="card-title">League activity</div>${limit && items.length > limit ? `<button class="card-link" data-act="feed">See all</button>` : ""}</div>
     ${shown.length ? shown.map(feedItem).join("") : `<div class="empty small">Draft picks, results and wildcard draws show up here as they happen.</div>`}</div>`;
 }
+// Team and rider names inside free text → links.
+function linkNames(text) {
+  const names = [];
+  state.teams.forEach(t => t.name && names.push({ n: t.name, h: teamLink(t.id, t.name) }));
+  (state.riders || []).forEach(r => r.name && names.push({ n: r.name, h: riderLink(Number(r.id), r.name) }));
+  if (!names.length) return esc(text);
+  names.sort((a, b) => b.n.length - a.n.length);
+  const map = new Map(names.map(x => [esc(x.n), x.h]));
+  const rx = new RegExp(`(^|[^\\w])(${[...map.keys()].map(k => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![\\w])`, "g");
+  return esc(text).replace(rx, (m, pre, nm) => pre + map.get(nm));
+}
 function feedItem(f) {
-  return `<div class="feed-item"><div class="feed-icon">${FEED_ICONS.has(f.icon) ? esc(f.icon) : ""}</div><div><div class="feed-text">${esc(f.text)}</div><div class="feed-time">${esc(timeAgo(f.at))}</div></div></div>`;
+  return `<div class="feed-item"><div class="feed-icon">${FEED_ICONS.has(f.icon) ? esc(f.icon) : ""}</div><div><div class="feed-text">${linkNames(f.text)}</div><div class="feed-time">${esc(timeAgo(f.at))}</div></div></div>`;
 }
 
 // A team's riders: drafted slots with standby chains, plus the Reverse Pick.
@@ -789,19 +811,14 @@ function teamCard(teamId, opts) {
   const outs = riderOutTodos().filter(x => x.teamId === teamId);
   const fin = id => last ? Number((last.positions || {})[id] || 0) : 0;
   const managers = FSMXCore.managersOfTeam({ accounts: accountsMap() }, teamId).map(a => a.name);
-  // Where each rider was drafted: round.pick (1.01, 1.02 … 2.10).
-  const draftedLine = round => {
-    const inRound = (state.draftPicks || []).filter(p => Number(p.round) === Number(round)).sort((a, b) => Number(a.at || 0) - Number(b.at || 0));
-    const k = inRound.findIndex(p => Number(p.teamId) === teamId);
-    return k < 0 ? "" : `<div class="drafted">${Number(round)}.${String(k + 1).padStart(2, "0")}</div>`;
-  };
+  const draftedLine = round => { const d = draftSpot(teamId, round); return d ? `<div class="drafted">${d}</div>` : ""; };
   const slotHtml = slots.map(s => {
     const subs = s.chain.slice(1);
     const tail = s.chain[s.chain.length - 1];
     const f = fin(s.riderId);
     return `<div class="slot"><span class="slot-tag">R${s.round}</span>${riderPic(s.riderId)}
       <div class="row-main tap" data-act="rider" data-rider="${s.riderId}"><div class="row-title"><span class="t">${esc(L.riderName(state, s.riderId))}</span></div>${draftedLine(s.round)}
-      ${subs.length ? `<div class="chain">${subs.map(id => `↳ <b>${esc(L.riderName(state, id))}</b>${!L.standbyUsed(state, teamId, id) && isAdmin() && !opts.readonly ? ` <a href="#" data-act="unsub" data-team="${teamId}" data-rider="${id}" title="Remove sub (admin)">✕</a>` : " 🔒"}`).join(" ")}</div>` : ""}</div>
+      ${subs.length ? `<div class="chain">${subs.map(id => `↳ <b>${riderLink(id)}</b>${!L.standbyUsed(state, teamId, id) && isAdmin() && !opts.readonly ? ` <a href="#" data-act="unsub" data-team="${teamId}" data-rider="${id}" title="Remove sub (admin)">✕</a>` : " 🔒"}`).join(" ")}</div>` : ""}</div>
       ${last ? `<span class="fin">${f ? "P" + f : `<span class="muted">—</span>`}</span>` : ""}
       ${mine && !opts.readonly ? `<button class="btn sm" data-act="standby" data-team="${teamId}" data-rider="${tail}">${subs.length ? "+ Sub" : "Sub"}</button>` : ""}</div>`;
   }).join("");
@@ -832,7 +849,7 @@ function renderDraft() {
   if (ds.open && ds.next) {
     const mine = onClockMine();
     out.push(`<div class="card" style="border-top:3px solid var(--accent)"><div class="card-head"><div class="inline">${avatar(ds.next.teamId, null, "lg")}<div>
-      <div class="eyebrow">${mine ? "Your pick" : "On the clock"}</div><div class="card-title" style="font-size:22px">${esc(L.teamName(state, ds.next.teamId))}</div></div></div>
+      <div class="eyebrow">${mine ? "Your pick" : "On the clock"}</div><div class="card-title" style="font-size:22px">${teamLink(ds.next.teamId)}</div></div></div>
       <div class="row-end"><div class="num sm">${esc(L.pickLabel(ds.next))}</div></div></div>
       ${orderStrip(ds)}</div>`);
     out.push(`<div class="seg"><button class="${ui.draftView === "riders" ? "on" : ""}" data-act="dview" data-v="riders">${mine ? "Make your pick" : "Riders"}</button><button class="${ui.draftView === "board" ? "on" : ""}" data-act="dview" data-v="board">Board · ${ds.made}/${ds.total}</button></div>`);
@@ -849,15 +866,15 @@ function orderStrip(ds) {
   const mine = new Set(myTeams());
   return `<div class="order-strip" id="orderStrip">${seq.map(s => {
     const done = picks.some(p => Number(p.teamId) === s.teamId && Number(p.round) === s.round);
-    return `<div class="order-chip ${s.index === ds.next.index ? "now" : ""} ${done ? "done" : ""} ${isMe(s.teamId) ? "mine" : ""}">${avatar(s.teamId, null, "sm")}<b>${esc(L.teamName(state, s.teamId))}</b>${s.round === 3 ? "Rev" : "Rd " + s.round} · ${s.pickInRound}</div>`;
+    return `<div class="order-chip ${s.index === ds.next.index ? "now" : ""} ${done ? "done" : ""} ${isMe(s.teamId) ? "mine" : ""}">${avatar(s.teamId, null, "sm")}<b>${teamLink(s.teamId)}</b>${s.round === 3 ? "Rev" : "Rd " + s.round} · ${s.pickInRound}</div>`;
   }).join("")}</div>`;
 }
 function availText(rid) {
   const a = L.riderAvailability(state, rid);
   const bits = [];
-  if (a.r1Teams.length) bits.push(`R1 ${a.r1Teams.map(id => L.teamName(state, id)).join(" & ")}`);
-  if (a.r2Teams.length) bits.push(`R2 ${a.r2Teams.map(id => L.teamName(state, id)).join(" & ")}`);
-  if (a.reverseTeams.length) bits.push(`Reverse: ${a.reverseTeams.map(id => L.teamName(state, id)).join(" & ")}`);
+  if (a.r1Teams.length) bits.push(`R1 ${a.r1Teams.map(id => teamLink(id)).join(" & ")}`);
+  if (a.r2Teams.length) bits.push(`R2 ${a.r2Teams.map(id => teamLink(id)).join(" & ")}`);
+  if (a.reverseTeams.length) bits.push(`Reverse: ${a.reverseTeams.map(id => teamLink(id)).join(" & ")}`);
   return bits.join(" · ");
 }
 // "Jan 9 Anaheim" / "1/9 Anaheim" / "2027-01-09 Anaheim" → a season plan.
@@ -1140,7 +1157,7 @@ function pickRows(next, mine) {
   };
   return (open.length ? shown.map(({ r }) => `<div class="row tap" data-act="rider" data-rider="${r.id}">
       <span class="rank">${r.rank || "–"}</span>${riderPic(r.id)}
-      <div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span></div><div class="row-sub">${esc(availText(r.id) || "Available")}</div></div>
+      <div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span></div><div class="row-sub">${availText(r.id) || "Available"}</div></div>
       ${mine ? `<button class="btn sm primary" data-act="pick" data-rider="${r.id}">Pick</button>` : ""}</div>`).join("") : `<div class="empty small">Nobody${q ? " matching" : ""} is available for this pick.</div>`)
     + (open.length > cap ? `<button class="btn sm more-btn" data-act="dall">Show all ${open.length} available</button>` : "")
     + (gone.length ? `<div class="gone-head">Not available · ${gone.length}</div>` + gone.map(({ r, err }) => `<div class="row tap gone" data-act="rider" data-rider="${r.id}">
@@ -1333,19 +1350,19 @@ function roundDetail(info, rr) {
   const sc = L.scoreRound(state, rr);
   const rows = state.teams.map(t => ({ id: t.id, name: t.name, pts: sc.teamPoints[t.id] || 0, f: sc.teamFlags[t.id] || {} })).sort((a, b) => b.pts - a.pts || a.name.localeCompare(b.name));
   const wcs = L.wildcardPositions(rr);
-  const hs = L.holeshotIds(rr).map(id => shortName(L.riderName(state, id)));
+  const hs = L.holeshotIds(rr).map(id => riderLink(id, shortName(L.riderName(state, id))));
   const mine = new Set(myTeams());
   return [`<div class="card"><div class="eyebrow">Round ${info.round} · ${esc(fmtDay(info.startsAt))}</div>
       <div class="hero-title" style="font-size:28px">${esc(info.name)}</div>
       <div class="row-sub">${esc([info.venue, info.city].filter((x, i, a) => x && a.indexOf(x) === i).join(" · "))}${rr.source ? ` · ${esc(rr.source)}` : ""}</div>
       <div class="stat-row">
         <div class="stat"><span>Wildcard</span><b>P${wcs[wcs.length - 1] || "–"}</b>${wcs.length > 1 ? `<div class="tiny muted">drew P${wcs[0]}, reshuffled</div>` : ""}</div>
-        <div class="stat"><span>Holeshot</span><b>${esc(hs.join(" / ") || "–")}</b></div>
-        <div class="stat"><span>Top team</span><b>${esc(rows[0] ? rows[0].name : "–")}</b></div>
+        <div class="stat"><span>Holeshot</span><b>${hs.join(" / ") || "–"}</b></div>
+        <div class="stat"><span>Top team</span><b>${rows[0] ? teamLink(rows[0].id, rows[0].name) : "–"}</b></div>
       </div></div>`,
     `<div class="card flush board"><div class="card-head"><div class="card-title">Points</div></div>
       ${rows.map((r, i) => `<div class="row tap ${isMe(r.id) ? "me" : ""}" data-act="breakdown" data-round="${info.round}" data-team="${r.id}"><span class="rank ${i === 0 ? "r1" : ""}">${i + 1}</span>
-        <div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span></div><div class="row-sub clamp2">${esc(liveLine(sc.lines[r.id]))}</div></div>
+        <div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span></div><div class="row-sub clamp2">${liveLine(sc.lines[r.id])}</div></div>
         <div class="row-end"><div class="num">${r.pts}</div><div class="tiny">${r.f.wc ? '<span class="tag">WC</span>' : ""}${r.f.hs ? '<span class="tag">HS</span>' : ""}</div></div></div>`).join("")}</div>`,
     finishingOrder(rr.positions, "Finishing order", rr)];
 }
@@ -1393,7 +1410,7 @@ function renderLeague() {
   out.push(`<div class="card flush"><div class="card-head"><div class="card-title">Members</div><span class="muted small">${state.teams.length} teams</span></div>
     ${state.teams.map(t => {
       const m = FSMXCore.managersOfTeam({ accounts: accountsMap() }, t.id).map(a => a.name);
-      return `<div class="row">${avatar(t.id)}<div class="row-main"><div class="row-title"><span class="t">${esc(t.name)}</span>${t.id === FSMXCore.ADMIN_TEAM_ID ? `<span class="pill gold">admin</span>` : ""}</div><div class="row-sub">${m.length ? "Run by " + esc(m.join(" & ")) : "Not signed in yet"}</div></div></div>`;
+      return `<div class="row">${avatar(t.id)}<div class="row-main"><div class="row-title"><span class="t">${teamLink(t.id, t.name)}</span>${t.id === FSMXCore.ADMIN_TEAM_ID ? `<span class="pill gold">admin</span>` : ""}</div><div class="row-sub">${m.length ? "Run by " + esc(m.join(" & ")) : "Not signed in yet"}</div></div></div>`;
     }).join("")}</div>`);
   return out.join("");
 }
@@ -1994,7 +2011,7 @@ function openStandbySheet(teamId, outRiderId) {
   const best = pool[0];
   const row = r => `<div class="row tap" data-act="rider" data-rider="${r.id}" data-name="${esc(L.normName(r.name))}">${riderPic(r.id)}<div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span></div><div class="row-sub wrap">${esc(why(r))}</div></div><button class="btn sm primary" data-act="sbpick" data-team="${teamId}" data-out="${outRiderId}" data-rider="${r.id}">Use</button></div>`;
   showSheet(`Pick a sub`, `
-    <div class="sub-explain"><b>${esc(outName)}</b> missed ${last ? esc(L.roundName(state, last.round)) : "the last race"}. Choose a rider to fill in for ${own ? "you" : esc(L.teamName(state, teamId))}.
+    <div class="sub-explain"><b>${riderLink(outRiderId, outName)}</b> missed ${last ? esc(L.roundName(state, last.round)) : "the last race"}. Choose a rider to fill in for ${own ? "you" : esc(L.teamName(state, teamId))}.
       <div class="row-sub wrap" style="margin-top:6px">Scores ${pct}% when ${esc(shortName(outName))} misses. <b>Your pick is final.</b></div></div>
     ${best ? `<div class="sub-best"><div class="sub-best-k">Best choice</div><div class="inline tap" data-act="rider" data-rider="${best.id}" style="gap:10px">${riderPic(best.id, 44)}<div><div class="sub-best-name">${esc(best.name)}</div><div class="row-sub wrap">${esc(why(best))}</div></div></div>
       <button class="btn primary sub-go" data-act="sbpick" data-team="${teamId}" data-out="${outRiderId}" data-rider="${best.id}">Use ${esc(best.name)}</button></div>
@@ -2073,9 +2090,9 @@ function showRiderSheet(riderId, opts) {
   if (!r) return;
   const a = L.riderAvailability(state, riderId);
   const own = [];
-  a.r1Teams.forEach(id => own.push({ id, how: "Round 1" }));
-  a.r2Teams.forEach(id => own.push({ id, how: "Round 2" }));
-  a.reverseTeams.forEach(id => own.push({ id, how: "Reverse Pick" }));
+  a.r1Teams.forEach(id => own.push({ id, how: `Round 1 · Pick ${draftSpot(id, 1)}` }));
+  a.r2Teams.forEach(id => own.push({ id, how: `Round 2 · Pick ${draftSpot(id, 2)}` }));
+  a.reverseTeams.forEach(id => own.push({ id, how: `💣 Reverse Pick · ${draftSpot(id, 3)}` }));
   state.teams.forEach(t => L.teamSlots(state, t.id).forEach(sl => { if (sl.chain.indexOf(riderId) > 0) own.push({ id: t.id, how: `Standby for ${shortName(L.riderName(state, sl.riderId))}` }); }));
   const scored = L.scoredRounds(state);
   const lv = liveNow();
@@ -2088,7 +2105,7 @@ function showRiderSheet(riderId, opts) {
     const tabs = `<div class="seg" style="margin-bottom:12px"><button class="${ui.riderTab !== "news" ? "on" : ""}" data-act="rtab" data-v="stats">Stats</button><button class="${ui.riderTab === "news" ? "on" : ""}" data-act="rtab" data-v="news">News</button></div>`;
     const admin = isAdmin() ? `<div class="sheet-label">Admin</div><div class="hero-row" style="margin-top:0"><button class="btn sm" data-act="riderphoto" data-rider="${riderId}">${rr.photoManual ? "Change photo" : "Upload photo"}</button>${rr.photoManual ? `<button class="btn sm" data-act="riderphotodel" data-rider="${riderId}">Use automatic photo</button>` : ""}${!L.riderInUse(state, riderId) ? `<button class="btn sm red" data-act="removerider" data-rider="${riderId}">Keep out of pool</button>` : ""}</div><div class="tiny muted" style="margin-top:6px">Photo: square, 400 × 400 px, face centered.</div>` : "";
     return `<div data-rinfo="${esc(r.name)}"></div>
-    <div class="rider-hero">${riderPic(riderId, 96)}<div style="flex:1;min-width:0"><div class="rider-hero-name">${esc(r.name)}</div>${r.rank ? `<div class="row-sub">Pool rank #${r.rank}</div>` : ""}</div>${myAccount() ? `<button class="rbell ${followsRider(riderId) ? "on" : ""}" data-act="rfollow" data-rider="${riderId}" aria-label="News alerts">${followsRider(riderId) ? "🔔" : "🔕"}</button>` : ""}</div>
+    <div class="rider-hero">${riderPic(riderId, 96)}<div style="flex:1;min-width:0"><div class="rider-hero-name">${esc(r.name)}</div>${r.rank ? `<div class="row-sub">Pool rank #${r.rank}</div>` : ""}${own.filter(o => !/^Standby/.test(o.how)).map(o => `<div class="rider-drafted">${esc(o.how.replace(/^💣 Reverse Pick · /, "💣 Reverse · ").replace(/^Round \d · Pick /, "Pick "))} · ${teamLink(o.id)}</div>`).join("")}</div>${myAccount() ? `<button class="rbell ${followsRider(riderId) ? "on" : ""}" data-act="rfollow" data-rider="${riderId}" aria-label="News alerts">${followsRider(riderId) ? "🔔" : "🔕"}</button>` : ""}</div>
     ${tabs}
     <div class="rpane-news ${ui.riderTab === "news" ? "" : "hidden"}"><div id="rnews">${newsHtml(r)}</div></div>
     <div class="rpane-stats ${ui.riderTab === "news" ? "hidden" : ""}">
