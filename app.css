@@ -846,3 +846,10 @@ html:not(.rd-mode) #rdBelow { display: none; }
   text-decoration-color: rgba(255,255,255,.38); cursor: pointer; }
 .nm-link:hover, .cell-link:hover { text-decoration-color: var(--accent); }
 .rider-drafted { font-size: 13px; color: var(--soft); margin-top: 3px; font-weight: 600; }
+/* Only the top name gets the underline; names under it (riders under a team,
+   owners under a rider, subs, activity lines) stay tappable but plain. */
+.row-sub .nm-link, .chain .nm-link, .feed-text .nm-link[data-act="rider"], .row-sub.wrap .nm-link,
+.lr-s .nm-link, .rd .rd-who span[data-rd-team], .rider-drafted .nm-link { text-decoration: none; }
+.nm-link, .cell-link, [data-act="team"] .row-title .t, [data-act="rider"] .row-title .t, button.chip[data-act="team"],
+.rd [data-rd-team] .rd-tm, .rd [data-rd-rider] { text-decoration-color: rgba(255,255,255,.22); }
+.row-sub b > .nm-link[data-act="team"] { text-decoration: underline; }
