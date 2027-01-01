@@ -1603,7 +1603,8 @@ const ACTIONS = {
     try { await navigator.clipboard.writeText(url); showToast("Link copied. Send it to whoever's joining.", "success"); } catch (e) { prompt("Copy this link:", url); }
   },
   feed: () => showSheet("League activity", `<div class="card flush" style="border:0;background:none">${(state.feed || []).slice().sort((a, b) => b.at - a.at).map(feedItem).join("")}</div>`),
-  team: el => { const id = Number(el.dataset.team); if (myTeams().includes(id) && !el.closest(".sheet")) { ui.team = id; goTab("team"); } else showTeamSheet(id); },
+  // Any team name (yours included) opens that team's card.
+  team: el => showTeamSheet(Number(el.dataset.team)),
   myteam: el => { ui.team = Number(el.dataset.team); renderAll(true); },
   revack: () => { try { localStorage.setItem(revAckKey(), "1"); } catch (e) {} renderAll(true); },
   backin: el => answerInOut(Number(el.dataset.team), "in").then(ok => ok && showToast("You're in! 🏁", "success")),
