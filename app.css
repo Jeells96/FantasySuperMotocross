@@ -730,3 +730,25 @@ body.tut-open { overflow: hidden; }
 .rd-mr b { font-family: var(--mono); font-size: 10px; width: 28px; text-align: right; }
 .rd-mr small { font-family: var(--mono); font-size: 9px; color: var(--accent); width: 24px; text-align: right; }
 .rd-panel > footer { white-space: nowrap; }
+/* one team (kids via the picker) */
+.rd-mine.one { grid-template-columns: 1fr; }
+.rd-mine.one .rd-mrs { display: block; }
+.big-text .rd-mine.one .rd-mrs { grid-template-columns: 1fr; }
+.rd-mine.one .rd-mr { min-width: 0; }
+.rd-mine.one .rd-mt-r { font-size: 10px; }
+.rd-pick { font: inherit; font-size: 10px; font-weight: 800; letter-spacing: .3px; color: var(--accent); background-color: #0a0d10; border: 1px solid rgba(255,90,31,.45); border-radius: 4px; padding: 3px 18px 3px 7px; appearance: none; -webkit-appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, var(--accent) 50%), linear-gradient(-45deg, transparent 50%, var(--accent) 50%); background-position: right 8px center, right 4px center; background-size: 4px 4px; background-repeat: no-repeat; }
+.rd-panel > header { min-height: 30px; box-sizing: border-box; }
+/* matched side-by-side boxes */
+.rd-pair { align-items: stretch; }
+.rd-pair .rd-panel { display: flex; flex-direction: column; margin-bottom: 8px; }
+.rd-pair .rd-body { flex: 1 1 auto; min-height: 0; }
+.rd-pair .rd-panel.scrolls .rd-body { overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.rd-pair .rd-body.more { -webkit-mask-image: linear-gradient(#000 calc(100% - 26px), transparent); mask-image: linear-gradient(#000 calc(100% - 26px), transparent); }
+.rd-pair .rd-t thead th { position: sticky; top: 0; z-index: 1; background: #0f1419; }
+.rd-pair .rd-t tbody td { height: 34px; box-sizing: border-box; padding-top: 2px; padding-bottom: 2px; }
+.rd-pair .rd-segs.fill { margin-top: 0; }
+.rd-t td.n .rd-badge { display: block; width: max-content; margin: 1px 0 0 -2px; font-size: 6.5px; padding: 0 2px; line-height: 1.35; vertical-align: 0; }
+.rd-center { width: calc(50% - 4px); margin: 0 auto; }
+.big-text .rd-center { width: auto; }
+.rd-chip small { display: block; font-size: 7.5px; color: var(--muted); font-family: var(--mono); margin-top: 1px; }

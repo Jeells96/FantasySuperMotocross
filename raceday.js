@@ -1,7 +1,7 @@
 // ═══ RACE DAY ═══════════════════════════════════════════════════════════════
 // Replaces the Results tab on race day: a live "race control" screen.
 //   pre       countdown + the day's timeline · your teams · last round | its top 10
-//   practice  your riders · latest 450 Group A session | combined (or Q1)
+//   practice  your riders · Quali 1 | Quali 2 · combined qualifying (centered)
 //   heats     lap bar · your riders (in / on track / waiting) · live race | main line-up
 //   main      lap bar · your teams live · leaderboard | running order
 // Lists sit side by side (stacked at big text). Nothing is ever cut off: a
@@ -20,8 +20,21 @@
 //   rd.lastRound  scored round result (pre-race)
 
 (function () {
-  const STAGES = [["pre", "Pre-race"], ["practice", "Practice"], ["heats", "Heats · LCQ"], ["main", "Main event"]];
+  const STAGES = [["pre", "Pre-race"], ["practice", "Qualifying"], ["heats", "Heats · LCQ"], ["main", "Main event"]];
   const BADGE_MS = 10000;
+
+  // ── Whose view: your own team; a parent can switch to a kid's team ────────
+  function viewTeam() {
+    const all = myTeams();
+    let saved = NaN; try { saved = Number(localStorage.getItem("rdTeam")); } catch (e) {}
+    return all.includes(saved) ? saved : all[0];
+  }
+  const viewTeams = () => { const v = viewTeam(); return v == null ? [] : [v]; };
+  function teamPicker() {
+    const all = myTeams();
+    if (all.length < 2) return "";
+    return `<select class="rd-pick" aria-label="Whose team">${all.map(id => `<option value="${id}"${id === viewTeam() ? " selected" : ""}>${esc(L.teamName(state, id))}</option>`).join("")}</select>`;
+  }
 
   // ── Who has whom ─────────────────────────────────────────────────────────
   function riderByName(name) { const n = String(name || "").toLowerCase().trim(); return (state.riders || []).find(x => x.name.toLowerCase().trim() === n); }
@@ -36,11 +49,11 @@
     });
     return out;
   }
-  const mineIn = own => own.some(o => myTeams().includes(o.id));
+  const mineIn = own => own.some(o => viewTeams().includes(o.id));
   // My teams' riders: [{ riderId, name, teamId, rev }]
   function myRiders() {
     const out = [];
-    myTeams().forEach(id => {
+    viewTeams().forEach(id => {
       L.teamSlots(state, id).forEach(s => out.push({ riderId: s.riderId, name: L.riderName(state, s.riderId), teamId: id, rev: false }));
       const rp = L.reversePick(state, id);
       if (rp) out.push({ riderId: rp.riderId, name: L.riderName(state, rp.riderId), teamId: id, rev: true });
@@ -56,7 +69,7 @@
   function clock(ms) { return new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); }
   function owners(own) {
     if (!own.length) return `<div class="rd-who fit">&nbsp;</div>`;
-    return `<div class="rd-who fit">${own.map(o => `<span class="${myTeams().includes(o.id) ? "me" : ""}">${esc(L.teamName(state, o.id))}${o.rev ? "💣" : ""}</span>`).join("")}</div>`;
+    return `<div class="rd-who fit">${own.map(o => `<span class="${viewTeams().includes(o.id) ? "me" : ""}">${esc(L.teamName(state, o.id))}${o.rev ? "💣" : ""}</span>`).join("")}</div>`;
   }
   function riderCell(name, extra) {
     return `<td class="l"><div class="rd-nm fit">${esc(short(name))}${extra || ""}</div>${owners(ownersOf(name))}</td>`;
@@ -70,7 +83,7 @@
   const pair = (a, b) => `<div class="rd-pair"><div class="rd-col">${a}</div><div class="rd-col">${b}</div></div>`;
   function panel(h, body, opts) {
     opts = opts || {};
-    return `<section class="rd-panel${opts.cls ? " " + opts.cls : ""}"><header><span class="fit">${h}</span>${opts.right ? `<em>${opts.right}</em>` : ""}</header>${body}${opts.foot ? `<footer>${opts.foot}</footer>` : ""}</section>`;
+    return `<section class="rd-panel${opts.cls ? " " + opts.cls : ""}"><header><span class="fit">${h}</span>${opts.right ? `<em>${opts.right}</em>` : ""}</header>${opts.top || ""}<div class="rd-body">${body}</div>${opts.foot ? `<footer>${opts.foot}</footer>` : ""}</section>`;
   }
   function countdown(at) {
     const s = Math.max(0, Math.floor((at - Date.now()) / 1000));
@@ -109,20 +122,19 @@
   const fill = (items, cols, cls) => items.concat(Array.from({ length: (cols - items.length % cols) % cols }, () => `<div class="${cls} blank"></div>`));
   function myTeamsPanel(rows) {
     if (!rows.length) return "";
-    rows = fill(rows, 2, "rd-mt");
-    return panel("YOUR TEAMS", `<div class="rd-mine">${rows.join("")}</div>`, { cls: "accent" });
+    return panel("YOUR TEAM", `<div class="rd-mine one">${rows.join("")}</div>`, { cls: "accent", right: teamPicker() });
   }
   function pre(rd) {
     const std = L.standings(state);
     const leader = std[0];
     const out = [panel("QUALIFYING STARTS IN", `<div class="rd-count">${countdown(rd.qualAt)}${dayTimeline(rd)}
       ${typeof weatherLine === "function" ? weatherLine(rd.round).replace('class="wx"', 'class="wx rd-wx"') : ""}</div>`)];
-    out.push(myTeamsPanel(myTeams().map(id => {
+    out.push(myTeamsPanel(viewTeams().map(id => {
       const st = std.find(s => s.teamId === id) || {};
       const behind = leader && st.total != null ? leader.total - st.total : 0;
       const riders = myRiders().filter(m => m.teamId === id);
       return `<div class="rd-mt"><div class="rd-mt-h"><span class="rd-tm">${esc(L.teamName(state, id))}</span><b>${st.total != null ? st.total : 0}<small>PTS</small></b></div>
-        <div class="rd-mt-s">${st.rank ? `${ordinal(st.rank)} of ${std.length}` : ""}${behind > 0 ? ` · ${behind} behind 1st` : st.rank === 1 ? " · leading" : ""}</div>
+        <div class="rd-mt-s">${st.rank ? `${ordinal(st.rank)} of ${std.length}` : ""}${behind > 0 ? ` · ${behind} point${behind === 1 ? "" : "s"} behind 1st` : st.rank === 1 ? " · leading" : ""}</div>
         <div class="rd-mt-r fit">${riders.map(m => `<span>${m.rev ? "💣" : ""}${esc(short(m.name))}</span>`).join("")}</div></div>`;
     })));
     const rr = rd.lastRound;
@@ -133,7 +145,7 @@
       const max = Math.max(1, ...teams.map(t => t.pts));
       const top = Object.entries(rr.positions || {}).sort((a, b) => a[1] - b[1]).slice(0, 10);
       out.push(pair(
-        panel(`LAST ROUND · ${esc(info.name).toUpperCase()}`, `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">TEAM</th><th class="b">PTS</th></tr></thead><tbody>${teams.map((x, k) => `<tr class="${myTeams().includes(x.id) ? "me" : ""}"><td class="n">${k + 1}</td><td class="l"><div class="rd-tm fit">${esc(x.name)}</div><div class="rd-bar"><i style="width:${x.pts / max * 100}%"></i></div></td><td class="b">${x.pts}</td></tr>`).join("")}</tbody></table>`,
+        panel(`LAST ROUND · ${esc(info.name).toUpperCase()}`, `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">TEAM</th><th class="b">PTS</th></tr></thead><tbody>${teams.map((x, k) => `<tr class="${viewTeams().includes(x.id) ? "me" : ""}"><td class="n">${k + 1}</td><td class="l"><div class="rd-tm fit">${esc(x.name)}</div><div class="rd-bar"><i style="width:${x.pts / max * 100}%"></i></div></td><td class="b">${x.pts}</td></tr>`).join("")}</tbody></table>`,
           { foot: `<button class="rd-link" data-act="round" data-round="${rr.round}">Full results ›</button>` }),
         panel("450 TOP 10", `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">RIDER · WHO HAS HIM</th></tr></thead><tbody>${top.map(([id, p]) => { const nm = L.riderName(state, id); return `<tr class="${mineIn(ownersOf(nm)) ? "me" : ""}"><td class="n">${p}</td>${riderCell(nm)}</tr>`; }).join("")}</tbody></table>`)
       ));
@@ -142,22 +154,26 @@
   }
 
   // ── Practice ─────────────────────────────────────────────────────────────
+  // Qualifying: Quali 1 | Quali 2 side by side, the official Combined
+  // Qualifying (sets gate picks and heat split) centered underneath.
   function practice(rd) {
     const p = rd.practice || {};
-    const NAMES = { q1: "GROUP A · QUALI 1", q2: "GROUP A · QUALI 2", overall: "COMBINED" };
-    const left = p.live || (p.q2 && p.q2.length ? "q2" : "q1");
-    const right = p.overall && p.overall.length ? "overall" : left === "q2" ? "q1" : null;
     const gapSec = g => parseFloat(String(g || "0").replace("+", "")) || 0;
-    const list = k => `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">RIDER</th><th class="t">BEST</th></tr></thead><tbody>${(p[k] || []).map(r => `<tr class="${mineIn(ownersOf(r.name)) ? "me" : ""}"><td class="n">${r.pos}</td>${riderCell(r.name)}<td class="t">${esc(lapT(r.best))}<div class="rd-gapbar"><i style="width:${Math.min(100, gapSec(r.gap) / 3 * 100)}%"></i></div></td></tr>`).join("") || `<tr><td></td><td class="l rd-dim">No times yet</td><td></td></tr>`}</tbody></table>`;
-    // Your riders' best spot so far (latest list)
-    const src = p[right === "overall" ? "overall" : left] || [];
-    const chips = myRiders().filter((m, i, a) => a.findIndex(x => x.riderId === m.riderId) === i).map(m => {
-      const row = src.find(r => r.name === m.name);
-      return `<div class="rd-chip${row ? "" : " dim"}"><span class="fit">${m.rev ? "💣" : ""}${esc(short(m.name))}</span><b>${row ? "P" + row.pos : "—"}</b></div>`;
+    const list = k => (p[k] || []).length
+      ? `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">RIDER · WHO HAS HIM</th><th class="t">BEST</th></tr></thead><tbody>${p[k].map(r => `<tr class="${mineIn(ownersOf(r.name)) ? "me" : ""}"><td class="n">${r.pos}</td>${riderCell(r.name)}<td class="t">${esc(lapT(r.best))}<div class="rd-gapbar"><i style="width:${Math.min(100, gapSec(r.gap) / 3 * 100)}%"></i></div></td></tr>`).join("")}</tbody></table>`
+      : `<div class="rd-empty">${k === "overall" ? "Posted after Quali 2" : "No times yet"}</div>`;
+    const sess = (k, name) => panel(`${p.live === k ? `<span class="pulse-dot"></span>` : ""}${name}`, list(k), { right: p.live === k ? "ON TRACK" : "" });
+    const has = k => (p[k] || []).length > 0;
+    const spot = (k, nm) => { const r = (p[k] || []).find(x => x.name === nm); return r ? r.pos : null; };
+    const seen = new Set();
+    const chips = myRiders().filter(m => !seen.has(m.riderId) && seen.add(m.riderId)).map(m => {
+      const c = spot("overall", m.name), q1 = spot("q1", m.name), q2 = spot("q2", m.name);
+      const big = c || q2 || q1;
+      return `<div class="rd-chip${big ? "" : " dim"}"><span class="fit">${m.rev ? "💣" : ""}${esc(short(m.name))}</span><b>${big ? "P" + big : "—"}</b><small class="fit">Q1 ${q1 ? "P" + q1 : "—"} · Q2 ${q2 ? "P" + q2 : "—"}</small></div>`;
     });
-    return panel(`YOUR RIDERS · ${right === "overall" ? "COMBINED" : NAMES[left].replace("GROUP A · ", "")}`, `<div class="rd-chips">${fill(chips, 3, "rd-chip").join("")}</div>`, { cls: "accent" }) +
-      pair(panel(`${p.live === left ? `<span class="pulse-dot"></span>` : ""}${NAMES[left]}`, list(left), { right: p.live === left ? "ON TRACK" : "" }),
-        right ? panel(NAMES[right], list(right)) : panel(NAMES.overall, `<div class="rd-empty">Posted after Quali 2</div>`)) +
+    return panel(`YOUR RIDERS · ${has("overall") ? "COMBINED" : has("q2") ? "QUALI 2" : "QUALI 1"}`, `<div class="rd-chips">${fill(chips, 3, "rd-chip").join("")}</div>`, { cls: "accent", right: teamPicker() }) +
+      pair(sess("q1", "QUALI 1"), sess("q2", "QUALI 2")) +
+      `<div class="rd-center">${panel("COMBINED QUALIFYING", list("overall"), { foot: "Sets gate picks and who’s in which heat" })}</div>` +
       panel("HEATS START IN", `<div class="rd-count sm">${countdown(rd.heatsAt)}</div>`);
   }
 
@@ -165,7 +181,7 @@
   function raceTable(s, cut, wc) {
     const rows = s.rows.map(r => {
       const isWc = wc && r.pos === wc;
-      return `<tr class="${mineIn(ownersOf(r.name)) ? "me" : ""}${cut && r.pos === cut ? " cut" : ""}${isWc ? " wc" : ""}"><td class="n">${r.pos}</td>${riderCell(r.name, badge(r.movedBy, r.movedAt))}<td class="t">${r.pos === 1 ? `<span class="rd-lead">LEADER</span>` : `+${esc(r.gap)}`}${isWc ? `<div class="rd-wc">WILDCARD</div>` : ""}</td></tr>`;
+      return `<tr class="${mineIn(ownersOf(r.name)) ? "me" : ""}${cut && r.pos === cut ? " cut" : ""}${isWc ? " wc" : ""}"><td class="n">${r.pos}${badge(r.movedBy, r.movedAt)}</td>${riderCell(r.name)}<td class="t">${r.pos === 1 ? `<span class="rd-lead">LEADER</span>` : `+${esc(r.gap)}`}${isWc ? `<div class="rd-wc">WILDCARD</div>` : ""}</td></tr>`;
     }).join("");
     return `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">RIDER · WHO HAS HIM</th><th class="t">BEHIND</th></tr></thead><tbody>${rows}</tbody></table>`;
   }
@@ -181,13 +197,13 @@
       return `<div class="rd-st ${st[0]}"><span class="fit">${m.rev ? "💣" : ""}${esc(short(m.name))}</span><b>${st[1]}</b></div>`;
     });
     const slots = Array.from({ length: 22 }, (_, i) => g[i] || null);
-    const lineup = `<div class="rd-segs fill" style="--n:22">${slots.map(x => `<i class="${x ? "on" : ""}${x && mineIn(ownersOf(x.name)) ? " me" : ""}"></i>`).join("")}</div>
-      <table class="rd-t"><thead><tr><th class="n"></th><th class="l">RIDER</th><th class="sm">VIA</th></tr></thead><tbody>${slots.map((x, i) => x
+    const meter = `<div class="rd-segs fill" style="--n:22">${slots.map(x => `<i class="${x ? "on" : ""}${x && mineIn(ownersOf(x.name)) ? " me" : ""}"></i>`).join("")}</div>`;
+    const lineup = `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">RIDER</th><th class="sm">VIA</th></tr></thead><tbody>${slots.map((x, i) => x
         ? `<tr class="${mineIn(ownersOf(x.name)) ? "me" : ""}"><td class="n">${i + 1}</td>${riderCell(x.name)}<td class="sm">${esc(x.from)}</td></tr>`
         : `<tr class="open"><td class="n">${i + 1}</td><td class="l" colspan="2"><div class="rd-open">open</div></td></tr>`).join("")}</tbody></table>`;
-    return lapBar(s) + panel("YOUR RIDERS", `<div class="rd-sts">${fill(status, 3, "rd-st").join("")}</div>`, { cls: "accent" }) +
+    return lapBar(s) + panel("YOUR RIDERS", `<div class="rd-sts">${fill(status, 3, "rd-st").join("")}</div>`, { cls: "accent", right: teamPicker() }) +
       pair(panel(`<span class="pulse-dot"></span>${esc(title(s.name))}`, raceTable(s, cut, 0), { foot: `<span class="rd-cutkey"></span> top ${cut} → main${s.kind === "heat" ? " · rest → LCQ" : ""}` }),
-        panel("MAIN EVENT LINE-UP", lineup, { right: `${g.length}/22` }));
+        panel("MAIN EVENT LINE-UP", lineup, { right: `${g.length}/22`, top: meter }));
   }
 
   function main(rd) {
@@ -196,7 +212,7 @@
     const max = Math.max(1, ...b.map(r => r.pts));
     const live = { round: rd.round.round, positions: Object.fromEntries(s.rows.map(r => { const x = riderByName(r.name); return x ? [x.id, r.pos] : null; }).filter(Boolean)) };
     const ls = L.liveScores(state, live);
-    const mine = myTeams().map(id => {
+    const mine = viewTeams().map(id => {
       const k = b.findIndex(r => r.teamId === id);
       const row = b[k], ln = ls && ls.rows.find(r => r.teamId === id);
       if (!row || !ln) return "";
@@ -205,10 +221,10 @@
       const riders = (ln.lines.slots || []).map(sl => line(sl.riderId, sl.finish, sl.pts, false))
         .concat(ln.lines.reverse ? [line(ln.lines.reverse.riderId, ln.lines.reverse.finish, ln.lines.reverse.pts, true)] : []);
       return `<div class="rd-mt"><div class="rd-mt-h"><span class="rd-tm">${esc(row.name)}</span><b>${row.pts}<small>PTS</small></b></div>
-        <div class="rd-mt-s">${ordinal(k + 1)} tonight${up ? (up.pts === row.pts ? ` · tied with ${esc(up.name)}` : ` · ${up.pts - row.pts} behind ${esc(up.name)}`) : " · leading"}</div>
+        <div class="rd-mt-s">${ordinal(k + 1)} tonight${up ? (up.pts === row.pts ? ` · tied with ${esc(up.name)}` : ` · ${up.pts - row.pts} point${up.pts - row.pts === 1 ? "" : "s"} behind ${esc(up.name)}`) : " · leading"}</div>
         <div class="rd-mrs">${riders.join("")}</div></div>`;
     }).filter(Boolean);
-    const board = `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">TEAM</th><th class="ss">SEASON</th><th class="b">TONIGHT</th></tr></thead><tbody>${b.map((r, k) => `<tr class="${myTeams().includes(r.teamId) ? "me" : ""}"><td class="n">${k + 1}</td><td class="l"><div class="rd-tm fit">${esc(r.name)}${badge(r.movedBy, r.movedAt)}</div><div class="rd-bar"><i style="width:${r.pts / max * 100}%"></i></div></td><td class="ss">${r.season}</td><td class="b">${r.pts}</td></tr>`).join("")}</tbody></table>`;
+    const board = `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">TEAM</th><th class="ss">SEASON</th><th class="b">TONIGHT</th></tr></thead><tbody>${b.map((r, k) => `<tr class="${viewTeams().includes(r.teamId) ? "me" : ""}"><td class="n">${k + 1}${badge(r.movedBy, r.movedAt)}</td><td class="l"><div class="rd-tm fit">${esc(r.name)}</div><div class="rd-bar"><i style="width:${r.pts / max * 100}%"></i></div></td><td class="ss">${r.season}</td><td class="b">${r.pts}</td></tr>`).join("")}</tbody></table>`;
     return lapBar(s) + myTeamsPanel(mine) +
       pair(panel("LEADERBOARD", board, { right: "IF IT ENDED NOW", foot: wc ? `<span class="rd-wckey">WILDCARD</span> P${wc} pays +${L.settings(state).wildcardBonus}` : "" }),
         panel("RUNNING ORDER", raceTable(s, 0, wc)));
@@ -226,7 +242,7 @@
     const groups = {};
     root.querySelectorAll(".rd .fit").forEach(el => {
       el.style.fontSize = ""; el.classList.remove("wrap");
-      const kind = el.classList.contains("rd-nm") ? "nm" : el.classList.contains("rd-who") ? "who" : el.classList.contains("rd-tm") ? "tm" : el.classList.contains("rd-mt-r") ? "mtr" : el.classList.contains("rd-mr-n") ? "mr" : el.closest(".rd-chip, .rd-st") ? "chip" : "solo";
+      const kind = el.classList.contains("rd-nm") || el.classList.contains("rd-tm") ? "name" : el.classList.contains("rd-who") ? "who" : el.classList.contains("rd-mt-r") ? "mtr" : el.classList.contains("rd-mr-n") ? "mr" : el.closest(".rd-chip, .rd-st") ? "chip" : "solo";
       let fs = parseFloat(getComputedStyle(el).fontSize);
       const base = fs;
       while (el.scrollWidth > el.clientWidth + 0.5 && fs > 5.5) { fs -= 0.5; el.style.fontSize = fs + "px"; }
@@ -239,6 +255,44 @@
       if (el.scrollWidth > el.clientWidth + 0.5) el.classList.add("wrap");   // still too long: wrap, never cut
     }));
   };
+  // Side-by-side boxes: same height (the shorter list's, at least ~9 rows);
+  // the longer one scrolls inside with its column heads pinned.
+  function equalize(root) {
+    root.querySelectorAll(".rd-pair").forEach(pr => {
+      const ps = [...pr.querySelectorAll(":scope > .rd-col > .rd-panel")];
+      if (ps.length !== 2) return;
+      ps.forEach(p => { p.style.height = ""; p.classList.remove("scrolls"); });
+      if (getComputedStyle(pr).gridTemplateColumns.split(" ").length < 2) return;   // stacked (big text)
+      const hs = ps.map(p => p.getBoundingClientRect().height);
+      const row = (pr.querySelector(".rd-t tbody tr") || {}).offsetHeight || 34;
+      let target = Math.min(Math.max(...hs), Math.max(Math.min(...hs), row * 9 + 80));
+      if (Math.max(...hs) - target < row * 2) target = Math.max(...hs);   // nearly equal: grow, don't scroll
+      ps.forEach((p, k) => {
+        p.style.height = target + "px";
+        const b = p.querySelector(".rd-body");
+        if (hs[k] > target + 1 && b) { p.classList.add("scrolls"); shade(b); b.onscroll = () => shade(b); }
+      });
+    });
+  }
+  function shade(b) { b.classList.toggle("more", b.scrollTop + b.clientHeight < b.scrollHeight - 2); }
+  const fitOnly = window.raceDayFit;
+  window.raceDayFit = function (root) { root = root || document; fitOnly(root); equalize(root); };
+
+  // Picking a kid's team redraws with the last snapshot.
+  let last = null;
+  const draw = window.renderRaceDay;
+  window.renderRaceDay = function (rd) { last = rd; return draw(rd); };
+  document.addEventListener("change", e => {
+    const sel = e.target.closest && e.target.closest(".rd-pick");
+    if (!sel || !last) return;
+    try { localStorage.setItem("rdTeam", sel.value); } catch (err) {}
+    const host = sel.closest(".rd").parentElement;
+    const y = window.scrollY;
+    host.innerHTML = draw(last);
+    window.raceDayFit(host);
+    window.scrollTo(0, y);
+  });
+
   window.raceDayTick = function () {
     const now = Date.now();
     document.querySelectorAll("[data-rd-cd]").forEach(el => {
