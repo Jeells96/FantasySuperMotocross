@@ -1229,7 +1229,9 @@ function renderMyTeam() {
 function teamLabel(id) { const t = teamById(id); return t && t.label ? t.label : ""; }
 function teamWall(id, inSheet) {
   const t = teamById(id);
-  if (!t || !t.wall) return "";
+  if (!t) return "";
+  // No photo yet: whoever runs the team gets a spot to add one.
+  if (!t.wall) return myTeams().includes(id) ? `<button class="team-wall add${inSheet ? " in-sheet" : ""}" data-act="teamwall" data-team="${id}"><span>📷</span><b>Add a team photo</b>${t.label ? `<div class="team-wall-label">${esc(t.label)}</div>` : ""}</button>` : "";
   return `<div class="team-wall${inSheet ? " in-sheet" : ""}" style="background-image:url('${esc(t.wall)}');background-position:${esc(t.wallPos || "50% 50%")}">${t.label ? `<div class="team-wall-label">${esc(t.label)}</div>` : ""}</div>`;
 }
 function teamCustomize(id) {
