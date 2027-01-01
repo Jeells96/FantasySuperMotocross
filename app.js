@@ -789,13 +789,11 @@ function teamCard(teamId, opts) {
   const outs = riderOutTodos().filter(x => x.teamId === teamId);
   const fin = id => last ? Number((last.positions || {})[id] || 0) : 0;
   const managers = FSMXCore.managersOfTeam({ accounts: accountsMap() }, teamId).map(a => a.name);
-  // When each rider was drafted: overall pick number + date/time.
-  const allPicks = (state.draftPicks || []).slice().sort((a, b) => Number(a.at || 0) - Number(b.at || 0));
+  // Where each rider was drafted: round.pick (1.01, 1.02 … 2.10).
   const draftedLine = round => {
-    const pk = allPicks.find(p => Number(p.teamId) === teamId && Number(p.round) === Number(round));
-    if (!pk) return "";
-    const when = pk.at ? new Date(Number(pk.at)).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
-    return `<div class="drafted">Pick ${allPicks.indexOf(pk) + 1}${when ? ` · ${esc(when)}` : ""}</div>`;
+    const inRound = (state.draftPicks || []).filter(p => Number(p.round) === Number(round)).sort((a, b) => Number(a.at || 0) - Number(b.at || 0));
+    const k = inRound.findIndex(p => Number(p.teamId) === teamId);
+    return k < 0 ? "" : `<div class="drafted">${Number(round)}.${String(k + 1).padStart(2, "0")}</div>`;
   };
   const slotHtml = slots.map(s => {
     const subs = s.chain.slice(1);
