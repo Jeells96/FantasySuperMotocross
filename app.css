@@ -861,3 +861,4 @@ html:not(.rd-mode) #rdBelow { display: none; }
 .team-wall.add b { font-size: 15px; font-weight: 800; }
 .team-wall.add .team-wall-label { color: var(--muted); }
 .slot-tag.rev { font-style: normal; font-size: 18px; letter-spacing: 0; }
+#dialogMessage { white-space: pre-line; }

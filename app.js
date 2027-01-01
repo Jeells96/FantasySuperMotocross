@@ -1634,8 +1634,12 @@ const ACTIONS = {
   standby: el => openStandbySheet(Number(el.dataset.team), Number(el.dataset.rider)),
   sbpick: el => {
     const team = Number(el.dataset.team), out = Number(el.dataset.out), rep = Number(el.dataset.rider);
-    customConfirm(`${L.riderName(state, rep)} fills in whenever ${L.riderName(state, out)} misses a race. This is final and can’t be undone.`, () => addStandbyFor(team, out, rep),
-      { title: `Use ${L.riderName(state, rep)}?`, okText: "Yes, use him" });
+    // Not needed yet (nobody on this team has missed a race) → say so first.
+    const early = !riderOutTodos().some(t => Number(t.teamId) === team);
+    const msg = (early ? `⚠️ You don't need a sub until ${L.riderName(state, out)} misses a race.\n\n` : "")
+      + (early ? `🔒 ${L.riderName(state, rep)} gets locked in as the sub. This can’t be undone.` : `${L.riderName(state, rep)} fills in whenever ${L.riderName(state, out)} misses a race.\n\n🔒 This is final and can’t be undone.`);
+    customConfirm(msg, () => addStandbyFor(team, out, rep),
+      { title: `Use ${L.riderName(state, rep)}?`, okText: early ? "Set anyway" : "Yes, use him" });
   },
   unsub: (el, e) => { e.preventDefault(); removeStandbyFor(Number(el.dataset.team), Number(el.dataset.rider)); },
   // Admin
@@ -2021,8 +2025,8 @@ function openStandbySheet(teamId, outRiderId) {
   const best = pool[0];
   const row = r => `<div class="row tap" data-act="rider" data-rider="${r.id}" data-name="${esc(L.normName(r.name))}">${riderPic(r.id)}<div class="row-main"><div class="row-title"><span class="t">${esc(r.name)}</span></div><div class="row-sub wrap">${esc(why(r))}</div></div><button class="btn sm primary" data-act="sbpick" data-team="${teamId}" data-out="${outRiderId}" data-rider="${r.id}">Use</button></div>`;
   showSheet(`Pick a sub`, `
-    <div class="sub-explain"><b>${riderLink(outRiderId, outName)}</b> missed ${last ? esc(L.roundName(state, last.round)) : "the last race"}. Choose a rider to fill in for ${own ? "you" : esc(L.teamName(state, teamId))}.
-      <div class="row-sub wrap" style="margin-top:6px">Scores ${pct}% when ${esc(shortName(outName))} misses. <b>Your pick is final.</b></div></div>
+    <div class="sub-explain">${riderOutTodos().some(t => Number(t.teamId) === teamId) ? `<b>${riderLink(outRiderId, outName)}</b> missed ${last ? esc(L.roundName(state, last.round)) : "the last race"}. Choose a rider to fill in for ${own ? "you" : esc(L.teamName(state, teamId))}.` : `Choose who fills in if <b>${riderLink(outRiderId, outName)}</b> misses a race.`}
+      <div class="row-sub wrap" style="margin-top:6px">Scores ${pct}% when ${esc(shortName(outName))} misses.</div></div>
     ${best ? `<div class="sub-best"><div class="sub-best-k">Best choice</div><div class="inline tap" data-act="rider" data-rider="${best.id}" style="gap:10px">${riderPic(best.id, 44)}<div><div class="sub-best-name">${esc(best.name)}</div><div class="row-sub wrap">${esc(why(best))}</div></div></div>
       <button class="btn primary sub-go" data-act="sbpick" data-team="${teamId}" data-out="${outRiderId}" data-rider="${best.id}">Use ${esc(best.name)}</button></div>
       ${pool.length > 1 ? `<div class="sheet-label">Or pick someone else</div>
