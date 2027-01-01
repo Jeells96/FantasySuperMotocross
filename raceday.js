@@ -18,9 +18,20 @@
 //   rd.transfers  spots that go to the main from the live race (9 heat, 4 LCQ)
 //   rd.board      [{ teamId, name, pts, season, movedBy, movedAt }]
 //   rd.lastRound  scored round result (pre-race)
+//   rd.points     { tables: [{ label: "SX"|"MX"|"PLAYOFF"|"SMX", rows: [{ name, points }] }] } (pre-race)
+//   rd.prior      earlier races tonight, MX Moto 1 / Triple Crown Races 1-2: [{ name: pos }]
+//   rd.practice.heatOf  { name: 1|2 } from the official heat sheets (else odd/even)
+// Formats: Supercross (heats, LCQ, main) · Triple Crown (LCQ, 3 races) ·
+// Motocross and SMX (Moto 1, Moto 2). Stage keys stay pre/practice/heats/main.
 
 (function () {
-  const STAGES = [["pre", "Pre-race"], ["practice", "Qualifying"], ["heats", "Heats · LCQ"], ["main", "Main event"]];
+  function fmt(rd) {
+    const series = (state.season || {}).series || "sx";
+    if (series !== "sx") return { id: series, stages: [["pre", "Pre-race"], ["practice", "Qualifying"], ["heats", "Moto 1"], ["main", "Moto 2"]], next: "MOTO 1", line: ["Qualifying", "Moto 1", "Moto 2"], races: 2, race: "MOTO" };
+    if (L.isTripleCrown(state, rd.round.round)) return { id: "tc", stages: [["pre", "Pre-race"], ["practice", "Qualifying"], ["heats", "LCQ"], ["main", "Races 1·2·3"]], next: "THE LCQ", line: ["Qualifying", "LCQ", "Race 1"], races: 3, race: "RACE" };
+    return { id: "sx", stages: [["pre", "Pre-race"], ["practice", "Qualifying"], ["heats", "Heats · LCQ"], ["main", "Main event"]], next: "HEATS", line: ["Qualifying", "Heats", "Main event"], races: 1, race: "MAIN" };
+  }
+  const nth = n => (typeof ordinal === "function" ? ordinal(Number(n)) : n);
   const BADGE_MS = 10000;
 
   // ── Whose view: your own team; a parent can switch to a kid's team ────────
@@ -80,6 +91,12 @@
     if (!by || !at || age > BADGE_MS) return "";
     return `<span class="rd-badge ${by > 0 ? "up" : "dn"}" style="animation-delay:-${age}ms" data-until="${Number(at) + BADGE_MS}">${by > 0 ? "▲" : "▼"}${Math.abs(by)}</span>`;
   }
+  // Two-way switch (e.g. last round: League | Race). Remembers the pick.
+  function segPick(k, d) { try { return localStorage.getItem("rdSeg_" + k) || d; } catch (e) { return d; } }
+  function segSwitch(k, opts) {
+    const on = segPick(k, opts[0][0]);
+    return `<div class="rd-seg" data-rd-seg="${k}" style="--i:${Math.max(0, opts.findIndex(o => o[0] === on))}">${opts.map(o => `<button type="button" data-v="${o[0]}" class="${o[0] === on ? "on" : ""}">${o[1]}</button>`).join("")}<i></i></div>`;
+  }
   const pair = (a, b) => `<div class="rd-pair"><div class="rd-col">${a}</div><div class="rd-col">${b}</div></div>`;
   function panel(h, body, opts) {
     opts = opts || {};
@@ -93,6 +110,7 @@
   // ── Header: where / clock / stage rail ───────────────────────────────────
   function head(rd) {
     const r = rd.round;
+    const STAGES = fmt(rd).stages;
     const i = STAGES.findIndex(s => s[0] === rd.stage);
     const live = rd.stage === "heats" || rd.stage === "main" || (rd.stage === "practice" && rd.practice && rd.practice.live);
     return `<div class="rd-hud">
@@ -104,6 +122,13 @@
 
   // Lap progress: one segment per lap (main) — "LAP 14 OF 20".
   function lapBar(s) {
+    if (s.timeLeft != null && s.timeTotal) {
+      const pct = Math.max(0, Math.min(100, (1 - s.timeLeft / s.timeTotal) * 100));
+      const mmss = t => `${Math.floor(t / 60)}:${two(Math.floor(t % 60))}`;
+      return `<div class="rd-lapbar"><div class="rd-lapbar-t"><span><span class="pulse-dot"></span>${esc(title(s.name))}</span><b>${mmss(s.timeLeft)}<small> LEFT</small></b></div>
+        <div class="rd-clockbar"><i style="width:${pct}%"></i></div>
+        <div class="rd-lapbar-b"><span>LAP ${s.lap || 0}${s.extraLaps ? ` · THEN +${s.extraLaps} LAPS` : ""}</span><span>FAST LAP <b>${esc(lapT(s.fastest))}</b> ${esc(short(s.fastestBy))}</span></div></div>`;
+    }
     if (s.lap == null || s.lapsLeft == null) return "";
     const total = s.lap + s.lapsLeft;
     return `<div class="rd-lapbar"><div class="rd-lapbar-t"><span><span class="pulse-dot"></span>${esc(title(s.name))}</span><b>LAP ${s.lap}<small> OF ${total}</small></b></div>
@@ -113,7 +138,8 @@
 
   // ── Pre-race ─────────────────────────────────────────────────────────────
   function dayTimeline(rd) {
-    const pts = [[rd.qualAt, "Qualifying"], [rd.heatsAt, "Heats"], [rd.mainAt, "Main event"]].filter(p => p[0]);
+    const f = fmt(rd);
+    const pts = [[rd.qualAt, f.line[0]], [rd.heatsAt, f.line[1]], [rd.mainAt, f.line[2]]].filter(p => p[0]);
     const a = pts[0][0] - 3600e3, b = pts[pts.length - 1][0] + 3600e3;
     const pct = t => Math.max(0, Math.min(100, (t - a) / (b - a) * 100));
     return `<div class="rd-line"><div class="rd-line-bar"><i style="width:${pct(Date.now())}%"></i>${pts.map(p => `<b style="left:${pct(p[0])}%"></b>`).join("")}<u style="left:${pct(Date.now())}%"></u></div>
@@ -144,10 +170,19 @@
       const teams = (state.teams || []).map(t => ({ id: t.id, name: t.name, pts: Number(tp[t.id] || 0) })).sort((a, b) => b.pts - a.pts);
       const max = Math.max(1, ...teams.map(t => t.pts));
       const top = Object.entries(rr.positions || {}).sort((a, b) => a[1] - b[1]).slice(0, 10);
+      const tabs = (rd.points && rd.points.tables) || [];
+      const main = tabs[0], smx = tabs.find(t => t.label === "SMX" && t !== main);
+      const ptsOf = (t, nm) => { const x = t && t.rows.find(r => L.normName(r.name) === L.normName(nm)); return x ? x.points : "—"; };
+      const topPanel = main
+        ? panel(`450 ${main.label === "PLAYOFF" ? "SMX PLAYOFF" : main.label} POINTS · TOP 10`, `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">RIDER</th><th class="pt">${main.label === "PLAYOFF" ? "" : main.label + "<br>"}PTS</th>${smx ? `<th class="pt">SMX<br>PTS</th>` : ""}</tr></thead><tbody>${main.rows.slice(0, 10).map((x, k) => `<tr class="${mineIn(ownersOf(x.name)) ? "me" : ""}"><td class="n">${k + 1}</td>${riderCell(x.name)}<td class="pt b2">${x.points}</td>${smx ? `<td class="pt">${ptsOf(smx, x.name)}</td>` : ""}</tr>`).join("")}</tbody></table>`,
+            { foot: smx ? `SMX = SX + MX added up` : "Championship points" })
+        : panel("450 TOP 10 · LAST ROUND", `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">RIDER · WHO HAS HIM</th></tr></thead><tbody>${top.map(([id, p]) => { const nm = L.riderName(state, id); return `<tr class="${mineIn(ownersOf(nm)) ? "me" : ""}"><td class="n">${p}</td>${riderCell(nm)}</tr>`; }).join("")}</tbody></table>`);
       out.push(pair(
-        panel(`LAST ROUND · ${esc(info.name).toUpperCase()}`, `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">TEAM</th><th class="b">PTS</th></tr></thead><tbody>${teams.map((x, k) => `<tr class="${viewTeams().includes(x.id) ? "me" : ""}"><td class="n">${k + 1}</td><td class="l"><div class="rd-tm fit">${esc(x.name)}</div><div class="rd-bar"><i style="width:${x.pts / max * 100}%"></i></div></td><td class="b">${x.pts}</td></tr>`).join("")}</tbody></table>`,
-          { foot: `<button class="rd-link" data-act="round" data-round="${rr.round}">Full results ›</button>` }),
-        panel("450 TOP 10", `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">RIDER · WHO HAS HIM</th></tr></thead><tbody>${top.map(([id, p]) => { const nm = L.riderName(state, id); return `<tr class="${mineIn(ownersOf(nm)) ? "me" : ""}"><td class="n">${p}</td>${riderCell(nm)}</tr>`; }).join("")}</tbody></table>`)
+        panel(`LAST ROUND · ${esc(info.name).toUpperCase()}`, `<div class="rd-seg-body">
+          <table class="rd-t seg-league"><thead><tr><th class="n"></th><th class="l">TEAM</th><th class="b">PTS</th></tr></thead><tbody>${teams.map((x, k) => `<tr class="${viewTeams().includes(x.id) ? "me" : ""}"><td class="n">${k + 1}</td><td class="l"><div class="rd-tm fit">${esc(x.name)}</div><div class="rd-bar"><i style="width:${x.pts / max * 100}%"></i></div></td><td class="b">${x.pts}</td></tr>`).join("")}</tbody></table>
+          <table class="rd-t seg-race"><thead><tr><th class="n"></th><th class="l">RIDER · WHO HAD HIM</th></tr></thead><tbody>${Object.entries(rr.positions || {}).sort((a, b) => a[1] - b[1]).slice(0, 22).map(([id, p]) => { const nm = L.riderName(state, id); return `<tr class="${mineIn(ownersOf(nm)) ? "me" : ""}"><td class="n">${p}</td>${riderCell(nm)}</tr>`; }).join("")}</tbody></table></div>`,
+          { foot: `<button class="rd-link" data-act="round" data-round="${rr.round}">Full results ›</button>`, top: segSwitch("last", [["league", "🏆 League"], ["race", "🏁 Race"]]), cls: `seg-on-${segPick("last", "league")}` }),
+        topPanel
       ));
     }
     return out.join("");
@@ -159,8 +194,12 @@
   function practice(rd) {
     const p = rd.practice || {};
     const gapSec = g => parseFloat(String(g || "0").replace("+", "")) || 0;
+    const f = fmt(rd);
+    // Supercross: combined qualifying splits the heats (official sheet, else odd/even; top 40 race).
+    const heatOf = r => f.id !== "sx" ? 0 : (p.heatOf && p.heatOf[r.name]) || (r.pos <= 40 ? (r.pos % 2 ? 1 : 2) : -1);
+    const heatTag = r => { const h = heatOf(r); return !h ? "" : h < 0 ? `<div class="rd-heat out">DNQ</div>` : `<div class="rd-heat h${h}">HEAT ${h}</div>`; };
     const list = k => (p[k] || []).length
-      ? `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">RIDER · WHO HAS HIM</th><th class="t">BEST</th></tr></thead><tbody>${p[k].map(r => `<tr class="${mineIn(ownersOf(r.name)) ? "me" : ""}"><td class="n">${r.pos}</td>${riderCell(r.name)}<td class="t">${esc(lapT(r.best))}<div class="rd-gapbar"><i style="width:${Math.min(100, gapSec(r.gap) / 3 * 100)}%"></i></div></td></tr>`).join("")}</tbody></table>`
+      ? `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">RIDER · WHO HAS HIM</th><th class="t">BEST</th></tr></thead><tbody>${p[k].map(r => `<tr class="${mineIn(ownersOf(r.name)) ? "me" : ""}"><td class="n">${r.pos}</td>${riderCell(r.name)}<td class="t">${esc(lapT(r.best))}${k === "overall" && f.id === "sx" ? heatTag(r) : `<div class="rd-gapbar"><i style="width:${Math.min(100, gapSec(r.gap) / 3 * 100)}%"></i></div>`}</td></tr>`).join("")}</tbody></table>`
       : `<div class="rd-empty">${k === "overall" ? "Posted after Quali 2" : "No times yet"}</div>`;
     const sess = (k, name) => panel(`${p.live === k ? `<span class="pulse-dot"></span>` : ""}${name}`, list(k), { right: p.live === k ? "ON TRACK" : "" });
     const has = k => (p[k] || []).length > 0;
@@ -169,12 +208,13 @@
     const chips = myRiders().filter(m => !seen.has(m.riderId) && seen.add(m.riderId)).map(m => {
       const c = spot("overall", m.name), q1 = spot("q1", m.name), q2 = spot("q2", m.name);
       const big = c || q2 || q1;
-      return `<div class="rd-chip${big ? "" : " dim"}"><span class="fit">${m.rev ? "💣" : ""}${esc(short(m.name))}</span><b>${big ? "P" + big : "—"}</b><small class="fit">Q1 ${q1 ? "P" + q1 : "—"} · Q2 ${q2 ? "P" + q2 : "—"}</small></div>`;
+      const h = c ? heatOf({ name: m.name, pos: c }) : 0;
+      return `<div class="rd-chip${big ? "" : " dim"}"><span class="fit">${m.rev ? "💣" : ""}${esc(short(m.name))}</span><b>${big ? nth(big) : "—"}${h > 0 ? `<i class="rd-heat h${h}">HEAT ${h}</i>` : h < 0 ? `<i class="rd-heat out">DNQ</i>` : ""}</b><small class="fit">Q1 ${q1 ? nth(q1) : "—"} · Q2 ${q2 ? nth(q2) : "—"}</small></div>`;
     });
-    return panel(`YOUR RIDERS · ${has("overall") ? "COMBINED" : has("q2") ? "QUALI 2" : "QUALI 1"}`, `<div class="rd-chips">${fill(chips, 3, "rd-chip").join("")}</div>`, { cls: "accent", right: teamPicker() }) +
+    return panel(`${f.next} ${f.id === "sx" ? "START" : "STARTS"} IN`, `<div class="rd-count sm">${countdown(rd.heatsAt)}</div>`) +
+      panel(`YOUR RIDERS · ${has("overall") ? "COMBINED" : has("q2") ? "QUALI 2" : "QUALI 1"}`, `<div class="rd-chips">${fill(chips, 3, "rd-chip").join("")}</div>`, { cls: "accent", right: teamPicker() }) +
       pair(sess("q1", "QUALI 1"), sess("q2", "QUALI 2")) +
-      `<div class="rd-center">${panel("COMBINED QUALIFYING", list("overall"), { foot: "Sets gate picks and who’s in which heat" })}</div>` +
-      panel("HEATS START IN", `<div class="rd-count sm">${countdown(rd.heatsAt)}</div>`);
+      `<div class="rd-center">${panel("COMBINED QUALIFYING", list("overall"), { foot: f.id === "sx" ? "Sets gate picks and who’s in which heat" : f.id === "tc" ? "Sets gate picks · top 18 → races" : "Top 40 make the gate" })}</div>`;
   }
 
   // ── Live race table (narrow) ─────────────────────────────────────────────
@@ -187,51 +227,68 @@
   }
 
   function heats(rd) {
-    const s = rd.session, g = rd.grid || [], cut = rd.transfers;
+    const s = rd.session, g = rd.grid || [], cut = rd.transfers, tc = fmt(rd).id === "tc";
     const inGrid = n => g.find(x => x.name === n);
     const onTrack = n => s.rows.find(r => r.name === n);
     const seen = new Set();
     const status = myRiders().filter(m => !seen.has(m.riderId) && seen.add(m.riderId)).map(m => {
       const gr = inGrid(m.name), tr = onTrack(m.name);
-      const st = gr ? ["in", "IN THE MAIN", gr.from] : tr ? (tr.pos <= cut ? ["go", `P${tr.pos} · MAKING IT`, "on track"] : ["risk", `P${tr.pos} · ${s.kind === "lcq" ? "OUT" : "TO LCQ"}`, "on track"]) : ["wait", "NOT YET", ""];
+      const st = gr ? ["in", tc ? "IN THE RACES" : "IN THE MAIN", gr.from] : tr ? (tr.pos <= cut ? ["go", `${nth(tr.pos)} · MAKING IT`, "on track"] : ["risk", `${nth(tr.pos)} · ${s.kind === "lcq" ? "OUT" : "TO LCQ"}`, "on track"]) : ["wait", "NOT YET", ""];
       return `<div class="rd-st ${st[0]}"><span class="fit">${m.rev ? "💣" : ""}${esc(short(m.name))}</span><b>${st[1]}</b></div>`;
     });
     const slots = Array.from({ length: 22 }, (_, i) => g[i] || null);
     const meter = `<div class="rd-segs fill" style="--n:22">${slots.map(x => `<i class="${x ? "on" : ""}${x && mineIn(ownersOf(x.name)) ? " me" : ""}"></i>`).join("")}</div>`;
     const lineup = `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">RIDER</th><th class="sm">VIA</th></tr></thead><tbody>${slots.map((x, i) => x
-        ? `<tr class="${mineIn(ownersOf(x.name)) ? "me" : ""}"><td class="n">${i + 1}</td>${riderCell(x.name)}<td class="sm">${esc(x.from)}</td></tr>`
+        ? `<tr class="${mineIn(ownersOf(x.name)) ? "me" : ""}"><td class="n">${i + 1}</td>${riderCell(x.name)}<td class="sm">${String(x.from).replace(/\bP(\d+)\b/, (m, n) => nth(n)).replace(/^Q\b/, "QUALI").split(" ").map(w => `<div>${esc(w)}</div>`).join("")}</td></tr>`
         : `<tr class="open"><td class="n">${i + 1}</td><td class="l" colspan="2"><div class="rd-open">open</div></td></tr>`).join("")}</tbody></table>`;
     return lapBar(s) + panel("YOUR RIDERS", `<div class="rd-sts">${fill(status, 3, "rd-st").join("")}</div>`, { cls: "accent", right: teamPicker() }) +
-      pair(panel(`<span class="pulse-dot"></span>${esc(title(s.name))}`, raceTable(s, cut, 0), { foot: `<span class="rd-cutkey"></span> top ${cut} → main${s.kind === "heat" ? " · rest → LCQ" : ""}` }),
-        panel("MAIN EVENT LINE-UP", lineup, { right: `${g.length}/22`, top: meter }));
+      pair(panel(`<span class="pulse-dot"></span>${esc(title(s.name))}`, raceTable(s, cut, 0), { foot: `<span class="rd-cutkey"></span> top ${cut} → ${tc ? "races" : "main"}${s.kind === "heat" ? " · rest → LCQ" : ""}` }),
+        panel(tc ? "TRIPLE CROWN LINE-UP" : "MAIN EVENT LINE-UP", lineup, { right: `${g.length}/22`, top: meter }));
   }
 
   function main(rd) {
-    const s = rd.session, b = rd.board || [];
+    const f = fmt(rd), s = rd.session, prior = rd.prior || [];
     const wc = L.announcedWildcard(state, rd.round.round);
+    const idOf = nm => { const x = riderByName(nm); return x ? x.id : null; };
+    const cur = Object.fromEntries(s.rows.map(r => [idOf(r.name), r.pos]).filter(x => x[0]));
+    // Overall so far: MX motos and Triple Crown races add up (lowest total wins; ties → latest race).
+    const races = prior.map(m => Object.fromEntries(Object.entries(m).map(([nm, p]) => [idOf(nm), p]).filter(x => x[0]))).concat([cur]);
+    const overall = races.length > 1 ? L.tripleCrownOverall(races) : cur;
+    const ls = L.liveScores(state, { round: rd.round.round, positions: overall });
+    const std = L.standings(state);
+    const moves = rd.moves || {};
+    const b = ls.rows.map(r => Object.assign({ season: ((std.find(x => x.teamId === r.teamId) || {}).total || 0) + r.pts }, r, moves[r.teamId] || {}));
     const max = Math.max(1, ...b.map(r => r.pts));
-    const live = { round: rd.round.round, positions: Object.fromEntries(s.rows.map(r => { const x = riderByName(r.name); return x ? [x.id, r.pos] : null; }).filter(Boolean)) };
-    const ls = L.liveScores(state, live);
     const mine = viewTeams().map(id => {
-      const k = b.findIndex(r => r.teamId === id);
-      const row = b[k], ln = ls && ls.rows.find(r => r.teamId === id);
-      if (!row || !ln) return "";
+      const k = b.findIndex(r => r.teamId === id), row = b[k];
+      if (!row) return "";
       const up = k > 0 ? b[k - 1] : null;
-      const line = (id, fin, pts, rev) => `<div class="rd-mr"><span class="rd-mr-n fit">${rev ? "💣" : ""}${esc(short(L.riderName(state, id)))}</span><b>${fin ? "P" + fin : "—"}</b><small>+${pts}</small></div>`;
-      const riders = (ln.lines.slots || []).map(sl => line(sl.riderId, sl.finish, sl.pts, false))
-        .concat(ln.lines.reverse ? [line(ln.lines.reverse.riderId, ln.lines.reverse.finish, ln.lines.reverse.pts, true)] : []);
+      const line = (rid, fin, pts, rev) => `<div class="rd-mr"><span class="rd-mr-n fit">${rev ? "💣" : ""}${esc(short(L.riderName(state, rid)))}</span><b>${fin ? nth(fin) : "—"}</b><small>+${pts}</small></div>`;
+      const riders = (row.lines.slots || []).map(sl => line(sl.riderId, sl.finish, sl.pts, false))
+        .concat(row.lines.reverse ? [line(row.lines.reverse.riderId, row.lines.reverse.finish, row.lines.reverse.pts, true)] : []);
       return `<div class="rd-mt"><div class="rd-mt-h"><span class="rd-tm">${esc(row.name)}</span><b>${row.pts}<small>PTS</small></b></div>
-        <div class="rd-mt-s">${ordinal(k + 1)} tonight${up ? (up.pts === row.pts ? ` · tied with ${esc(up.name)}` : ` · ${up.pts - row.pts} point${up.pts - row.pts === 1 ? "" : "s"} behind ${esc(up.name)}`) : " · leading"}</div>
+        <div class="rd-mt-s">${nth(k + 1)} ${races.length > 1 ? "overall " : ""}tonight${up ? (up.pts === row.pts ? ` · tied with ${esc(up.name)}` : ` · ${up.pts - row.pts} point${up.pts - row.pts === 1 ? "" : "s"} behind ${esc(up.name)}`) : " · leading"}</div>
         <div class="rd-mrs">${riders.join("")}</div></div>`;
     }).filter(Boolean);
     const board = `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">TEAM</th><th class="ss">SEASON</th><th class="b">TONIGHT</th></tr></thead><tbody>${b.map((r, k) => `<tr class="${viewTeams().includes(r.teamId) ? "me" : ""}"><td class="n">${k + 1}${badge(r.movedBy, r.movedAt)}</td><td class="l"><div class="rd-tm fit">${esc(r.name)}</div><div class="rd-bar"><i style="width:${r.pts / max * 100}%"></i></div></td><td class="ss">${r.season}</td><td class="b">${r.pts}</td></tr>`).join("")}</tbody></table>`;
+    // Running order; after the first moto/race it also shows each rider's overall.
+    const ovr = races.length > 1;
+    const rows = s.rows.map(r => {
+      const id = idOf(r.name), o = id ? overall[id] : null;
+      const isWc = wc && (ovr ? o === wc : r.pos === wc);
+      return `<tr class="${mineIn(ownersOf(r.name)) ? "me" : ""}${isWc ? " wc" : ""}"><td class="n">${r.pos}${badge(r.movedBy, r.movedAt)}</td>${riderCell(r.name)}<td class="t">${r.pos === 1 ? `<span class="rd-lead">LEADER</span>` : `+${esc(r.gap)}`}${ovr ? `<div class="rd-ovr${isWc ? " wcb" : ""}">${o ? nth(o) : "—"} OVR</div>` : isWc ? `<div class="rd-wc">WILDCARD</div>` : ""}</td></tr>`;
+    }).join("");
+    const order = `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">RIDER · WHO HAS HIM</th><th class="t">BEHIND</th></tr></thead><tbody>${rows}</tbody></table>`;
+    const n = races.length;
+    const which = f.races > 1 ? `${f.race} ${n} OF ${f.races}` : "";
     return lapBar(s) + myTeamsPanel(mine) +
-      pair(panel("LEADERBOARD", board, { right: "IF IT ENDED NOW", foot: wc ? `<span class="rd-wckey">WILDCARD</span> P${wc} pays +${L.settings(state).wildcardBonus}` : "" }),
-        panel("RUNNING ORDER", raceTable(s, 0, wc)));
+      pair(panel("LEADERBOARD", board, { right: "IF IT ENDED NOW", foot: wc ? `<span class="rd-wckey">WILDCARD</span> ${nth(wc)}${ovr || f.races > 1 ? " overall" : ""} pays +${L.settings(state).wildcardBonus}` : "" }),
+        panel("RUNNING ORDER", order, { right: which, foot: ovr ? "OVR = overall so far" : "" }));
   }
 
   window.renderRaceDay = function (rd) {
-    const body = rd.stage === "pre" ? pre(rd) : rd.stage === "practice" ? practice(rd) : rd.stage === "heats" ? heats(rd) : main(rd);
+    const moto = fmt(rd).race === "MOTO";   // Motocross / SMX: Moto 1 and Moto 2 are both live races
+    const body = rd.stage === "pre" ? pre(rd) : rd.stage === "practice" ? practice(rd) : rd.stage === "heats" && !moto ? heats(rd) : main(rd);
     return `<div class="rd">${head(rd)}${body}</div>`;
   };
 
@@ -291,6 +348,18 @@
     host.innerHTML = draw(last);
     window.raceDayFit(host);
     window.scrollTo(0, y);
+  });
+
+  document.addEventListener("click", e => {
+    const btn = e.target.closest && e.target.closest(".rd-seg button");
+    if (!btn) return;
+    const seg = btn.parentElement, k = seg.dataset.rdSeg, v = btn.dataset.v;
+    try { localStorage.setItem("rdSeg_" + k, v); } catch (err) {}
+    seg.querySelectorAll("button").forEach((b, i) => { b.classList.toggle("on", b === btn); if (b === btn) seg.style.setProperty("--i", i); });
+    const panelEl = seg.closest(".rd-panel");
+    panelEl.className = panelEl.className.replace(/\bseg-on-\S+/, "") + " seg-on-" + v;
+    const body = panelEl.querySelector(".rd-body"); if (body) body.scrollTop = 0;
+    window.raceDayFit(panelEl.closest(".rd").parentElement);
   });
 
   window.raceDayTick = function () {

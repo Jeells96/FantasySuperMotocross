@@ -1145,6 +1145,31 @@
       .filter(r => r.position >= 1 && r.position <= 99 && /[A-Za-z]/.test(r.name));
     return { rows, session: String(d.S || ""), event: String(d.E || ""), track: String(d.T || ""), lapsLeft: d.A, timeLeft: d.TL };
   }
+  // Race night: is the 450 main (or Moto 1 / the Triple Crown races) about to
+  // start? Read off the live timing feed at round r. → { title, body } or null.
+  //   SX: the 450 LCQ is done (or the 250 main / 450 main is on)
+  //   Triple Crown: the 450 LCQ is done (or Race 1 is on)
+  //   MX / SMX: the 250 Moto 1 (or 450 Moto 1) is on
+  function mainSoon(state, r, feed) {
+    if (!feed || !r || !feed.session) return null;
+    const hay = normName(`${feed.event} ${feed.track}`);
+    const ours = [r.city, r.venue, r.name].some(x => { const n = normName(x).split(" ")[0]; return n && n.length > 2 && hay.includes(n); });
+    if (!ours) return null;
+    const s = feed.session, series = (state.season || {}).series;
+    const lcqDone = /450/.test(s) && /\blcq\b|last chance/i.test(s) && Number(feed.lapsLeft) === 0;
+    const starting = /450/.test(s) && Number(feed.lapsLeft) > 0 && feed.rows && feed.rows.every(x => !x.laps || x.laps <= 1);
+    if (series === "sx" && isTripleCrown(state, r.round)) {
+      const race1 = /race\s*#?\s*1\b|main\s*event\s*#?\s*1\b/i.test(s) && /250|450/.test(s);
+      if (lcqDone || race1) return { title: "👑 Triple Crown races are next", body: "The line-up is set. Open the Race Day tab for live timing, your riders and the leaderboard through all 3 races." };
+    } else if (series === "sx") {
+      if (lcqDone || (/250/.test(s) && /main\s*event/i.test(s))) return { title: "🏁 450 main event is next", body: "The line-up is set. Open the Race Day tab for live timing, your riders and the leaderboard." };
+      if (/450/.test(s) && /main\s*event/i.test(s)) return { title: starting ? "🏁 450 main event is starting" : "🏁 450 main event is on", body: "Open the Race Day tab for live timing, your riders and the leaderboard." };
+    } else {
+      if (/250/.test(s) && /moto\s*#?\s*1\b/i.test(s)) return { title: "🏁 450 Moto 1 is next", body: "Open the Race Day tab for live timing, your riders and the leaderboard through both motos." };
+      if (/450/.test(s) && /moto\s*#?\s*1\b/i.test(s)) return { title: starting ? "🏁 450 Moto 1 is starting" : "🏁 450 Moto 1 is on", body: "Open the Race Day tab for live timing, your riders and the leaderboard through both motos." };
+    }
+    return null;
+  }
   // A live timing feed → the league's live board for round r, or null when the
   // feed is showing some other race / class / session.
   function liveBoard(state, r, feed) {
@@ -1186,7 +1211,7 @@
     archiveSeason, startSeason, applyPool, shuffle, openDraft, addPick,
     applyResults, announcedWildcard, liveScores,
     decode, text, parseSmxSchedule, parseResultsEvents, parseEventClassIds, parseBoxScore,
-    parseSeriesLinks, parseSeriesTable, parseSeriesTotals, liveBoard, parseHoleshotName, parseLiveFeed, matchCount, looksComplete
+    parseSeriesLinks, parseSeriesTable, parseSeriesTotals, liveBoard, parseHoleshotName, parseLiveFeed, mainSoon, matchCount, looksComplete
   };
   root.LeagueCore = api;
   if (typeof module === "object" && module.exports) module.exports = api;

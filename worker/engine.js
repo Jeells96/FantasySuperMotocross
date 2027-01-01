@@ -570,6 +570,15 @@ async function runEngine(env, state, now, opts = {}) {
     }
   }
 
+  // Race night: the 450 main (Moto 1 / Triple Crown races) is next → one push to everyone.
+  if (opts.mainSoon && opts.mainSoon.key) {
+    if (!state.meta.mainSoon) state.meta.mainSoon = {};
+    if (!state.meta.mainSoon[opts.mainSoon.key]) {
+      state.meta.mainSoon = { [opts.mainSoon.key]: now };   // only the latest round is kept
+      note("🏁", opts.mainSoon.body, { kind: "main-soon", notify: "all", title: opts.mainSoon.title, round: opts.mainSoon.round });
+    }
+  }
+
   await scanRiders(state, now);
   await newsWatch(env, state, now).catch(() => {});
   await entryListCheck(env, state, now, note);

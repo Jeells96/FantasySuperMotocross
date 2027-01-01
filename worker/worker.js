@@ -54,6 +54,7 @@ export default {
       if (path === "/live") return liveRelay(req, url.searchParams.get("series"), ctx);
       if (path === "/results-link") return resultsLink(url, env);
       if (path === "/trackmap") return trackMap(req, url, ctx);
+      if (path === "/points") return seriesPoints(req, url, env, ctx);
       if (path === "/tc") return tcRelay(req, String(url.searchParams.get("date") || ""), ctx);
       if (path === "/calendar.ics") return calendarFeed(ctx);
       if (path === "/career") {
@@ -205,11 +206,14 @@ export default {
   async scheduled(event, env, ctx) {
     ctx.waitUntil((async () => {
       const now = Date.now();
+      let mainSoon = null;
       if (event.cron !== HOURLY_CRON) {
         const loaded = await loadLeague().catch(() => null);
-        if (!loaded || !resultsDue(loaded.state, now)) return;
+        if (!loaded) return;
+        mainSoon = await mainSoonWatch(loaded.state, now).catch(() => null);
+        if (!mainSoon && !resultsDue(loaded.state, now)) return;
       }
-      await runCheck(env, { source: "cron", lockWaitMs: 300 });
+      await runCheck(env, { source: "cron", lockWaitMs: 300, mainSoon });
     })());
   }
 };
@@ -218,6 +222,26 @@ export default {
 // Only one check at a time (cron, a save "kick" and a new device can all fire
 // together). Losers leave a "rerun" note so the winner goes round once more.
 const HOURLY_CRON = "0 * * * *";
+
+// Race night (10-minute cron): read the live feed while a round is on and
+// say when the 450 main / Moto 1 / Triple Crown races are next. Nothing is
+// stored unless it fires (then once per round, in state.meta.mainSoon).
+async function mainSoonWatch(state, now) {
+  if (!state.season || !state.season.key || !(state.draftPicks || []).length) return null;
+  const r = L.schedule(state).find(x => now > Number(x.startsAt) - L.HOUR && now < Number(x.startsAt) + 6 * L.HOUR);
+  if (!r) return null;
+  const key = `${state.season.key}:${r.round}`;
+  if (((state.meta || {}).mainSoon || {})[key]) return null;
+  for (const u of LIVE_FEEDS[state.season.series] || LIVE_FEEDS.sx) {
+    try {
+      const res = await fetch(u, { headers: { "User-Agent": "Mozilla/5.0 (compatible; FantasySMX)" }, cf: { cacheTtl: 0 } });
+      if (!res.ok) continue;
+      const hit = L.mainSoon(state, r, L.parseLiveFeed(await res.text()));
+      if (hit) return Object.assign({ key, round: r.round }, hit);
+    } catch (e) { /* next feed */ }
+  }
+  return null;
+}
 
 // Live timing relay: the official feed, cached 8 seconds at the edge.
 const LIVE_FEEDS = {
@@ -280,6 +304,40 @@ async function trackMap(req, url, ctx) {
     ctx.waitUntil(cache.put(key, hit.clone()));
   }
   return new Response(await hit.text(), { headers: { "Content-Type": "application/json", "Cache-Control": "max-age=3600", ...cors(req) } });
+}
+// Championship points for Race Day's pre-race top 10: the series' own 450
+// table (SX / MX / SMX Playoffs) plus the SMX 450 Combined ranking, read off
+// the latest event of that year. Edge-cached 3h; no KV.
+async function seriesPoints(req, url, env, ctx) {
+  const series = url.searchParams.get("series"), year = Number(url.searchParams.get("year"));
+  if (!["sx", "mx", "smx"].includes(series) || !(year > 2000)) return json(req, { tables: [] });
+  const cache = caches.default, key = new Request(`https://points.fsmx/${series}/${year}`);
+  let hit = await cache.match(key);
+  if (!hit) {
+    const tables = [];
+    try {
+      const base = RESULTS_BASE[series];
+      const evs = (await getEvents(env, series, Date.now(), false)).filter(e => e.ms < Date.now() && e.date.startsWith(String(year)) && !/combine|wmx|futures|amateur/i.test(e.name)).sort((a, b) => b.ms - a.ms);
+      if (evs.length) {
+        const page = await getText(`${base}/results/?p=view_event&id=${evs[0].id}`);
+        const links = L.parseSeriesLinks(page).filter(l => l.label.includes(String(year)));
+        const want = [
+          [series === "sx" ? "SX" : series === "mx" ? "MX" : "PLAYOFF", l => seriesLinkOk(series, l.label)],
+          ["SMX", l => /450/.test(l.label) && /smx/i.test(l.label) && /combined/i.test(l.label)]
+        ];
+        for (const [label, test] of want) {
+          const link = links.find(test);
+          if (!link) continue;
+          const rows = L.parseSeriesTotals(await getText(`${base}/results/?p=view_series_points&id=${link.id}&event_id=${evs[0].id}`, 45000))
+            .filter(r => r.points > 0).sort((a, b) => b.points - a.points).slice(0, 40);
+          if (rows.length) tables.push({ label, name: link.label, rows });
+        }
+      }
+    } catch (e) { /* not posted */ }
+    hit = new Response(JSON.stringify({ tables }), { headers: { "Content-Type": "application/json", "Cache-Control": `max-age=${tables.length ? 10800 : 3600}` } });
+    ctx.waitUntil(cache.put(key, hit.clone()));
+  }
+  return new Response(await hit.text(), { headers: { "Content-Type": "application/json", "Cache-Control": "max-age=1800", ...cors(req) } });
 }
 async function tcRelay(req, date, ctx) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return json(req, { error: "date" }, 400);
@@ -689,4 +747,4 @@ async function sendWebPush(env, subscription, payload, opts = {}) {
 }
 
 // Exposed for the local test harness only (Workers allow only handler exports).
-globalThis.__FSMX_WORKER_TEST__ = { encryptPayload, sendWebPush, vapidJWT, runCheck, shouldSend, localClock, fromFirestore, toFirestore, runEngine, changedKeys, resultsDue };
+globalThis.__FSMX_WORKER_TEST__ = { encryptPayload, sendWebPush, vapidJWT, runCheck, shouldSend, localClock, fromFirestore, toFirestore, runEngine, changedKeys, resultsDue, mainSoonWatch };

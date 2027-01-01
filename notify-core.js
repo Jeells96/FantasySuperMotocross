@@ -347,8 +347,8 @@
           (f.notify === "results" && prefs.results !== false) ||
           (Array.isArray(f.notify) && f.notify.some(t => mine.includes(Number(t))));
         if (!ok) return;
-        const title = f.notify === "admin" ? "Admin: needs a look" : f.kind === "season" ? "📅 New season" : f.kind === "draft-done" ? "✅ Draft complete" : "Fantasy SMX";
-        alerts.push({ accountId: acct.id, key: `feed:${f.id}`, kind: `feed-${f.kind || "info"}`, title, body: f.text, url: f.notify === "admin" ? `./?go=admin${f.round ? `&round=${f.round}` : ""}` : f.kind === "scored" ? `./?go=results${f.round ? `&round=${f.round}` : ""}` : "./", tag: f.kind || "feed", badge });
+        const title = f.title ? f.title : f.notify === "admin" ? "Admin: needs a look" : f.kind === "season" ? "📅 New season" : f.kind === "draft-done" ? "✅ Draft complete" : "Fantasy SMX";
+        alerts.push({ accountId: acct.id, key: `feed:${f.id}`, kind: `feed-${f.kind || "info"}`, title, body: f.text, url: f.notify === "admin" ? `./?go=admin${f.round ? `&round=${f.round}` : ""}` : f.kind === "main-soon" ? "./?go=results" : f.kind === "scored" ? `./?go=results${f.round ? `&round=${f.round}` : ""}` : "./", tag: f.kind || "feed", badge });
       });
 
       // A rider they follow has a new story (headline unless they chose No spoilers).
@@ -370,8 +370,8 @@
           alerts.push({
             accountId: acct.id, key: `race:${sk}:${nr.round}`, kind: "race-day",
             title: `🏁 ${nr.name} is today`,
-            body: `${wc ? `Wildcard is P${wc}. ` : ""}Points update live during the main event.`,
-            url: "./?go=standings", tag: "race-day", badge
+            body: `${wc ? `Wildcard is ${wc}${["th","st","nd","rd"][(wc % 100 > 10 && wc % 100 < 14) || wc % 10 > 3 ? 0 : wc % 10]}. ` : ""}${state.season.series !== "sx" ? "The Race Day tab has qualifying and both motos with live points." : LC.isTripleCrown(state, nr.round) ? "Triple Crown! The Race Day tab has qualifying and all 3 races with live points." : "The Race Day tab has qualifying, heats and the main with live points."}`,
+            url: "./?go=results", tag: "race-day", badge
           });
         }
       }
@@ -406,7 +406,7 @@
     if (/^draft-|feed-draft/.test(k)) return "draft";
     if (k === "rider-out") return "subs";
     if (k === "results" || k === "feed-scored") return "results";
-    if (k === "race-day" || k === "feed-wildcard") return "raceday";
+    if (k === "race-day" || k === "feed-wildcard" || k === "feed-main-soon") return "raceday";
     if (k === "rider-news") return "news";
     if (k === "rollcall" || k === "feed-season" || k === "feed-rollcall") return "season";
     if (k === "feed-admin" || /^Admin/.test(a.title || "")) return "admin";
