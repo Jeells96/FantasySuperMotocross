@@ -145,8 +145,7 @@
     const secs = rd ? [...rd.querySelectorAll("section.rd-panel[data-hint]")].filter(p => p.getBoundingClientRect().bottom > window.innerHeight - 4) : [];
     if (!rd || !secs.length || window.scrollY > 60) { if (hint) hint.classList.remove("show"); return; }
     if (!hint) { hint = document.createElement("button"); hint.id = "rdBelow"; hint.type = "button"; document.body.appendChild(hint); }
-    const names = secs.map(p => p.dataset.hint.toLowerCase()).slice(0, 3);
-    hint.innerHTML = `<b>▼</b> Click here to see ${names.length > 1 ? names.slice(0, -1).join(", ") + " & " + names[names.length - 1] : names[0]}`;
+    hint.innerHTML = `<b>▼</b> Click here to see more`;
     hint.onclick = () => window.scrollTo({ top: secs[0].getBoundingClientRect().top + window.scrollY - 70, behavior: "smooth" });
     hint.classList.add("show");
   }
