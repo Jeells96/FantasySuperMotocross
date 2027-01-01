@@ -97,14 +97,16 @@
     const on = segPick(k, opts[0][0]);
     return `<div class="rd-seg" data-rd-seg="${k}"${k === "pts" ? ` data-redraw="1"` : ""} style="--i:${Math.max(0, opts.findIndex(o => o[0] === on))}">${opts.map(o => `<button type="button" data-v="${o[0]}" class="${o[0] === on ? "on" : ""}">${o[1]}</button>`).join("")}<i></i></div>`;
   }
-  const pair = (a, b) => `<div class="rd-pair"><div class="rd-col">${a}</div><div class="rd-col">${b}</div></div>`;
+  const pair = (a, b, rows) => `<div class="rd-pair"${rows ? ` data-rows="${rows}"` : ""}><div class="rd-col">${a}</div><div class="rd-col">${b}</div></div>`;
   function panel(h, body, opts) {
     opts = opts || {};
     return `<section class="rd-panel${opts.cls ? " " + opts.cls : ""}"><header><span class="fit">${h}</span>${opts.right ? `<em>${opts.right}</em>` : ""}</header>${opts.top || ""}<div class="rd-body">${body}</div>${opts.foot ? `<footer>${opts.foot}</footer>` : ""}</section>`;
   }
+  // More than a day out: DAYS : HRS : MIN, else HRS : MIN : SEC.
+  function cdParts(s) { return s >= 86400 ? [[Math.floor(s / 86400), "DAYS"], [Math.floor(s / 3600) % 24, "HRS"], [Math.floor(s / 60) % 60, "MIN"]] : [[Math.floor(s / 3600), "HRS"], [Math.floor(s / 60) % 60, "MIN"], [s % 60, "SEC"]]; }
   function countdown(at) {
     const s = Math.max(0, Math.floor((at - Date.now()) / 1000));
-    return `<div class="rd-cd" data-rd-cd="${at}"><div><b>${two(Math.floor(s / 3600))}</b><i>HRS</i></div><span>:</span><div><b>${two(Math.floor(s / 60) % 60)}</b><i>MIN</i></div><span>:</span><div><b>${two(s % 60)}</b><i>SEC</i></div></div>`;
+    return `<div class="rd-cd" data-rd-cd="${at}">${cdParts(s).map(([v, u]) => `<div><b>${two(v)}</b><i>${u}</i></div>`).join("<span>:</span>")}</div>`;
   }
 
   // ── Header: where / clock / stage rail ───────────────────────────────────
@@ -150,41 +152,88 @@
     if (!rows.length) return "";
     return panel("YOUR TEAM", `<div class="rd-mine one">${rows.join("")}</div>`, { cls: "accent", right: teamPicker() });
   }
+  // Pre-race: always something to look at, even weeks before the season.
   function pre(rd) {
     const std = L.standings(state);
-    const leader = std[0];
-    const out = [panel("QUALIFYING STARTS IN", `<div class="rd-count">${countdown(rd.qualAt)}${dayTimeline(rd)}
+    const leader = std[0], N = Math.max(1, (state.teams || []).length);
+    const rr = rd.lastRound;
+    const tabs = (rd.points && rd.points.tables) || [];
+    const main = tabs[0] && tabs[0].rows && tabs[0].rows.length ? tabs[0] : null;
+    const smx = tabs.find(t => t.label === "SMX" && t !== main && t.rows && t.rows.length);
+    const ptsYear = rd.points && rd.points.prevYear ? `${rd.points.prevYear} ` : "";
+    const ptsName = main ? (main.label === "PLAYOFF" ? "PLAYOFF" : main.label) : "";
+    const ptsBy = nm => { const x = main && main.rows.find(r => L.normName(r.name) === L.normName(nm)); return x ? Number(x.points) || 0 : 0; };
+    // On paper: each team's riders' championship points added up.
+    const paper = main ? (state.teams || []).map(t => ({ id: t.id, name: t.name, pts: L.teamSlots(state, t.id).reduce((a, sl) => a + ptsBy(L.riderName(state, sl.riderId)), 0) })).sort((a, b) => b.pts - a.pts) : [];
+    const paperRank = id => paper.findIndex(x => x.id === id) + 1;
+
+    const out = [panel(rd.qualAt - Date.now() > 86400e3 ? `${esc(rd.round.name).toUpperCase()} · QUALIFYING STARTS IN` : "QUALIFYING STARTS IN", `<div class="rd-count">${countdown(rd.qualAt)}${dayTimeline(rd)}
       ${typeof weatherLine === "function" ? weatherLine(rd.round).replace('class="wx"', 'class="wx rd-wx"') : ""}</div>`)];
     out.push(myTeamsPanel(viewTeams().map(id => {
       const st = std.find(s => s.teamId === id) || {};
-      const behind = leader && st.total != null ? leader.total - st.total : 0;
+      const scored = !!rr;
+      const behind = scored && leader && st.total != null ? leader.total - st.total : 0;
       const riders = myRiders().filter(m => m.teamId === id);
+      const pr = paperRank(id);
+      const line = scored && st.rank ? `${ordinal(st.rank)} of ${std.length}${behind > 0 ? ` · ${behind} point${behind === 1 ? "" : "s"} behind 1st` : " · leading"}` : `No points yet${pr ? ` · ${ordinal(pr)} of ${N} on paper` : ""}`;
       return `<div class="rd-mt"><div class="rd-mt-h"><span class="rd-tm">${esc(L.teamName(state, id))}</span><b>${st.total != null ? st.total : 0}<small>PTS</small></b></div>
-        <div class="rd-mt-s">${st.rank ? `${ordinal(st.rank)} of ${std.length}` : ""}${behind > 0 ? ` · ${behind} point${behind === 1 ? "" : "s"} behind 1st` : st.rank === 1 ? " · leading" : ""}</div>
+        <div class="rd-mt-s">${line}</div>
         <div class="rd-mt-r fit">${riders.map(m => `<span>${m.rev ? "💣" : ""}${esc(short(m.name))}</span>`).join("")}</div></div>`;
     })));
-    const rr = rd.lastRound;
+
+    const teamList = (rows, cap) => { const max = Math.max(1, ...rows.map(t => t.pts)); return `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">TEAM</th><th class="b">${cap}</th></tr></thead><tbody>${rows.map((x, k) => `<tr class="${viewTeams().includes(x.id) ? "me" : ""}"><td class="n">${k + 1}</td><td class="l"><div class="rd-tm fit">${esc(x.name)}</div><div class="rd-bar"><i style="width:${x.pts / max * 100}%"></i></div></td><td class="b">${x.pts}</td></tr>`).join("")}</tbody></table>`; };
+    const paperPanel = paper.length ? panel("ON PAPER", teamList(paper, "PTS"), { foot: `Riders’ ${ptsYear}${ptsName} points` }) : "";
+    const smxOf = nm => { const x = smx && smx.rows.find(r => L.normName(r.name) === L.normName(nm)); return x ? x.points : "—"; };
+    const pointsPanel = main
+      ? panel(`450 ${ptsName} POINTS${ptsYear ? ` · ${ptsYear}FINAL` : ""}`, `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">RIDER · WHO HAS HIM</th><th class="pt">${main.label === "PLAYOFF" ? "" : main.label + "<br>"}PTS</th>${smx ? `<th class="pt">SMX<br>PTS</th>` : ""}</tr></thead><tbody>${main.rows.map((x, k) => `<tr class="${mineIn(ownersOf(x.name)) ? "me" : ""}"><td class="n">${k + 1}</td>${riderCell(x.name)}<td class="pt b2">${x.points}</td>${smx ? `<td class="pt">${smxOf(x.name)}</td>` : ""}</tr>`).join("")}</tbody></table>`)
+      : "";
+    let left = paperPanel;
     if (rr) {
       const info = L.roundInfo(state, rr.round) || { name: `Round ${rr.round}` };
       const tp = rr.teamPoints || {};
       const teams = (state.teams || []).map(t => ({ id: t.id, name: t.name, pts: Number(tp[t.id] || 0) })).sort((a, b) => b.pts - a.pts);
-      const max = Math.max(1, ...teams.map(t => t.pts));
-      const top = Object.entries(rr.positions || {}).sort((a, b) => a[1] - b[1]).slice(0, 22);
-      const tabs = (rd.points && rd.points.tables) || [];
-      const main = tabs[0], smx = tabs.find(t => t.label === "SMX" && t !== main);
-      const smxOf = nm => { const x = smx && smx.rows.find(r => L.normName(r.name) === L.normName(nm)); return x ? x.points : "—"; };
-      const topPanel = main
-        ? panel(`450 ${main.label === "PLAYOFF" ? "PLAYOFF" : main.label} POINTS`, `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">RIDER · WHO HAS HIM</th><th class="pt">${main.label === "PLAYOFF" ? "" : main.label + "<br>"}PTS</th>${smx ? `<th class="pt">SMX<br>PTS</th>` : ""}</tr></thead><tbody>${main.rows.map((x, k) => `<tr class="${mineIn(ownersOf(x.name)) ? "me" : ""}"><td class="n">${k + 1}</td>${riderCell(x.name)}<td class="pt b2">${x.points}</td>${smx ? `<td class="pt">${smxOf(x.name)}</td>` : ""}</tr>`).join("")}</tbody></table>`,
-            { foot: smx ? "SMX = SX + MX added up" : "Championship points" })
-        : panel("450 RESULTS · LAST ROUND", `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">RIDER · WHO HAS HIM</th></tr></thead><tbody>${top.map(([id, p]) => { const nm = L.riderName(state, id); return `<tr class="${mineIn(ownersOf(nm)) ? "me" : ""}"><td class="n">${p}</td>${riderCell(nm)}</tr>`; }).join("")}</tbody></table>`);
-      out.push(pair(
-        panel(`LAST ROUND · ${esc(info.name).toUpperCase()}`, `<div class="rd-seg-body">
-          <table class="rd-t seg-league"><thead><tr><th class="n"></th><th class="l">TEAM</th><th class="b">PTS</th></tr></thead><tbody>${teams.map((x, k) => `<tr class="${viewTeams().includes(x.id) ? "me" : ""}"><td class="n">${k + 1}</td><td class="l"><div class="rd-tm fit">${esc(x.name)}</div><div class="rd-bar"><i style="width:${x.pts / max * 100}%"></i></div></td><td class="b">${x.pts}</td></tr>`).join("")}</tbody></table>
+      left = panel(`LAST ROUND · ${esc(info.name).toUpperCase()}`, `<div class="rd-seg-body">
+          <div class="seg-league">${teamList(teams, "PTS")}</div>
           <table class="rd-t seg-race"><thead><tr><th class="n"></th><th class="l">RIDER · WHO HAD HIM</th></tr></thead><tbody>${Object.entries(rr.positions || {}).sort((a, b) => a[1] - b[1]).slice(0, 22).map(([id, p]) => { const nm = L.riderName(state, id); return `<tr class="${mineIn(ownersOf(nm)) ? "me" : ""}"><td class="n">${p}</td>${riderCell(nm)}</tr>`; }).join("")}</tbody></table></div>`,
-          { top: segSwitch("last", [["league", "🏆 League"], ["race", "🏁 Race"]]), cls: `seg-on-${segPick("last", "league")}` }),
-        topPanel
-      ));
+        { top: segSwitch("last", [["league", "🏆 League"], ["race", "🏁 Race"]]), cls: `seg-on-${segPick("last", "league")}` });
     }
+    if (left && pointsPanel) out.push(pair(left, pointsPanel, N)); else if (left || pointsPanel) out.push(left || pointsPanel);
+
+    // League X-ray: quick facts from who drafted whom.
+    const me = viewTeam();
+    const owned = (state.riders || []).map(r => ({ r, own: ownersOf(r.name) })).filter(x => x.own.length);
+    const slotsOf = id => new Set(L.teamSlots(state, id).map(sl => sl.riderId));
+    const tiles = [];
+    const hot = owned.map(x => ({ r: x.r, n: x.own.filter(o => !o.rev).length })).sort((a, b) => b.n - a.n)[0];
+    if (hot && hot.n > 1) tiles.push(["🔥", "MOST WANTED", short(hot.r.name), `on ${hot.n} teams`]);
+    if (me != null) {
+      const mine = [...slotsOf(me)].filter(id => owned.find(x => x.r.id === id && x.own.length === 1)).map(id => short(L.riderName(state, id)));
+      tiles.push(["🦄", "ONLY YOU HAVE", mine.length ? mine.join(", ") : "Nobody", mine.length ? "no one else drafted" : "every rider is shared"]);
+      const mySet = slotsOf(me);
+      const rival = (state.teams || []).filter(t => t.id !== me).map(t => ({ t, n: [...slotsOf(t.id)].filter(id => mySet.has(id)).length })).sort((a, b) => b.n - a.n)[0];
+      if (rival && rival.n) tiles.push(["🤝", "MOST LIKE YOU", rival.t.name, `${rival.n} same rider${rival.n === 1 ? "" : "s"}`]);
+    }
+    const bombs = {};
+    (state.teams || []).forEach(t => { const rp = L.reversePick(state, t.id); if (rp) bombs[rp.riderId] = (bombs[rp.riderId] || 0) + 1; });
+    const bomb = Object.entries(bombs).sort((a, b) => b[1] - a[1])[0];
+    if (bomb) tiles.push(["💣", "TOP BOMB PICK", short(L.riderName(state, bomb[0])), `${bomb[1]} team${bomb[1] === 1 ? "" : "s"}`]);
+    const tcs = (state.season.tripleCrowns || []).map(Number).filter(n => L.schedule(state).some(x => Number(x.round) === n && Number(x.startsAt) > Date.now() - 86400e3));
+    if (tcs.length) { const nx = L.roundInfo(state, tcs[0]); tiles.push(["👑", "TRIPLE CROWNS LEFT", String(tcs.length), nx ? `next: ${nx.name}` : ""]); }
+    if (paper.length) tiles.push(["📈", "FAVORITE ON PAPER", paper[0].name, `${paper[0].pts} riders’ points`]);
+    tiles.splice(4);
+    if (tiles.length % 2) tiles.pop();
+    if (tiles.length) out.push(panel("LEAGUE X-RAY", `<div class="rd-xray">${tiles.map(t => `<div class="rd-xt"><i>${t[0]}</i><small>${t[1]}</small><b class="fit">${esc(t[2])}</b><span>${esc(t[3])}</span></div>`).join("")}</div>`));
+
+    // The road ahead + the track.
+    const sched = L.schedule(state), at = sched.findIndex(x => Number(x.round) === Number(rd.round.round));
+    const ahead = sched.slice(Math.max(0, at));
+    const day = ms => new Date(ms).toLocaleDateString([], { month: "short", day: "numeric" });
+    const road = ahead.length ? panel("THE ROAD", `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">ROUND</th><th class="t">DATE</th></tr></thead><tbody>${ahead.map((x, k) => `<tr class="${k === 0 ? "me" : ""}"><td class="n">${x.round}</td><td class="l"><div class="rd-nm fit">${esc(x.name)}${L.isTripleCrown(state, x.round) ? " 👑" : ""}</div><div class="rd-who">${esc(x.city || x.venue || "")}${x.state ? ", " + esc(x.state) : ""}</div></td><td class="t">${esc(day(x.startsAt))}</td></tr>`).join("")}</tbody></table>`, { right: `${sched.length - ahead.length + 1} OF ${sched.length}` }) : "";
+    const tm = typeof trackMapUrl === "function" ? trackMapUrl(rd.round) : "";
+    const track = tm ? panel("THE TRACK", `<button class="rd-track" data-act="trackmap" data-round="${rd.round.round}"><img src="${esc(tm)}" alt="${esc(rd.round.name)} track map" loading="lazy"></button>`, { foot: esc(rd.round.venue || rd.round.name) }) : "";
+    if (rr && paperPanel && road) out.push(pair(road, paperPanel, N));
+    else if (road) out.push(road.replace('<section class="rd-panel', '<section data-rows="5" class="rd-panel'));
+    if (track) out.push(track);
     return out.join("");
   }
 
@@ -321,11 +370,13 @@
       ps.forEach(p => { p.style.height = ""; p.classList.remove("scrolls"); const b = p.querySelector(".rd-body"); if (b) b.style.paddingTop = ""; });
       if (getComputedStyle(pr).gridTemplateColumns.split(" ").length < 2) {   // stacked (big text): cap each, scroll inside
         const row = (pr.querySelector(".rd-t tbody tr") || {}).offsetHeight || 34, cap = row * 12 + 90;
-        ps.forEach(p => { const h = p.getBoundingClientRect().height, b = p.querySelector(".rd-body"); if (h > cap + row * 2 && b) { p.style.height = cap + "px"; p.classList.add("scrolls"); shade(b); b.onscroll = () => shade(b); } });
+        ps.forEach(p => { const h = p.getBoundingClientRect().height, b = p.querySelector(".rd-body");
+          if (pr.dataset.rows) { const f = firstRow(p), ft = p.querySelector(":scope > footer"), n = Number(pr.dataset.rows); const need = f ? f.getBoundingClientRect().top - p.getBoundingClientRect().top + n * row + (ft ? ft.offsetHeight : 0) + 2 : h; if (h > need + 1 && b) { p.style.height = need + "px"; p.classList.add("scrolls"); shade(b); b.onscroll = () => shade(b); } return; }
+          if (h > cap + row * 2 && b) { p.style.height = cap + "px"; p.classList.add("scrolls"); shade(b); b.onscroll = () => shade(b); } });
         return;
       }
       // Line up row 1 of both lists (headers, switches and meters can differ in height).
-      const firstTop = p => { const r = p.querySelector(".rd-body tbody tr, .rd-body .rd-empty"); return r ? r.getBoundingClientRect().top - p.getBoundingClientRect().top : null; };
+      const firstTop = p => { const r = firstRow(p); return r ? r.getBoundingClientRect().top - p.getBoundingClientRect().top : null; };
       const tops = ps.map(firstTop);
       if (tops[0] != null && tops[1] != null && Math.abs(tops[0] - tops[1]) > 0.5) {
         const lo = tops[0] < tops[1] ? 0 : 1, b = ps[lo].querySelector(".rd-body");
@@ -333,6 +384,13 @@
       }
       const hs = ps.map(p => p.getBoundingClientRect().height);
       const row = (pr.querySelector(".rd-t tbody tr") || {}).offsetHeight || 34;
+      if (pr.dataset.rows) {   // show exactly N rows (the league size), the rest scrolls
+        const n = Number(pr.dataset.rows);
+        const need = ps.map(p => { const f = firstRow(p), ft = p.querySelector(":scope > footer"); return f ? f.getBoundingClientRect().top - p.getBoundingClientRect().top + n * row + (ft ? ft.offsetHeight : 0) + 2 : 0; });
+        const target = Math.min(Math.max(...hs), Math.max(...need));
+        ps.forEach((p, k) => { p.style.height = target + "px"; const b = p.querySelector(".rd-body"); if (hs[k] > target + 1 && b) { p.classList.add("scrolls"); shade(b); b.onscroll = () => shade(b); } });
+        return;
+      }
       // Same box for both; each list scrolls on its own past ~12 rows.
       let target = Math.min(Math.max(...hs), row * 12 + 90);
       if (Math.max(...hs) - target < row * 2) target = Math.max(...hs);   // nearly equal: grow, don't scroll
@@ -343,9 +401,21 @@
       });
     });
   }
+  function capSingles(root) {
+    root.querySelectorAll(".rd > section.rd-panel[data-rows], .rd section.rd-panel[data-rows]").forEach(p => {
+      if (p.closest(".rd-pair")) return;
+      p.style.height = ""; p.classList.remove("scrolls");
+      const f = firstRow(p), rows = [...p.querySelectorAll(".rd-body tbody tr")], n = Number(p.dataset.rows);
+      if (!f || rows.length <= n) return;
+      const ft = p.querySelector(":scope > footer");
+      p.style.height = (f.getBoundingClientRect().top - p.getBoundingClientRect().top + n * f.offsetHeight + (ft ? ft.offsetHeight : 0) + 2) + "px";
+      const b = p.querySelector(".rd-body"); p.classList.add("scrolls"); shade(b); b.onscroll = () => shade(b);
+    });
+  }
+  const firstRow = p => [...p.querySelectorAll(".rd-body tbody tr, .rd-body .rd-empty")].find(r => r.offsetParent !== null);
   function shade(b) { b.classList.toggle("more", b.scrollTop + b.clientHeight < b.scrollHeight - 2); }
   const fitOnly = window.raceDayFit;
-  window.raceDayFit = function (root) { root = root || document; fitOnly(root); equalize(root); };
+  window.raceDayFit = function (root) { root = root || document; fitOnly(root); equalize(root); capSingles(root); };
 
   // Picking a kid's team redraws with the last snapshot.
   let last = null;
@@ -382,7 +452,8 @@
     document.querySelectorAll("[data-rd-cd]").forEach(el => {
       const s = Math.max(0, Math.floor((Number(el.dataset.rdCd) - now) / 1000));
       const b = el.querySelectorAll("b");
-      if (b.length === 3) { b[0].textContent = two(Math.floor(s / 3600)); b[1].textContent = two(Math.floor(s / 60) % 60); b[2].textContent = two(s % 60); }
+      const u = el.querySelectorAll("i"), parts = cdParts(s);
+      if (b.length === 3) parts.forEach(([v, w], k) => { b[k].textContent = two(v); if (u[k]) u[k].textContent = w; });
     });
     document.querySelectorAll("[data-rd-clock]").forEach(el => { el.textContent = clock(now); });
     document.querySelectorAll(".rd-badge[data-until]").forEach(el => { if (Number(el.dataset.until) < now) el.remove(); });
@@ -468,7 +539,10 @@
     });
     if (now - D.pointsAt >= 30 * M) job("points", async () => {
       D.pointsAt = Date.now();
-      const j = await (await fetch(`${PUSH_API}/points?series=${encodeURIComponent(state.season.series)}&year=${encodeURIComponent(state.season.year)}`)).json();
+      const get = y => fetch(`${PUSH_API}/points?series=${encodeURIComponent(state.season.series)}&year=${encodeURIComponent(y)}`).then(x => x.json());
+      let j = await get(state.season.year);
+      const empty = x => !x || !x.tables || !x.tables.some(t => t.rows && t.rows.length);
+      if (empty(j)) { const k = await get(Number(state.season.year) - 1); if (!empty(k)) j = Object.assign(k, { prevYear: Number(state.season.year) - 1 }); }
       if (j && j.tables) { D.points = j; onChange(); }
     });
     return real;

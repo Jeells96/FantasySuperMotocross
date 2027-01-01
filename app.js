@@ -1288,7 +1288,7 @@ function teamRoundsCard(teamId) {
 function renderResults() {
   if (raceDayOn()) {
     const rd = window.raceDaySnapshot();
-    if (rd) return `${window.renderRaceDay(rd)}<div class="rd-allrounds"><button class="btn sm ghost" data-act="rdOff">All rounds ›</button></div>`;
+    if (rd) return `${window.renderRaceDay(rd)}<div class="rd-allrounds"><button class="btn sm ghost" data-act="rdOff">‹ Back</button></div>`;
   }
   const sched = L.schedule(state);
   if (!sched.length) return `${pageBanner("results", "Results")}<div class="card empty"><div class="big">🏁</div>The schedule shows up here once the season is set up.</div>`;

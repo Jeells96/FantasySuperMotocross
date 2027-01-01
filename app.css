@@ -785,3 +785,18 @@ body.tut-open { overflow: hidden; }
 .rd-back { width: 100%; margin: 0 0 12px; }
 .rd-t th.pt, .rd-t td.pt { width: 27px; padding-left: 1px; padding-right: 1px; }
 .rd-t td.pt.b2 { font-size: 10.5px; }
+/* Pre-race extras: league x-ray tiles, track map */
+.rd-xray { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: #1d252f; }
+.rd-xt { background: var(--panel); padding: 9px 10px 8px; min-width: 0; position: relative; }
+.rd-xt i { position: absolute; right: 8px; top: 7px; font-style: normal; font-size: 15px; opacity: .9; }
+.rd-xt small { display: block; font-size: 7.5px; letter-spacing: 1px; font-weight: 800; color: var(--muted); font-family: var(--mono); }
+.rd-xt b { display: block; font-size: 13px; font-weight: 800; margin-top: 3px; white-space: nowrap; overflow: hidden; padding-right: 18px; }
+.rd-xt span { display: block; font-size: 8px; color: var(--soft); margin-top: 1px; }
+.rd-track { display: block; width: 100%; padding: 8px; background: none; border: 0; cursor: pointer; }
+.rd-track img { display: block; width: 100%; height: auto; border-radius: 4px; background: #fff; }
+.rd-panel[data-rows] { display: flex; flex-direction: column; }
+.rd-panel[data-rows] .rd-body { flex: 1 1 auto; min-height: 0; }
+.rd-panel[data-rows].scrolls .rd-body { overflow-y: auto; overscroll-behavior: contain; }
+.rd-panel[data-rows] .rd-body.more { -webkit-mask-image: linear-gradient(#000 calc(100% - 26px), transparent); mask-image: linear-gradient(#000 calc(100% - 26px), transparent); }
+.rd-panel[data-rows] .rd-t thead th { position: sticky; top: 0; z-index: 1; background: #0f1419; }
+.rd-panel[data-rows] .rd-t tbody td { height: 34px; box-sizing: border-box; }
