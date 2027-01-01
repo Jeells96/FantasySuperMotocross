@@ -122,6 +122,23 @@
       <div class="rd-rail">${STAGES.map((s, k) => `<div class="${k < i ? "done" : k === i ? "on" : ""}"><i></i><span>${k < i ? "✓ " : ""}${s[1]}</span></div>`).join("")}</div></div>`;
   }
 
+  // The top block pins under the header and carries a small Back button.
+  const BACK = `<button type="button" class="rd-backmini" data-act="rdOff">‹ Back</button>`;
+  function lapPin(s) {
+    const bar = lapBar(s) || `<div class="rd-lapbar"><div class="rd-lapbar-t"><span>${esc(title(s.name))}</span></div></div>`;
+    return `<div class="rd-pin rd-lappin">${bar.replace('<div class="rd-lapbar-t">', `<div class="rd-lapbar-t">${BACK}`)}</div>`;
+  }
+  // Pinned and scrolled past: drop the extras (timeline, weather) so it stays small.
+  const PIN_TOP = () => (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--top")) || 60) + 4;
+  function pinCheck() {
+    document.querySelectorAll(".rd-pin").forEach(el => {
+      // Where it would sit unpinned: just under whatever comes before it.
+      const prev = el.previousElementSibling, home = prev ? prev.getBoundingClientRect().bottom : el.parentElement.getBoundingClientRect().top;
+      el.classList.toggle("stuck", home < PIN_TOP() - 40);
+    });
+  }
+  window.addEventListener("scroll", pinCheck, { passive: true });
+
   // Lap progress: one segment per lap (main) — "LAP 14 OF 20".
   function lapBar(s) {
     if (s.timeLeft != null && s.timeTotal) {
@@ -198,7 +215,7 @@
     const paperRank = id => paper.findIndex(x => x.id === id) + 1;
 
     const out = [panel(rd.qualAt - Date.now() > 86400e3 ? `${esc(rd.round.name).toUpperCase()} · QUALIFYING STARTS IN` : "QUALIFYING STARTS IN", `<div class="rd-count">${countdown(rd.qualAt)}${dayTimeline(rd)}
-      ${typeof weatherLine === "function" ? weatherLine(rd.round).replace('class="wx"', 'class="wx rd-wx"') : ""}</div>`)];
+      ${typeof weatherLine === "function" ? weatherLine(rd.round).replace('class="wx"', 'class="wx rd-wx"') : ""}</div>`, { cls: "rd-pin", right: BACK })];
     out.push(myTeamsPanel(viewTeams().map(id => {
       const st = std.find(s => s.teamId === id) || {};
       const scored = !!rr;
@@ -277,7 +294,7 @@
       const h = c ? heatOf({ name: m.name, pos: c }) : 0;
       return `<div class="rd-chip${big ? "" : " dim"}"><span class="fit">${m.rev ? "💣" : ""}${esc(short(m.name))}</span><b>${big ? nth(big) : "—"}${h > 0 ? `<i class="rd-heat h${h}">HEAT ${h}</i>` : h < 0 ? `<i class="rd-heat out">DNQ</i>` : ""}</b><small class="fit">Qualifying 1 · ${q1 ? nth(q1) : "—"}</small><small class="fit">Qualifying 2 · ${q2 ? nth(q2) : "—"}</small></div>`;
     });
-    return panel(`${f.next} ${f.id === "sx" ? "START" : "STARTS"} IN`, `<div class="rd-count sm">${countdown(rd.heatsAt)}</div>`) +
+    return panel(`${f.next} ${f.id === "sx" ? "START" : "STARTS"} IN`, `<div class="rd-count sm">${countdown(rd.heatsAt)}</div>`, { cls: "rd-pin", right: BACK }) +
       panel(`YOUR RIDERS · ${has("overall") ? "COMBINED" : has("q2") ? "QUALIFYING 2" : "QUALIFYING 1"}`, `<div class="rd-chips">${fill(chips, 3, "rd-chip").join("")}</div>`, { cls: "accent", right: teamPicker() }) +
       pair(sess("q1", "QUALIFYING 1"), sess("q2", "QUALIFYING 2")) +
       `<div class="rd-center">${panel("COMBINED QUALIFYING", list("overall"), { foot: f.id === "sx" ? "Sets gate picks and who’s in which heat" : f.id === "tc" ? "Sets gate picks · top 18 → races" : "Top 40 make the gate" })}</div>`;
@@ -307,7 +324,7 @@
     const lineup = `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">RIDER</th><th class="sm">VIA</th></tr></thead><tbody>${slots.map((x, i) => x
         ? `<tr class="${mineIn(ownersOf(x.name)) ? "me" : ""}"><td class="n">${i + 1}</td>${riderCell(x.name)}<td class="sm">${String(x.from).replace(/\bP(\d+)\b/, (m, n) => nth(n)).replace(/^Q\b/, "QUALIFYING").split(" ").map(w => `<div>${esc(w)}</div>`).join("")}</td></tr>`
         : `<tr class="open"><td class="n">${i + 1}</td><td class="l" colspan="2"><div class="rd-open">open</div></td></tr>`).join("")}</tbody></table>`;
-    return lapBar(s) + panel("YOUR RIDERS", `<div class="rd-sts">${fill(status, 3, "rd-st").join("")}</div>`, { cls: "accent", right: teamPicker() }) +
+    return lapPin(s) + panel("YOUR RIDERS", `<div class="rd-sts">${fill(status, 3, "rd-st").join("")}</div>`, { cls: "accent", right: teamPicker() }) +
       pair(panel(`<span class="pulse-dot"></span>${esc(title(s.name))}`, raceTable(s, cut, 0), { foot: `<span class="rd-cutkey"></span> top ${cut} → ${tc ? "races" : "main"}${s.kind === "heat" ? " · rest → LCQ" : ""}` }),
         panel(tc ? "TRIPLE CROWN LINE-UP" : "MAIN EVENT LINE-UP", lineup, { right: `${g.length}/22`, top: meter }));
   }
@@ -347,7 +364,7 @@
     const order = `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">RIDER · WHO HAS HIM</th><th class="t">BEHIND</th></tr></thead><tbody>${rows}</tbody></table>`;
     const n = races.length;
     const which = f.races > 1 ? `${f.race} ${n} OF ${f.races}` : "";
-    return lapBar(s) + myTeamsPanel(mine) +
+    return lapPin(s) + myTeamsPanel(mine) +
       pair(panel("LEADERBOARD", board, { right: "IF IT ENDED NOW", foot: wc ? `<span class="rd-wckey">WILDCARD</span> ${nth(wc)}${ovr || f.races > 1 ? " overall" : ""} pays +${L.settings(state).wildcardBonus}` : "" }),
         panel("RUNNING ORDER", order, { right: which, foot: ovr ? "OVR = overall so far" : "" }));
   }
@@ -445,7 +462,7 @@
     tag.style.bottom = (p.getBoundingClientRect().bottom - bb.bottom + 6) + "px";
   }
   const fitOnly = window.raceDayFit;
-  window.raceDayFit = function (root) { root = root || document; fitOnly(root); equalize(root); capSingles(root); };
+  window.raceDayFit = function (root) { root = root || document; fitOnly(root); equalize(root); capSingles(root); pinCheck(); };
 
   // Picking a kid's team redraws with the last snapshot.
   let last = null;

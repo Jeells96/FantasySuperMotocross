@@ -811,4 +811,16 @@ body.tut-open { overflow: hidden; }
   background: rgba(10,13,16,.92); color: var(--accent); font: inherit; font-family: var(--mono); font-size: 9px; font-weight: 800; letter-spacing: .5px; white-space: nowrap; cursor: pointer;
   box-shadow: 0 2px 10px rgba(0,0,0,.5); animation: rdNudge 1.8s ease-in-out infinite; }
 @keyframes rdNudge { 0%, 100% { margin-bottom: 0; } 50% { margin-bottom: 3px; } }
-.rd-topbar { display: flex; margin: 0 0 8px; }
+/* Race Day: the top block pins under the header, with a small Back button */
+.rd-pin { position: sticky; top: var(--top); z-index: 15; box-shadow: 0 -10px 0 var(--bg), 0 8px 18px rgba(0,0,0,.55); }
+.rd-lappin { background: var(--bg); padding-top: 2px; }
+.rd-pin.stuck .rd-line, .rd-pin.stuck .rd-wx { display: none; }
+.rd-pin.stuck .rd-cd b { font-size: 24px; padding: 4px 8px; }
+.rd-pin.stuck .rd-cd i { display: none; }
+.rd-backmini { font: inherit; font-size: 9.5px; font-weight: 800; letter-spacing: .4px; color: var(--text); background: #1a2029; border: 1px solid #2a3340; border-radius: 5px; padding: 3px 8px 3px 6px; line-height: 1.2; cursor: pointer; white-space: nowrap; }
+.rd-panel > header > em .rd-backmini { font-style: normal; }
+.rd-lapbar-t .rd-backmini { margin-right: 8px; flex: none; }
+.rd-lapbar-t .rd-backmini + span { flex: 1; min-width: 0; }
+.rd-pin.stuck .rd-count > :not(.rd-cd) { display: none; }
+.rd-pin.stuck .rd-count { padding: 0 10px 8px; }
+.rd-pin.stuck .rd-cd > span { font-size: 18px; line-height: 34px; }
