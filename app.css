@@ -825,3 +825,6 @@ html.rd-mode main { padding-bottom: calc(28px + env(safe-area-inset-bottom)); }
 #rdBelow.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
 html:not(.rd-mode) #rdBelow { display: none; }
 @keyframes rdBob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(2px); } }
+.rd .rd-t tr.tap { cursor: pointer; }
+.rd .rd-t tr.tap:active td { background: rgba(255,255,255,.04); }
+.rd-who span[data-rd-team] { cursor: pointer; }

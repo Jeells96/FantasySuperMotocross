@@ -80,7 +80,7 @@
   function clock(ms) { return new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); }
   function owners(own) {
     if (!own.length) return `<div class="rd-who fit">&nbsp;</div>`;
-    return `<div class="rd-who fit">${own.map(o => `<span class="${viewTeams().includes(o.id) ? "me" : ""}">${esc(L.teamName(state, o.id))}${o.rev ? "💣" : ""}</span>`).join("")}</div>`;
+    return `<div class="rd-who fit">${own.map(o => `<span class="${viewTeams().includes(o.id) ? "me" : ""}" data-rd-team="${o.id}">${esc(L.teamName(state, o.id))}${o.rev ? "💣" : ""}</span>`).join("")}</div>`;
   }
   function riderCell(name, extra) {
     return `<td class="l"><div class="rd-nm fit">${esc(short(name))}${extra || ""}</div>${owners(ownersOf(name))}</td>`;
@@ -235,7 +235,7 @@
         <div class="rd-mt-r fit">${riders.map(m => `<span>${m.rev ? "💣" : ""}${esc(short(m.name))}</span>`).join("")}</div></div>`;
     })));
 
-    const teamList = (rows, cap) => { const max = Math.max(1, ...rows.map(t => t.pts)); return `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">TEAM</th><th class="b">${cap}</th></tr></thead><tbody>${rows.map((x, k) => `<tr class="${viewTeams().includes(x.id) ? "me" : ""}"><td class="n">${k + 1}</td><td class="l"><div class="rd-tm fit">${esc(x.name)}</div><div class="rd-bar"><i style="width:${x.pts / max * 100}%"></i></div></td><td class="b">${x.pts}</td></tr>`).join("")}</tbody></table>`; };
+    const teamList = (rows, cap) => { const max = Math.max(1, ...rows.map(t => t.pts)); return `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">TEAM</th><th class="b">${cap}</th></tr></thead><tbody>${rows.map((x, k) => `<tr class="tap${viewTeams().includes(x.id) ? " me" : ""}" data-rd-team="${x.id}"><td class="n">${k + 1}</td><td class="l"><div class="rd-tm fit">${esc(x.name)}</div><div class="rd-bar"><i style="width:${x.pts / max * 100}%"></i></div></td><td class="b">${x.pts}</td></tr>`).join("")}</tbody></table>`; };
     const paperPanel = paper.length ? panel("ON PAPER", teamList(paper, "PTS"), { foot: `Riders’ ${ptsYear}${ptsName} points` }) : "";
     const smxOf = nm => { const x = smx && smx.rows.find(r => L.normName(r.name) === L.normName(nm)); return x ? x.points : "—"; };
     const pointsPanel = main
@@ -360,7 +360,7 @@
         <div class="rd-mt-s">${nth(k + 1)} ${races.length > 1 ? "overall " : ""}tonight${up ? (b[0].pts === row.pts ? " · tied for 1st" : ` · ${b[0].pts - row.pts} point${b[0].pts - row.pts === 1 ? "" : "s"} behind 1st`) : " · leading"}</div>
         <div class="rd-mrs">${riders.join("")}</div></div>`;
     }).filter(Boolean);
-    const board = `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">TEAM</th><th class="ss">SEASON</th><th class="b">TONIGHT</th></tr></thead><tbody>${b.map((r, k) => `<tr class="${viewTeams().includes(r.teamId) ? "me" : ""}"><td class="n">${k + 1}${badge(r.movedBy, r.movedAt)}</td><td class="l"><div class="rd-tm fit">${esc(r.name)}</div><div class="rd-bar"><i style="width:${r.pts / max * 100}%"></i></div></td><td class="ss">${r.season}</td><td class="b">${r.pts}</td></tr>`).join("")}</tbody></table>`;
+    const board = `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">TEAM</th><th class="ss">SEASON</th><th class="b">TONIGHT</th></tr></thead><tbody>${b.map((r, k) => `<tr class="tap${viewTeams().includes(r.teamId) ? " me" : ""}" data-rd-team="${r.teamId}"><td class="n">${k + 1}${badge(r.movedBy, r.movedAt)}</td><td class="l"><div class="rd-tm fit">${esc(r.name)}</div><div class="rd-bar"><i style="width:${r.pts / max * 100}%"></i></div></td><td class="ss">${r.season}</td><td class="b">${r.pts}</td></tr>`).join("")}</tbody></table>`;
     // Running order; after the first moto/race it also shows each rider's overall.
     const ovr = races.length > 1;
     const rows = s.rows.map(r => {
@@ -458,6 +458,14 @@
 
   const fitOnly = window.raceDayFit;
   window.raceDayFit = function (root) { root = root || document; fitOnly(root); equalize(root); capSingles(root); setTimeout(belowHint, 50); };
+
+  // Tap a team name → that team's riders (a sheet; Race Day stays put).
+  document.addEventListener("click", e => {
+    const el = e.target.closest && e.target.closest("[data-rd-team]");
+    if (!el || !el.closest(".rd") || typeof showTeamSheet !== "function") return;
+    e.preventDefault(); e.stopPropagation();
+    showTeamSheet(Number(el.dataset.rdTeam));
+  }, true);
 
   // Picking a kid's team redraws with the last snapshot.
   let last = null;
