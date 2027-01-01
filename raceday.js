@@ -128,16 +128,6 @@
     const bar = lapBar(s) || `<div class="rd-lapbar"><div class="rd-lapbar-t"><span>${esc(title(s.name))}</span></div></div>`;
     return `<div class="rd-pin rd-lappin">${bar.replace('<div class="rd-lapbar-t">', `<div class="rd-lapbar-t">${BACK}`)}</div>`;
   }
-  // Pinned and scrolled past: drop the extras (timeline, weather) so it stays small.
-  const PIN_TOP = () => (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--top")) || 60) + 4;
-  function pinCheck() {
-    document.querySelectorAll(".rd-pin").forEach(el => {
-      // Where it would sit unpinned: just under whatever comes before it.
-      const prev = el.previousElementSibling, home = prev ? prev.getBoundingClientRect().bottom : el.parentElement.getBoundingClientRect().top;
-      el.classList.toggle("stuck", home < PIN_TOP() - 40);
-    });
-  }
-  window.addEventListener("scroll", pinCheck, { passive: true });
   // Below the side-by-side lists: a hint that there's more (track record, the road, the track).
   function belowHint() {
     const rd = document.querySelector("#page-results .rd");
@@ -146,7 +136,11 @@
     if (!rd || !secs.length || window.scrollY > 60) { if (hint) hint.classList.remove("show"); return; }
     if (!hint) { hint = document.createElement("button"); hint.id = "rdBelow"; hint.type = "button"; document.body.appendChild(hint); }
     hint.innerHTML = `<b>▼</b> Click here to see more`;
-    hint.onclick = () => window.scrollTo({ top: secs[0].getBoundingClientRect().top + window.scrollY - 70, behavior: "smooth" });
+    hint.onclick = () => {
+      // Land just under the pinned block (header + countdown / lap bar).
+      const pin = rd.querySelector(".rd-pin"), top = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--top")) || 60;
+      window.scrollTo({ top: secs[0].getBoundingClientRect().top + window.scrollY - top - (pin ? pin.offsetHeight : 0) - 10, behavior: "smooth" });
+    };
     hint.classList.add("show");
   }
   window.addEventListener("scroll", belowHint, { passive: true });
@@ -463,7 +457,7 @@
   function shade(b) { b.classList.toggle("more", b.scrollTop + b.clientHeight < b.scrollHeight - 2); }
 
   const fitOnly = window.raceDayFit;
-  window.raceDayFit = function (root) { root = root || document; fitOnly(root); equalize(root); capSingles(root); pinCheck(); setTimeout(belowHint, 50); };
+  window.raceDayFit = function (root) { root = root || document; fitOnly(root); equalize(root); capSingles(root); setTimeout(belowHint, 50); };
 
   // Picking a kid's team redraws with the last snapshot.
   let last = null;
