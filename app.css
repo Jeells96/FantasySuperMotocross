@@ -664,3 +664,35 @@ body.tut-open { overflow: hidden; }
 .rd-nm { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .rd-nm > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .rd-nm .rd-own { margin-left: 0; flex: none; }
+/* Race Day: side-by-side columns, nothing truncated */
+.rd-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-items: start; }
+.rd-col { min-width: 0; }
+.big-text .rd-pair { grid-template-columns: 1fr; }
+.rd .rd-where { white-space: normal; overflow: visible; text-align: right; }
+.rd .rd-card-h { flex-wrap: wrap; gap: 2px 6px; font-size: 10px; letter-spacing: .6px; }
+.rd .rd-card-h.pad { padding: 8px 8px 2px; }
+.rd .rd-t { font-size: 12px; table-layout: auto; }
+.rd .rd-t td { padding: 5px 3px; white-space: nowrap; vertical-align: top; }
+.rd .rd-t th:first-child, .rd .rd-t td:first-child { padding-left: 8px; }
+.rd .rd-t th:last-child, .rd .rd-t td:last-child { padding-right: 8px; }
+.rd .rd-t .l { width: 100%; max-width: none; overflow: visible; white-space: normal; text-overflow: clip; }
+.rd .rd-nm { display: block; font-weight: 700; line-height: 1.2; overflow-wrap: break-word; }
+.rd .rd-nm i { font-style: normal; color: var(--muted); font-family: var(--mono); font-weight: 400; font-size: 10px; }
+.rd-who { font-size: 9px; line-height: 1.25; color: var(--muted); font-weight: 600; margin-top: 1px; }
+.rd-who span { display: inline-block; margin-right: 3px; }
+.rd-who span.me { color: var(--accent); font-weight: 800; }
+.rd .rd-t .n { width: 1%; }
+.rd .rd-t td.mv { width: 1%; font-family: var(--mono); font-size: 9px; color: var(--muted); padding-left: 0; padding-right: 2px; }
+.rd .rd-t td.mv.up { color: var(--up); } .rd .rd-t td.mv.dn { color: var(--dn); }
+.rd .rd-t .t { font-size: 11px; }
+.rd .rd-t .b { font-size: 14px; }
+.rd .rd-t .sm { font-size: 9px; }
+.rd .rd-t tr.open td { color: #36404c; }
+.rd-lead { font-size: 9px; font-weight: 800; color: var(--accent); letter-spacing: .5px; }
+.rd .rd-foot { padding: 6px 8px 8px; font-size: 10px; line-height: 1.4; }
+.rd .rd-foot .rd-link { font-size: 11px; }
+.rd-empty { padding: 14px 8px; font-size: 11px; color: var(--muted); }
+.rd-facts { display: grid; gap: 10px; padding: 10px; }
+.rd-facts b { display: block; font-family: var(--mono); font-size: 15px; margin-top: 2px; }
+.rd .rd-label { font-size: 10px; }
+.rd .rd-big { font-size: 40px; }

@@ -1,130 +1,135 @@
 // ═══ RACE DAY ═══════════════════════════════════════════════════════════════
 // Replaces the Results tab on race day. Four stages, one dense "timing
-// screen" look: pre (countdown + last round), practice (450 Group A Q1/Q2 +
-// combined), heats/LCQ (live timing + main-event grid filling up), main
-// (live fantasy leaderboard + live timing).
+// screen" look, lists paired side by side (stacked at big text sizes):
+//   pre       countdown · last round's fantasy results | its top 10 riders
+//   practice  latest 450 Group A session | combined (or Q1)
+//   heats     live heat/LCQ | main event line-up filling up
+//   main      live fantasy leaderboard (+ wildcard, fast lap) | running order
+// Nothing is ever cut off: names wrap instead of "…".
 //
-// renderRaceDay(rd) takes a plain object so it can be drawn from live data or
-// from a test snapshot:
+// renderRaceDay(rd) takes a plain snapshot so it can be drawn from live data
+// or from a test:
 //   rd.stage      "pre" | "practice" | "heats" | "main"
-//   rd.round      schedule round ({ round, name, venue, city, startsAt })
-//   rd.qualAt     when qualifying starts (ms)        rd.mainAt  main event (ms)
-//   rd.practice   { q1: rows, q2: rows, overall: rows, live: "q1"|"q2"|null }
-//                 rows: [{ pos, num, name, best, gap }]
-//   rd.session    live race: { name, lapsLeft, fastest, fastestBy, rows }
-//                 rows: [{ pos, num, name, gap, last, best, move }]
-//   rd.grid       main event line-up so far: [{ num, name, from }] (22 slots)
+//   rd.round      schedule round ({ round, name, startsAt, ... })
+//   rd.qualAt / rd.mainAt / rd.heatsAt   times (ms)
+//   rd.practice   { q1, q2, overall: [{ pos, num, name, best, gap }], live: "q1"|"q2"|null }
+//   rd.session    live race { name, lapsLeft, fastest, fastestBy, rows: [{ pos, num, name, gap, last, move }] }
+//   rd.grid       main event line-up so far [{ num, name, from }]
 //   rd.transfers  spots that go to the main from the live race (9 heat, 4 LCQ)
-//   rd.board      live fantasy rows [{ teamId, name, pts, move }]
-//   rd.lastRound  scored round result object (pre-race only)
+//   rd.board      live fantasy rows [{ teamId, name, pts, season, move }]
+//   rd.lastRound  scored round result (pre-race)
 
 (function () {
   const STAGES = [["pre", "Pre-race"], ["practice", "Practice"], ["heats", "Heats / LCQ"], ["main", "Main"]];
 
-  // Which fantasy teams have this rider (drafted slots, subs in play, reverse)?
+  // Every fantasy team that has this rider, and whether he's their Reverse Pick.
   function ownersOf(name) {
     const r = (state.riders || []).find(x => x.name.toLowerCase().trim() === String(name || "").toLowerCase().trim());
     if (!r) return [];
-    return (state.teams || []).filter(t => {
-      const slots = L.teamSlots(state, t.id);
+    const out = [];
+    (state.teams || []).forEach(t => {
       const rev = L.reversePick(state, t.id);
-      return slots.some(s => s.chain.includes(r.id)) || (rev && rev.riderId === r.id);
-    }).map(t => t.id);
+      if (rev && rev.riderId === r.id) out.push({ id: t.id, rev: true });
+      else if (L.teamSlots(state, t.id).some(s => s.chain.includes(r.id))) out.push({ id: t.id, rev: false });
+    });
+    return out;
   }
-  function tag(ids) {
-    if (!ids.length) return "";
-    const mine = ids.filter(id => myTeams().includes(id));
-    const first = mine[0] || ids[0];
-    const nm = L.teamName(state, first).slice(0, 3).toUpperCase();
-    return `<span class="rd-own${mine.length ? " me" : ""}">${esc(nm)}${ids.length > 1 ? `+${ids.length - 1}` : ""}</span>`;
+  const mineIn = own => own.some(o => myTeams().includes(o.id));
+  function owners(own) {
+    if (!own.length) return "";
+    return `<div class="rd-who">${own.map(o => `<span class="${myTeams().includes(o.id) ? "me" : ""}">${esc(L.teamName(state, o.id))}${o.rev ? "💣" : ""}</span>`).join(" ")}</div>`;
+  }
+  function rider(name, opts) {
+    const own = ownersOf(name);
+    return `<td class="l"><div class="rd-nm">${opts && opts.num ? `<i>${esc(opts.num)}</i> ` : ""}${esc(short(name))}</div>${owners(own)}</td>`;
   }
   function move(m) {
-    if (!m) return `<span class="rd-mv">·</span>`;
-    return m > 0 ? `<span class="rd-mv up">▲${m}</span>` : `<span class="rd-mv dn">▼${-m}</span>`;
+    if (!m) return `<td class="mv"></td>`;
+    return `<td class="mv ${m > 0 ? "up" : "dn"}">${m > 0 ? "▲" : "▼"}${Math.abs(m)}</td>`;
   }
-  // "Dylan Ferrandis" → "D. Ferrandis" (timing-screen style, keeps rows to one line)
+  // "Dylan Ferrandis" → "D. Ferrandis"
   function short(name) { const p = String(name || "").trim().split(/\s+/); return p.length > 1 ? `${p[0][0]}. ${p.slice(1).join(" ")}` : p[0] || ""; }
   function lapT(t) { return String(t || "").replace(/^0:/, ""); }
   function title(n) { return String(n || "").replace(/\s*\(.*?\)\s*/g, " ").trim().toUpperCase(); }
-  function nameCell(name) { return `<td class="l"><div class="rd-nm"><span>${esc(short(name))}</span>${tag(ownersOf(name))}</div></td>`; }
   function hms(ms) {
     const s = Math.max(0, Math.floor(ms / 1000));
     const p = n => String(n).padStart(2, "0");
     return `${p(Math.floor(s / 3600))}:${p(Math.floor(s / 60) % 60)}:${p(s % 60)}`;
   }
   function clock(ms) { return new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); }
+  const pair = (a, b) => `<div class="rd-pair"><div class="rd-col">${a}</div><div class="rd-col">${b}</div></div>`;
+  const card = (h, body, foot, right) => `<div class="rd-card flush"><div class="rd-card-h pad"><span>${h}</span>${right ? `<span class="rd-laps">${right}</span>` : ""}</div>${body}${foot ? `<div class="rd-foot">${foot}</div>` : ""}</div>`;
 
   function head(rd) {
     const r = rd.round;
     const i = STAGES.findIndex(s => s[0] === rd.stage);
     const live = rd.stage === "heats" || rd.stage === "main" || (rd.stage === "practice" && rd.practice && rd.practice.live);
     return `<div class="rd-head">
-      <div class="rd-top"><span class="rd-kick">${live ? `<span class="pulse-dot"></span> LIVE` : "RACE DAY"}</span><span class="rd-where">RD ${r.round} · ${esc(r.name).toUpperCase()}${L.isTripleCrown(state, r.round) ? " · 👑 TRIPLE CROWN" : ""}</span></div>
+      <div class="rd-top"><span class="rd-kick">${live ? `<span class="pulse-dot"></span> LIVE` : "RACE DAY"}</span><span class="rd-where">RD ${r.round} · ${esc(r.name).toUpperCase()}${L.isTripleCrown(state, r.round) ? " · 👑" : ""}</span></div>
       <div class="rd-steps">${STAGES.map((s, k) => `<div class="rd-step${k < i ? " done" : k === i ? " on" : ""}"><i></i><span>${s[1]}</span></div>`).join("")}</div></div>`;
   }
 
-  // ── Pre-race: countdown to qualifying + last round at a glance ───────────
+  // ── Pre-race ─────────────────────────────────────────────────────────────
   function pre(rd) {
     const out = [`<div class="rd-card rd-count">
       <div class="rd-label">QUALIFYING STARTS IN</div>
       <div class="rd-big" data-rd-count="${rd.qualAt}">${hms(rd.qualAt - Date.now())}</div>
-      <div class="rd-sub">Qualifying ${esc(clock(rd.qualAt))} · Main event ${esc(clock(rd.mainAt))}</div>
+      <div class="rd-sub">Qualifying ${esc(clock(rd.qualAt))} · Main ${esc(clock(rd.mainAt))}</div>
       ${typeof weatherLine === "function" ? weatherLine(rd.round).replace('class="wx"', 'class="wx rd-wx"') : ""}</div>`];
     const rr = rd.lastRound;
     if (rr) {
       const info = L.roundInfo(state, rr.round) || { name: `Round ${rr.round}` };
       const tp = rr.teamPoints || {};
-      const rows = (state.teams || []).map(t => ({ id: t.id, name: t.name, pts: Number(tp[t.id] || 0) })).sort((a, b) => b.pts - a.pts);
-      const top = Object.entries(rr.positions || {}).sort((a, b) => a[1] - b[1]).slice(0, 5);
-      out.push(`<div class="rd-card"><div class="rd-card-h"><span>LAST ROUND · ${esc(info.name).toUpperCase()}</span><button class="rd-link" data-act="round" data-round="${rr.round}">Full results ›</button></div>
-        <table class="rd-t"><thead><tr><th>#</th><th class="l">TEAM</th><th>PTS</th><th>SEASON</th></tr></thead><tbody>
-        ${rows.map((x, k) => { const st = L.standings(state).find(s => s.teamId === x.id); return `<tr class="${myTeams().includes(x.id) ? "me" : ""}"><td class="n">${k + 1}</td><td class="l">${esc(x.name)}</td><td class="b">${x.pts}</td><td class="m">${st ? st.total : ""}</td></tr>`; }).join("")}
-        </tbody></table></div>`);
-      out.push(`<div class="rd-card"><div class="rd-card-h"><span>450 PODIUM · ${esc(info.name).toUpperCase()}</span></div>
-        <table class="rd-t"><tbody>${top.map(([id, p]) => `<tr><td class="n">P${p}</td>${nameCell(L.riderName(state, id))}</tr>`).join("")}</tbody></table></div>`);
+      const std = L.standings(state);
+      const teams = (state.teams || []).map(t => ({ id: t.id, name: t.name, pts: Number(tp[t.id] || 0), season: (std.find(s => s.teamId === t.id) || {}).total })).sort((a, b) => b.pts - a.pts);
+      const top = Object.entries(rr.positions || {}).sort((a, b) => a[1] - b[1]).slice(0, 10);
+      out.push(pair(
+        card(`${esc(info.name).toUpperCase()} · TEAMS`, `<table class="rd-t"><tbody>${teams.map((x, k) => `<tr class="${myTeams().includes(x.id) ? "me" : ""}"><td class="n">${k + 1}</td><td class="l"><div class="rd-nm">${esc(x.name)}</div><div class="rd-who">${x.season != null ? `${x.season} season` : ""}</div></td><td class="b">${x.pts}</td></tr>`).join("")}</tbody></table>`,
+          `<button class="rd-link" data-act="round" data-round="${rr.round}">Full results ›</button>`),
+        card("450 TOP 10", `<table class="rd-t"><tbody>${top.map(([id, p]) => { const nm = L.riderName(state, id); return `<tr class="${mineIn(ownersOf(nm)) ? "me" : ""}"><td class="n">${p}</td>${rider(nm)}</tr>`; }).join("")}</tbody></table>`)
+      ));
     }
     return out.join("");
   }
 
-  // ── Practice: 450 Group A Q1 / Q2 / combined ─────────────────────────────
+  // ── Practice: latest session | combined (or Q1) ──────────────────────────
   function practice(rd) {
     const p = rd.practice || {};
-    const tab = ui.rdPractice || (p.overall && p.overall.length ? "overall" : p.q2 && p.q2.length ? "q2" : "q1");
-    const rows = p[tab] || [];
-    const tabs = [["q1", "A · Q1"], ["q2", "A · Q2"], ["overall", "Combined"]];
-    return `<div class="rd-card flush">
-      <div class="rd-seg">${tabs.map(([k, n]) => `<button class="${k === tab ? "on" : ""}" data-act="rdpractice" data-v="${k}" ${p[k] && p[k].length ? "" : "disabled"}>${n}${p.live === k ? ` <span class="pulse-dot"></span>` : ""}</button>`).join("")}</div>
-      <table class="rd-t"><thead><tr><th>POS</th><th>#</th><th class="l">RIDER</th><th>BEST</th><th>GAP</th></tr></thead><tbody>
-      ${rows.map(r => `<tr class="${ownersOf(r.name).some(id => myTeams().includes(id)) ? "me" : ""}"><td class="n">${r.pos}</td><td class="m">${esc(r.num)}</td>${nameCell(r.name)}<td class="t">${esc(lapT(r.best))}</td><td class="t m">${r.pos === 1 ? "—" : esc(r.gap)}</td></tr>`).join("")}
-      </tbody></table></div>
-      <div class="rd-card rd-next"><span class="rd-label">HEATS START IN</span><b data-rd-count="${rd.heatsAt}">${hms(rd.heatsAt - Date.now())}</b></div>`;
+    const NAMES = { q1: "A · QUALI 1", q2: "A · QUALI 2", overall: "COMBINED" };
+    const left = p.live || (p.q2 && p.q2.length ? "q2" : "q1");
+    const right = p.overall && p.overall.length ? "overall" : left === "q2" ? "q1" : null;
+    const list = k => `<table class="rd-t"><tbody>${(p[k] || []).map(r => `<tr class="${mineIn(ownersOf(r.name)) ? "me" : ""}"><td class="n">${r.pos}</td>${rider(r.name)}<td class="t">${esc(lapT(r.best))}</td></tr>`).join("") || `<tr><td class="l m">No times yet</td></tr>`}</tbody></table>`;
+    const l = card(`${p.live === left ? `<span class="pulse-dot"></span> ` : ""}${NAMES[left]}`, list(left));
+    const r = right ? card(NAMES[right], list(right)) : card(NAMES.overall, `<div class="rd-empty">After Quali 2</div>`);
+    return pair(l, r) + `<div class="rd-card rd-next"><span class="rd-label">HEATS START IN</span><b data-rd-count="${rd.heatsAt}">${hms(rd.heatsAt - Date.now())}</b></div>`;
   }
 
-  // ── Live timing table (heats, LCQ, main) ─────────────────────────────────
-  function timing(s, cut) {
-    return `<div class="rd-card flush">
-      <div class="rd-card-h pad"><span><span class="pulse-dot"></span> ${esc(title(s.name))}</span><span class="rd-laps">${s.lapsLeft != null ? `${s.lapsLeft} ${s.lapsLeft === 1 ? "LAP" : "LAPS"} LEFT` : ""}</span></div>
-      <table class="rd-t"><thead><tr><th>POS</th><th></th><th>#</th><th class="l">RIDER</th><th>GAP</th><th>LAST</th></tr></thead><tbody>
-      ${s.rows.map(r => `<tr class="${ownersOf(r.name).some(id => myTeams().includes(id)) ? "me" : ""}${cut && r.pos === cut ? " cut" : ""}"><td class="n">${r.pos}</td><td>${move(r.move)}</td><td class="m">${esc(r.num)}</td>${nameCell(r.name)}<td class="t">${r.pos === 1 ? "LEAD" : "+" + esc(r.gap)}</td><td class="t m${r.last === s.fastest ? " fl" : ""}">${esc(lapT(r.last))}</td></tr>`).join("")}
-      </tbody></table>
-      <div class="rd-foot">${cut ? `Top ${cut} go to the main · ` : ""}Fast lap ${esc(lapT(s.fastest))} · ${esc(short(s.fastestBy))}</div></div>`;
+  // ── Live race (narrow column) ────────────────────────────────────────────
+  function race(s, cut) {
+    const rows = s.rows.map(r => `<tr class="${mineIn(ownersOf(r.name)) ? "me" : ""}${cut && r.pos === cut ? " cut" : ""}"><td class="n">${r.pos}</td>${move(r.move)}${rider(r.name)}<td class="t">${r.pos === 1 ? `<span class="rd-lead">LEAD</span>` : "+" + esc(r.gap)}</td></tr>`).join("");
+    return card(`<span class="pulse-dot"></span> ${esc(title(s.name))}`, `<table class="rd-t"><tbody>${rows}</tbody></table>`,
+      `${cut ? `Top ${cut} to the main<br>` : ""}Fast lap ${esc(lapT(s.fastest))}<br>${esc(short(s.fastestBy))}`,
+      s.lapsLeft != null ? `${s.lapsLeft} TO GO` : "");
   }
 
   function heats(rd) {
     const g = rd.grid || [];
     const slots = Array.from({ length: 22 }, (_, i) => g[i] || null);
-    return timing(rd.session, rd.transfers) + `<div class="rd-card flush">
-      <div class="rd-card-h pad"><span>MAIN EVENT LINE-UP</span><span class="rd-laps">${g.length}/22</span></div>
-      <div class="rd-grid">${slots.map((x, i) => x ? `<div class="rd-slot${ownersOf(x.name).some(id => myTeams().includes(id)) ? " me" : ""}"><span class="n">${i + 1}</span><span class="l">${esc(x.name.split(" ").slice(-1)[0])}</span>${tag(ownersOf(x.name))}<span class="m">${esc(x.from)}</span></div>` : `<div class="rd-slot open"><span class="n">${i + 1}</span><span class="l">—</span></div>`).join("")}</div></div>`;
+    const lineup = `<table class="rd-t"><tbody>${slots.map((x, i) => x
+      ? `<tr class="${mineIn(ownersOf(x.name)) ? "me" : ""}"><td class="n">${i + 1}</td>${rider(x.name)}<td class="m sm">${esc(x.from)}</td></tr>`
+      : `<tr class="open"><td class="n">${i + 1}</td><td class="l m">—</td><td></td></tr>`).join("")}</tbody></table>`;
+    return pair(race(rd.session, rd.transfers), card("MAIN LINE-UP", lineup, "", `${g.length}/22`));
   }
 
   function main(rd) {
     const b = rd.board || [];
-    return `<div class="rd-card flush">
-      <div class="rd-card-h pad"><span>LIVE LEADERBOARD</span><span class="rd-laps">IF IT ENDED NOW</span></div>
-      <table class="rd-t"><thead><tr><th>POS</th><th></th><th class="l">TEAM</th><th>TONIGHT</th><th>SEASON</th></tr></thead><tbody>
-      ${b.map((r, k) => `<tr class="${myTeams().includes(r.teamId) ? "me" : ""}"><td class="n">${k + 1}</td><td>${move(r.move)}</td><td class="l">${esc(r.name)}</td><td class="b">${r.pts}</td><td class="m">${r.season}</td></tr>`).join("")}
-      </tbody></table></div>` + timing(rd.session, 0);
+    const board = card("LEADERBOARD", `<table class="rd-t"><tbody>${b.map((r, k) => `<tr class="${myTeams().includes(r.teamId) ? "me" : ""}"><td class="n">${k + 1}</td>${move(r.move)}<td class="l"><div class="rd-nm">${esc(r.name)}</div><div class="rd-who">${r.season} season</div></td><td class="b">${r.pts}</td></tr>`).join("")}</tbody></table>`, "", "IF IT ENDED NOW");
+    const wc = L.announcedWildcard(state, rd.round.round);
+    const wcRow = wc && rd.session.rows.find(r => r.pos === wc);
+    const info = `<div class="rd-card rd-facts">
+      ${wc ? `<div><span class="rd-label">WILDCARD P${wc}</span><b>${wcRow ? esc(short(wcRow.name)) : "—"}</b>${wcRow ? owners(ownersOf(wcRow.name)) : ""}</div>` : ""}
+      <div><span class="rd-label">FAST LAP</span><b>${esc(lapT(rd.session.fastest))}</b><div class="rd-who"><span>${esc(short(rd.session.fastestBy))}</span></div></div></div>`;
+    return pair(board + info, race(rd.session, 0));
   }
 
   window.renderRaceDay = function (rd) {
