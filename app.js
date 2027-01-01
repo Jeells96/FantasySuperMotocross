@@ -420,7 +420,7 @@ function riderOutTodos() {
 }
 // The Draft tab is only around while there's a draft to get ready for or run.
 function draftTabShown() { return state.teams.length > 0 && !L.draftStatus(state).complete; }
-function raceDayOn() { return typeof window.raceDayActive === "function" && window.raceDayActive() && !ui.rdOff; }
+function raceDayOn() { return typeof window.raceDayActive === "function" && (ui.rdForce || (window.raceDayActive() && !ui.rdOff)); }
 function renderTabDots() {
   const rt = document.querySelector('.tab[data-tab="results"]');
   const live = typeof window.raceDayActive === "function" && window.raceDayActive();
@@ -652,7 +652,7 @@ function liveCard(lv) {
 function liveLine(lines) {
   if (!lines) return "";
   const parts = lines.slots.map(s => `${shortName(L.riderName(state, s.riderId))} ${s.finish ? "P" + s.finish : "—"}${s.wc ? " (WC)" : ""}`);
-  if (lines.reverse) parts.push(`↩ ${shortName(L.riderName(state, lines.reverse.riderId))} ${lines.reverse.finish ? "P" + lines.reverse.finish : "—"}`);
+  if (lines.reverse) parts.push(`💣 ${shortName(L.riderName(state, lines.reverse.riderId))} ${lines.reverse.finish ? "P" + lines.reverse.finish : "—"}`);
   return parts.join(" · ");
 }
 // Last name only ("Tomac"), unless two riders share it ("H. Lawrence" / "J. Lawrence").
@@ -706,7 +706,7 @@ function standingsCard() {
   const riders = id => {
     const parts = L.teamSlots(state, id).map(sl => shortName(L.riderName(state, sl.riderId)));
     const rv = L.reversePick(state, id);
-    if (rv) parts.push(`↩ ${shortName(L.riderName(state, rv.riderId))}`);
+    if (rv) parts.push(`💣 ${shortName(L.riderName(state, rv.riderId))}`);
     return parts.join(" · ");
   };
   return `<div class="card flush board"><div class="card-head"><div class="card-title">Standings</div><span class="muted small">${last ? `after ${esc(L.roundName(state, last.round))}` : ""}</span></div>
@@ -878,7 +878,7 @@ function reverseExplainer() {
   return `<div class="card rev-explain"><div class="eyebrow">Round 3 · Reverse Pick</div>
     <div class="hero-title" style="margin:6px 0 8px">You want this rider to do badly</div>
     <div class="kv">
-      <dt>↩</dt><dd>The <b>worse</b> he finishes, the <b>more</b> points you get. ${s.reversePointsTable[22]} for P22, 0 for a win.</dd>
+      <dt>💣</dt><dd>The <b>worse</b> he finishes, the <b>more</b> points you get. ${s.reversePointsTable[22]} for P22, 0 for a win.</dd>
       <dt>!</dt><dd>He still has to <b>make the main event</b>. If he doesn't race the main, you get 0.</dd>
       <dt>✓</dt><dd>Any drafted rider, even one of your own.</dd>
     </div>
@@ -1279,7 +1279,7 @@ function teamRoundsCard(teamId) {
       const pts = Number((rr.teamPoints || {})[teamId] || 0);
       const f = (rr.teamFlags || {})[teamId] || {};
       return `<div class="row tap" data-act="breakdown" data-round="${rr.round}" data-team="${teamId}"><div class="row-main"><div class="row-title"><span class="t">${esc(L.roundName(state, rr.round))}</span></div>
-        <div class="row-sub">${[f.wc ? "wildcard" : "", f.hs ? "holeshot" : "", f.rev ? `↩ +${f.rev} reverse` : "", f.missing ? "⚠️ a rider didn't score" : ""].filter(Boolean).join(" · ") || "&nbsp;"}</div></div>
+        <div class="row-sub">${[f.wc ? "wildcard" : "", f.hs ? "holeshot" : "", f.rev ? `💣 +${f.rev} reverse` : "", f.missing ? "⚠️ a rider didn't score" : ""].filter(Boolean).join(" · ") || "&nbsp;"}</div></div>
         <div class="row-end"><div class="num sm">${pts}</div></div></div>`;
     }).join("")}</div>`;
 }
@@ -1297,7 +1297,7 @@ function renderResults() {
   if (!ui.round || !L.roundInfo(state, ui.round)) ui.round = lv ? Number(lv.round) : scored.length ? Number(scored[scored.length - 1].round) : sched[0].round;
   const scoredSet = new Set(scored.map(r => Number(r.round)));
   const out = [pageBanner("results", "Results")];
-  if (typeof window.raceDayActive === "function" && window.raceDayActive()) out.push(`<button class="btn primary rd-back" data-act="rdOn">🔴 Back to Race Day</button>`);
+  if (typeof window.raceDayActive === "function" && (state.draftPicks || []).length) out.push(`<button class="btn ${window.raceDayActive() ? "primary" : "ghost"} rd-back" data-act="rdOn">${window.raceDayActive() ? "🔴 Back to Race Day" : "🏁 View Race Day"}</button>`);
   out.push(`<div class="round-strip" id="roundStrip">${sched.map(r => `<button class="rchip ${r.round === ui.round ? "on" : ""} ${scoredSet.has(r.round) || (lv && Number(lv.round) === r.round) ? "" : "future"}" data-act="round" data-round="${r.round}"><small>Rd ${r.round} · ${esc(fmtShort(r.startsAt))}</small>${lv && Number(lv.round) === r.round ? "🔴 " : ""}${esc(r.name)}</button>`).join("")}</div>`);
   const info = L.roundInfo(state, ui.round);
   const rr = state.roundResults[ui.round];
@@ -1578,8 +1578,8 @@ const ACTIONS = {
   rider: el => showRiderSheet(Number(el.dataset.rider)),
   sheetback: () => sheetBack(),
   round: el => { ui.round = Number(el.dataset.round); renderAll(true); },
-  rdOff: () => { ui.rdOff = true; renderAll(true); },
-  rdOn: () => { ui.rdOff = false; renderAll(true); },
+  rdOff: () => { ui.rdOff = true; ui.rdForce = false; window.raceDayForce(false); renderAll(true); },
+  rdOn: () => { ui.rdOff = false; ui.rdForce = true; window.raceDayForce(true); renderAll(true); },
   trackmap: el => {
     const r = L.roundInfo(state, Number(el.dataset.round)), u = trackMapUrl(r);
     if (!r || !u) return;

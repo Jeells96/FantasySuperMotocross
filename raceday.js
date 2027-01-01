@@ -169,23 +169,18 @@
       const tp = rr.teamPoints || {};
       const teams = (state.teams || []).map(t => ({ id: t.id, name: t.name, pts: Number(tp[t.id] || 0) })).sort((a, b) => b.pts - a.pts);
       const max = Math.max(1, ...teams.map(t => t.pts));
-      const top = Object.entries(rr.positions || {}).sort((a, b) => a[1] - b[1]).slice(0, 10);
+      const top = Object.entries(rr.positions || {}).sort((a, b) => a[1] - b[1]).slice(0, 22);
       const tabs = (rd.points && rd.points.tables) || [];
-      const ptsOfT = (t, nm) => { const x = t && t.rows.find(r => L.normName(r.name) === L.normName(nm)); return x ? x.points : "—"; };
-      const own = tabs[0], smx = tabs.find(t => t.label === "SMX" && t !== own);
-      const ownName = own && (own.label === "PLAYOFF" ? "Playoff" : own.label);
-      const rankBy = smx && segPick("pts", "own") === "smx" ? smx : own;
-      const main = own && Object.assign({}, own, { rows: rankBy.rows.map(r => ({ name: r.name, points: ptsOfT(own, r.name) })) });
-      const ptsOf = (t, nm) => { const x = t && t.rows.find(r => L.normName(r.name) === L.normName(nm)); return x ? x.points : "—"; };
+      const main = tabs[0];
       const topPanel = main
-        ? panel(`450 POINTS · TOP 10`, `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">RIDER</th><th class="pt">${main.label === "PLAYOFF" ? "" : main.label + "<br>"}PTS</th>${smx ? `<th class="pt">SMX<br>PTS</th>` : ""}</tr></thead><tbody>${main.rows.slice(0, 10).map((x, k) => `<tr class="${mineIn(ownersOf(x.name)) ? "me" : ""}"><td class="n">${k + 1}</td>${riderCell(x.name)}<td class="pt${rankBy === own ? " b2" : ""}">${x.points}</td>${smx ? `<td class="pt${rankBy === smx ? " b2" : ""}">${ptsOf(smx, x.name)}</td>` : ""}</tr>`).join("")}</tbody></table>`,
-            { foot: smx ? `SMX = SX + MX added up` : "Championship points", top: smx ? segSwitch("pts", [["own", `🏆 ${ownName}`], ["smx", "⚡ SMX"]]) : "" })
-        : panel("450 TOP 10 · LAST ROUND", `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">RIDER · WHO HAS HIM</th></tr></thead><tbody>${top.map(([id, p]) => { const nm = L.riderName(state, id); return `<tr class="${mineIn(ownersOf(nm)) ? "me" : ""}"><td class="n">${p}</td>${riderCell(nm)}</tr>`; }).join("")}</tbody></table>`);
+        ? panel(`450 ${main.label === "PLAYOFF" ? "PLAYOFF" : main.label} POINTS`, `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">RIDER · WHO HAS HIM</th><th class="pt">${main.label === "PLAYOFF" ? "" : main.label + "<br>"}PTS</th></tr></thead><tbody>${main.rows.map((x, k) => `<tr class="${mineIn(ownersOf(x.name)) ? "me" : ""}"><td class="n">${k + 1}</td>${riderCell(x.name)}<td class="pt b2">${x.points}</td></tr>`).join("")}</tbody></table>`,
+            { foot: "Championship points" })
+        : panel("450 RESULTS · LAST ROUND", `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">RIDER · WHO HAS HIM</th></tr></thead><tbody>${top.map(([id, p]) => { const nm = L.riderName(state, id); return `<tr class="${mineIn(ownersOf(nm)) ? "me" : ""}"><td class="n">${p}</td>${riderCell(nm)}</tr>`; }).join("")}</tbody></table>`);
       out.push(pair(
         panel(`LAST ROUND · ${esc(info.name).toUpperCase()}`, `<div class="rd-seg-body">
           <table class="rd-t seg-league"><thead><tr><th class="n"></th><th class="l">TEAM</th><th class="b">PTS</th></tr></thead><tbody>${teams.map((x, k) => `<tr class="${viewTeams().includes(x.id) ? "me" : ""}"><td class="n">${k + 1}</td><td class="l"><div class="rd-tm fit">${esc(x.name)}</div><div class="rd-bar"><i style="width:${x.pts / max * 100}%"></i></div></td><td class="b">${x.pts}</td></tr>`).join("")}</tbody></table>
           <table class="rd-t seg-race"><thead><tr><th class="n"></th><th class="l">RIDER · WHO HAD HIM</th></tr></thead><tbody>${Object.entries(rr.positions || {}).sort((a, b) => a[1] - b[1]).slice(0, 22).map(([id, p]) => { const nm = L.riderName(state, id); return `<tr class="${mineIn(ownersOf(nm)) ? "me" : ""}"><td class="n">${p}</td>${riderCell(nm)}</tr>`; }).join("")}</tbody></table></div>`,
-          { foot: `<button class="rd-link" data-act="round" data-round="${rr.round}">Full results ›</button>`, top: segSwitch("last", [["league", "🏆 League"], ["race", "🏁 Race"]]), cls: `seg-on-${segPick("last", "league")}` }),
+          { top: segSwitch("last", [["league", "🏆 League"], ["race", "🏁 Race"]]), cls: `seg-on-${segPick("last", "league")}` }),
         topPanel
       ));
     }
@@ -271,7 +266,7 @@
       const riders = (row.lines.slots || []).map(sl => line(sl.riderId, sl.finish, sl.pts, false))
         .concat(row.lines.reverse ? [line(row.lines.reverse.riderId, row.lines.reverse.finish, row.lines.reverse.pts, true)] : []);
       return `<div class="rd-mt"><div class="rd-mt-h"><span class="rd-tm">${esc(row.name)}</span><b>${row.pts}<small>PTS</small></b></div>
-        <div class="rd-mt-s">${nth(k + 1)} ${races.length > 1 ? "overall " : ""}tonight${up ? (up.pts === row.pts ? ` · tied with ${esc(up.name)}` : ` · ${up.pts - row.pts} point${up.pts - row.pts === 1 ? "" : "s"} behind ${esc(up.name)}`) : " · leading"}</div>
+        <div class="rd-mt-s">${nth(k + 1)} ${races.length > 1 ? "overall " : ""}tonight${up ? (b[0].pts === row.pts ? " · tied for 1st" : ` · ${b[0].pts - row.pts} point${b[0].pts - row.pts === 1 ? "" : "s"} behind 1st`) : " · leading"}</div>
         <div class="rd-mrs">${riders.join("")}</div></div>`;
     }).filter(Boolean);
     const board = `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">TEAM</th><th class="ss">SEASON</th><th class="b">TONIGHT</th></tr></thead><tbody>${b.map((r, k) => `<tr class="${viewTeams().includes(r.teamId) ? "me" : ""}"><td class="n">${k + 1}${badge(r.movedBy, r.movedAt)}</td><td class="l"><div class="rd-tm fit">${esc(r.name)}</div><div class="rd-bar"><i style="width:${r.pts / max * 100}%"></i></div></td><td class="ss">${r.season}</td><td class="b">${r.pts}</td></tr>`).join("")}</tbody></table>`;
@@ -323,7 +318,11 @@
       const ps = [...pr.querySelectorAll(":scope > .rd-col > .rd-panel")];
       if (ps.length !== 2) return;
       ps.forEach(p => { p.style.height = ""; p.classList.remove("scrolls"); const b = p.querySelector(".rd-body"); if (b) b.style.paddingTop = ""; });
-      if (getComputedStyle(pr).gridTemplateColumns.split(" ").length < 2) return;   // stacked (big text)
+      if (getComputedStyle(pr).gridTemplateColumns.split(" ").length < 2) {   // stacked (big text): cap each, scroll inside
+        const row = (pr.querySelector(".rd-t tbody tr") || {}).offsetHeight || 34, cap = row * 12 + 90;
+        ps.forEach(p => { const h = p.getBoundingClientRect().height, b = p.querySelector(".rd-body"); if (h > cap + row * 2 && b) { p.style.height = cap + "px"; p.classList.add("scrolls"); shade(b); b.onscroll = () => shade(b); } });
+        return;
+      }
       // Line up row 1 of both lists (headers, switches and meters can differ in height).
       const firstTop = p => { const r = p.querySelector(".rd-body tbody tr, .rd-body .rd-empty"); return r ? r.getBoundingClientRect().top - p.getBoundingClientRect().top : null; };
       const tops = ps.map(firstTop);
@@ -333,7 +332,8 @@
       }
       const hs = ps.map(p => p.getBoundingClientRect().height);
       const row = (pr.querySelector(".rd-t tbody tr") || {}).offsetHeight || 34;
-      let target = Math.min(Math.max(...hs), Math.max(Math.min(...hs), row * 9 + 80));
+      // Same box for both; each list scrolls on its own past ~12 rows.
+      let target = Math.min(Math.max(...hs), row * 12 + 90);
       if (Math.max(...hs) - target < row * 2) target = Math.max(...hs);   // nearly equal: grow, don't scroll
       ps.forEach((p, k) => {
         p.style.height = target + "px";
@@ -400,11 +400,24 @@
   let onChange = () => {};
 
   // Race day: the morning of an unscored round until its results are in.
-  function activeRound() {
+  // Race Day runs from the morning of a round through the end of that weekend's Sunday.
+  function raceDayRound() {
     if (!state || !state.season || !(state.draftPicks || []).length) return null;
-    const now = Date.now(), scored = new Set(L.scoredRounds(state).map(r => Number(r.round)));
-    return L.schedule(state).find(r => !scored.has(Number(r.round)) && now >= Number(r.startsAt) - 13 * H && now <= Number(r.startsAt) + 9 * H) || null;
+    const now = Date.now();
+    return L.schedule(state).find(r => {
+      const t = Number(r.startsAt), d = new Date(t);
+      d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + ((7 - d.getDay()) % 7) + 1);   // midnight after Sunday
+      return now >= t - 13 * H && now < Math.max(d.getTime(), t + 9 * H);
+    }) || null;
   }
+  // Opened by hand from Results: today's round, else the next one, else the last.
+  function activeRound() {
+    const r = raceDayRound();
+    if (r || !D.force || !state || !state.season) return r;
+    const sched = L.schedule(state), scored = new Set(L.scoredRounds(state).map(x => Number(x.round)));
+    return sched.find(x => !scored.has(Number(x.round))) || sched[sched.length - 1] || null;
+  }
+  const isScored = r => L.scoredRounds(state).some(x => Number(x.round) === Number(r.round));
   // The day's times, from the TV start (night show / first motos). Shown with "~".
   function times(r) {
     const t = Number(r.startsAt), series = state.season.series;
@@ -442,10 +455,11 @@
     const r = activeRound();
     if (!r) { if (D.round) { D.round = 0; D.results = null; D.feed = null; } return false; }
     if (D.round !== r.round) { Object.assign(D, { round: r.round, feed: null, feedAt: 0, feedRaw: null, results: null, resultsAt: 0 }); }
-    if (!visible || document.hidden) return true;
-    const now = Date.now(), t = times(r);
-    if (now >= t.qualAt - 30 * M && now - D.feedAt >= (D.direct === false ? 10000 : 5000)) job("feed", async () => { const j = await window.fetchLiveFeed(4000); const f = L.parseLiveFeed(j); f.raw = j; D.feed = f; onChange(); });
-    const every = now < t.qualAt - 30 * M ? 5 * M : 60000;
+    const real = !!raceDayRound();
+    if (!visible || document.hidden) return real;
+    const now = Date.now(), t = times(r), done = isScored(r) || now > Number(r.startsAt) + 7 * H;
+    if (!done && now >= t.qualAt - 30 * M && now - D.feedAt >= (D.direct === false ? 10000 : 5000)) job("feed", async () => { const j = await window.fetchLiveFeed(4000); const f = L.parseLiveFeed(j); f.raw = j; D.feed = f; onChange(); });
+    const every = done ? 10 * M : now < t.qualAt - 30 * M ? 5 * M : 60000;
     if (now - D.resultsAt >= every) job("results", async () => {
       D.resultsAt = Date.now();
       const j = await (await fetch(`${PUSH_API}/rdresults?series=${encodeURIComponent(state.season.series)}&date=${encodeURIComponent(r.date || "")}`, { cache: "no-store" })).json();
@@ -456,9 +470,10 @@
       const j = await (await fetch(`${PUSH_API}/points?series=${encodeURIComponent(state.season.series)}&year=${encodeURIComponent(state.season.year)}`)).json();
       if (j && j.tables) { D.points = j; onChange(); }
     });
-    return true;
+    return real;
   };
-  window.raceDayActive = () => !!activeRound();
+  window.raceDayActive = () => !!raceDayRound();
+  window.raceDayForce = on => { D.force = !!on; D.resultsAt = 0; D.pointsAt = 0; };
   window.raceDayOnChange = fn => { onChange = fn; };
 
   // ── turning data into a screen ──
