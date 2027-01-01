@@ -807,10 +807,6 @@ body.tut-open { overflow: hidden; }
 .rd-pair { column-gap: 14px; }
 .rd-pair .rd-panel, .rd-panel[data-rows] { margin-bottom: 12px; }
 .rd-panel { position: relative; }
-.rd-more-tag { position: absolute; left: 50%; transform: translateX(-50%); z-index: 3; padding: 3px 9px; border-radius: 999px; border: 1px solid rgba(255,90,31,.55);
-  background: rgba(10,13,16,.92); color: var(--accent); font: inherit; font-family: var(--mono); font-size: 9px; font-weight: 800; letter-spacing: .5px; white-space: nowrap; cursor: pointer;
-  box-shadow: 0 2px 10px rgba(0,0,0,.5); animation: rdNudge 1.8s ease-in-out infinite; }
-@keyframes rdNudge { 0%, 100% { margin-bottom: 0; } 50% { margin-bottom: 3px; } }
 /* Race Day: the top block pins under the header, with a small Back button */
 .rd-pin { position: sticky; top: var(--top); z-index: 15; box-shadow: 0 -10px 0 var(--bg), 0 8px 18px rgba(0,0,0,.55); }
 .rd-lappin { background: var(--bg); padding-top: 2px; }
@@ -824,3 +820,14 @@ body.tut-open { overflow: hidden; }
 .rd-pin.stuck .rd-count > :not(.rd-cd) { display: none; }
 .rd-pin.stuck .rd-count { padding: 0 10px 8px; }
 .rd-pin.stuck .rd-cd > span { font-size: 18px; line-height: 34px; }
+/* Race Day view: no tab bar; hint at what's further down */
+html.rd-mode .tabbar { display: none; }
+html.rd-mode main { padding-bottom: calc(28px + env(safe-area-inset-bottom)); }
+.rd .rd-t th.l[class] { text-align: left; }
+#rdBelow { position: fixed; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom)); transform: translate(-50%, 16px); opacity: 0; pointer-events: none; z-index: 40;
+  padding: 7px 14px; border-radius: 999px; border: 1px solid rgba(255,90,31,.6); background: rgba(10,13,16,.94); color: var(--text); font: inherit; font-size: 11px; font-weight: 700; white-space: nowrap;
+  box-shadow: 0 6px 20px rgba(0,0,0,.6); transition: opacity .25s, transform .25s; cursor: pointer; }
+#rdBelow b { color: var(--accent); margin-right: 3px; display: inline-block; animation: rdBob 1.6s ease-in-out infinite; }
+#rdBelow.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+html:not(.rd-mode) #rdBelow { display: none; }
+@keyframes rdBob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(2px); } }

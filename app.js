@@ -320,6 +320,8 @@ function renderAll(force) {
     });
     afterRender(tab, page);
   }
+  // Race Day view: no tab bar.
+  document.documentElement.classList.toggle("rd-mode", tab === "results" && !!(page && page.querySelector(".rd")));
   tickCountdowns();
 }
 document.addEventListener("focusout", () => setTimeout(() => { if (renderDeferred && !isEditing()) { renderDeferred = false; renderAll(); } }, 80));
