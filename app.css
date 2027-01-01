@@ -696,3 +696,46 @@ body.tut-open { overflow: hidden; }
 .rd-facts b { display: block; font-family: var(--mono); font-size: 15px; margin-top: 2px; }
 .rd .rd-label { font-size: 10px; }
 .rd .rd-big { font-size: 40px; }
+/* Race Day: single-line rows, tiny secondary text */
+.rd .rd-t { table-layout: fixed; }
+.rd .rd-t thead th { padding: 3px 3px 2px; font-size: 7px; letter-spacing: .6px; border-bottom: 1px solid #1e2630; }
+.rd .rd-t td { padding: 4px 3px; vertical-align: middle; }
+.rd .rd-t .n { width: 20px; font-size: 11px; }
+.rd .rd-t .mv { width: 15px; }
+.rd .rd-t td.mv { font-size: 7px; }
+.rd .rd-t .t { width: 40px; }
+.rd .rd-t td.t { font-size: 8.5px; color: var(--soft); }
+.rd .rd-t .ss { width: 30px; }
+.rd .rd-t td.ss { font-family: var(--mono); font-size: 8px; color: var(--muted); }
+.rd .rd-t .b { width: 24px; }
+.rd .rd-t td.b { font-size: 12px; }
+.rd .rd-t .sm { width: 30px; }
+.rd .rd-t td.sm { font-size: 7.5px; }
+.rd .rd-t .l { width: auto; }
+.rd .rd-nm { white-space: nowrap; overflow: hidden; text-overflow: clip; font-size: 11.5px; line-height: 1.25; }
+.rd-who { white-space: nowrap; overflow: hidden; text-overflow: clip; font-size: 8px; line-height: 1.2; margin-top: 0; }
+.rd-who span { margin-right: 4px; }
+.rd-lead { font-size: 7px; letter-spacing: .4px; }
+.rd .rd-foot { font-size: 8.5px; }
+.rd .rd-t tr.open td { padding-top: 2px; padding-bottom: 2px; }
+.rd .rd-t .ss { width: 38px; }
+.rd .rd-t .sm { width: 38px; }
+.rd .rd-t .b { width: 30px; }
+.rd .rd-t thead th { white-space: nowrap; overflow: visible; }
+.rd .rd-t thead th { font-size: 7px; font-family: inherit; font-weight: 800; color: var(--muted); letter-spacing: .6px; }
+.rd .rd-t .n { width: 24px; }
+.rd .rd-t .t { width: 44px; }
+.rd .rd-t .n { width: 22px; }
+.rd .rd-t .mv { width: 13px; }
+.rd .rd-t .t { width: 40px; }
+.rd .rd-t .ss { width: 40px; }
+.rd .rd-t thead th { letter-spacing: .3px; }
+.rd .fit.wrap { white-space: normal; }
+.rd .rd-t .b { width: 34px; }
+.rd .rd-t thead th, .rd .rd-t thead th[class] { font-size: 7px; font-family: inherit; font-weight: 800; color: var(--muted); letter-spacing: .3px; }
+.rd .rd-laps { font-size: 8px; letter-spacing: .3px; }
+.rd .rd-card-h { flex-wrap: nowrap; }
+.rd .rd-card-h > span:first-child { min-width: 0; }
+.rd .rd-card-h > span { white-space: nowrap; }
+.rd .rd-card-h > span.fit { display: block; overflow: hidden; flex: 1 1 auto; }
+.rd .rd-card-h .rd-laps { flex: none; margin-left: 6px; }
