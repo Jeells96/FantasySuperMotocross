@@ -152,6 +152,36 @@
     if (!rows.length) return "";
     return panel("YOUR TEAM", `<div class="rd-mine one">${rows.join("")}</div>`, { cls: "accent", right: teamPicker() });
   }
+  // ── Track history (from each rider's Racer X card, cached on the phone) ──
+  const SERIES_RX = { sx: "Supercross", mx: "Motocross" };
+  const placeKey = n => L.normName(String(n || "").replace(/\b(motocross classic|national|mx|\d+)\b/gi, " ")).trim();
+  function trackStats(r) {
+    const series = SERIES_RX[(state.season || {}).series];
+    if (!series || !r) return null;
+    const keys = [r.city, r.name, r.venue].map(placeKey).filter(k => k.length > 2);
+    const same = k => k && keys.some(x => x === k || x.startsWith(k + " ") || k.startsWith(x + " "));
+    const info = n => { const c = typeof riderInfoCache === "object" && riderInfoCache[n]; if (c && c.data) return c.data; const sv = typeof savedRiderInfo === "function" ? savedRiderInfo(n) : null; return sv && sv.data; };
+    let since = 9999;
+    const rows = (state.riders || []).map(rider => {
+      const d = info(rider.name);
+      const fin = [];
+      ((d && d.seasons) || []).forEach(se => {
+        if (se.series !== series || !/450/.test(se.cls || "")) return;
+        (se.races || []).forEach(x => { if (same(placeKey(x.name)) && Number(x.p) >= 1) { fin.push(Number(x.p)); since = Math.min(since, Number(se.year) || since); } });
+      });
+      return fin.length ? { name: rider.name, n: fin.length, avg: fin.reduce((a, b) => a + b, 0) / fin.length, best: Math.min(...fin) } : null;
+    }).filter(Boolean).sort((a, b) => a.avg - b.avg || b.n - a.n);
+    const place = r.city || String(r.name || "").replace(/\s*\d+$/, "");
+    return { rows, since: since === 9999 ? "" : since, place, label: series === "Supercross" ? "450SX" : "450MX" };
+  }
+  document.addEventListener("click", e => {
+    if (!e.target.closest || !e.target.closest(".rd-tk-all") || !last) return;
+    const ts = trackStats(last.round);
+    if (!ts || typeof showSheet !== "function") return;
+    showSheet(`At ${ts.place} · ${ts.label}`, `<div class="rd rd-sheet"><table class="rd-t"><thead><tr><th class="n"></th><th class="l">RIDER · WHO HAS HIM</th><th class="pt">AVG</th><th class="pt">BEST</th><th class="pt">RACES</th></tr></thead><tbody>${ts.rows.map((x, k) => `<tr class="${mineIn(ownersOf(x.name)) ? "me" : ""}"><td class="n">${k + 1}</td>${riderCell(x.name)}<td class="pt b2">${x.avg.toFixed(1)}</td><td class="pt">${nth(x.best)}</td><td class="pt">${x.n}</td></tr>`).join("")}</tbody></table><p class="rd-sheet-f">450 ${ts.label.slice(3)} races in ${esc(ts.place)} since ${ts.since}</p></div>`);
+    setTimeout(() => { const sb = document.getElementById("sheetBody"); if (sb) window.raceDayFit(sb); }, 60);
+  });
+
   // Pre-race: always something to look at, even weeks before the season.
   function pre(rd) {
     const std = L.standings(state);
@@ -199,30 +229,14 @@
     }
     if (left && pointsPanel) out.push(pair(left, pointsPanel, N)); else if (left || pointsPanel) out.push(left || pointsPanel);
 
-    // League X-ray: quick facts from who drafted whom.
-    const me = viewTeam();
-    const owned = (state.riders || []).map(r => ({ r, own: ownersOf(r.name) })).filter(x => x.own.length);
-    const slotsOf = id => new Set(L.teamSlots(state, id).map(sl => sl.riderId));
-    const tiles = [];
-    const hot = owned.map(x => ({ r: x.r, n: x.own.filter(o => !o.rev).length })).sort((a, b) => b.n - a.n)[0];
-    if (hot && hot.n > 1) tiles.push(["🔥", "MOST WANTED", short(hot.r.name), `on ${hot.n} teams`]);
-    if (me != null) {
-      const mine = [...slotsOf(me)].filter(id => owned.find(x => x.r.id === id && x.own.length === 1)).map(id => short(L.riderName(state, id)));
-      tiles.push(["🦄", "ONLY YOU HAVE", mine.length ? mine.join(", ") : "Nobody", mine.length ? "no one else drafted" : "every rider is shared"]);
-      const mySet = slotsOf(me);
-      const rival = (state.teams || []).filter(t => t.id !== me).map(t => ({ t, n: [...slotsOf(t.id)].filter(id => mySet.has(id)).length })).sort((a, b) => b.n - a.n)[0];
-      if (rival && rival.n) tiles.push(["🤝", "MOST LIKE YOU", rival.t.name, `${rival.n} same rider${rival.n === 1 ? "" : "s"}`]);
+    // At this track: pool riders' average 450 finish here, this series only.
+    const ts = trackStats(rd.round);
+    if (ts && ts.rows.length) {
+      const card = (lab, x) => `<div class="rd-tk"><small>${lab}</small><b class="fit">${esc(short(x.name))}</b><em>${x.avg.toFixed(1)}</em><span>avg finish · ${x.n} race${x.n === 1 ? "" : "s"}</span>${owners(ownersOf(x.name))}</div>`;
+      const best = ts.rows[0], worst = ts.rows[ts.rows.length - 1];
+      out.push(panel(`AT ${esc(ts.place).toUpperCase()} · ${ts.label}`, `<div class="rd-tks">${card("🏆 BEST HERE", best)}${ts.rows.length > 1 ? card("🥶 WORST HERE", worst) : ""}</div>
+        <button type="button" class="rd-tk-all">All riders here ›</button>`, { right: `SINCE ${ts.since}` }));
     }
-    const bombs = {};
-    (state.teams || []).forEach(t => { const rp = L.reversePick(state, t.id); if (rp) bombs[rp.riderId] = (bombs[rp.riderId] || 0) + 1; });
-    const bomb = Object.entries(bombs).sort((a, b) => b[1] - a[1])[0];
-    if (bomb) tiles.push(["💣", "TOP BOMB PICK", short(L.riderName(state, bomb[0])), `${bomb[1]} team${bomb[1] === 1 ? "" : "s"}`]);
-    const tcs = (state.season.tripleCrowns || []).map(Number).filter(n => L.schedule(state).some(x => Number(x.round) === n && Number(x.startsAt) > Date.now() - 86400e3));
-    if (tcs.length) { const nx = L.roundInfo(state, tcs[0]); tiles.push(["👑", "TRIPLE CROWNS LEFT", String(tcs.length), nx ? `next: ${nx.name}` : ""]); }
-    if (paper.length) tiles.push(["📈", "FAVORITE ON PAPER", paper[0].name, `${paper[0].pts} riders’ points`]);
-    tiles.splice(4);
-    if (tiles.length % 2) tiles.pop();
-    if (tiles.length) out.push(panel("LEAGUE X-RAY", `<div class="rd-xray">${tiles.map(t => `<div class="rd-xt"><i>${t[0]}</i><small>${t[1]}</small><b class="fit">${esc(t[2])}</b><span>${esc(t[3])}</span></div>`).join("")}</div>`));
 
     // The road ahead + the track.
     const sched = L.schedule(state), at = sched.findIndex(x => Number(x.round) === Number(rd.round.round));
