@@ -285,6 +285,8 @@ function goTab(name, opts) {
   // A sheet is still unwinding its history entries — wait for that first.
   if (skipPop) { setTimeout(() => goTab(name, opts), 60); return; }
   if (!(opts && opts.fromPop) && name !== tab) { try { history.pushState({ tab: name }, ""); } catch (e) {} }
+  // Remember where Race Day was opened from, so its Back goes there.
+  if (name === "results" && tab !== "results") ui.rdFrom = tab;
   tab = name;
   document.querySelectorAll(".page").forEach(p => p.classList.toggle("active", p.id === `page-${name}`));
   document.querySelectorAll(".tab").forEach(b => b.classList.toggle("on", b.dataset.tab === name));
@@ -1608,8 +1610,14 @@ const ACTIONS = {
   sheetback: () => sheetBack(),
   round: el => { ui.round = Number(el.dataset.round); renderAll(true); },
   rdGo: () => { ui.rdOff = false; ui.rdForce = !window.raceDayActive(); window.raceDayForce(ui.rdForce); goTab("results"); },
-  rdOff: () => { ui.rdOff = true; ui.rdForce = false; window.raceDayForce(false); renderAll(true); },
-  rdOn: () => { ui.rdOff = false; ui.rdForce = true; window.raceDayForce(true); renderAll(true); },
+  // Back: return to the page Race Day was opened from (Results if opened there).
+  rdOff: () => {
+    const from = ui.rdFrom && ui.rdFrom !== "results" && document.getElementById(`page-${ui.rdFrom}`) ? ui.rdFrom : null;
+    ui.rdForce = false; window.raceDayForce(false);
+    if (from) { ui.rdOff = false; ui.rdFrom = null; goTab(from); }
+    else { ui.rdOff = true; renderAll(true); }
+  },
+  rdOn: () => { ui.rdFrom = "results"; ui.rdOff = false; ui.rdForce = true; window.raceDayForce(true); renderAll(true); },
   trackmap: el => {
     const r = L.roundInfo(state, Number(el.dataset.round)), u = trackMapUrl(r);
     if (!r || !u) return;
