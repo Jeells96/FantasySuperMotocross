@@ -783,3 +783,5 @@ body.tut-open { overflow: hidden; }
 .rd-t td.sm div { font-size: 7px; }
 .rd-allrounds { display: flex; justify-content: center; margin: 14px 0 4px; }
 .rd-back { width: 100%; margin: 0 0 12px; }
+.rd-t th.pt, .rd-t td.pt { width: 27px; padding-left: 1px; padding-right: 1px; }
+.rd-t td.pt.b2 { font-size: 10.5px; }

@@ -171,10 +171,11 @@
       const max = Math.max(1, ...teams.map(t => t.pts));
       const top = Object.entries(rr.positions || {}).sort((a, b) => a[1] - b[1]).slice(0, 22);
       const tabs = (rd.points && rd.points.tables) || [];
-      const main = tabs[0];
+      const main = tabs[0], smx = tabs.find(t => t.label === "SMX" && t !== main);
+      const smxOf = nm => { const x = smx && smx.rows.find(r => L.normName(r.name) === L.normName(nm)); return x ? x.points : "—"; };
       const topPanel = main
-        ? panel(`450 ${main.label === "PLAYOFF" ? "PLAYOFF" : main.label} POINTS`, `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">RIDER · WHO HAS HIM</th><th class="pt">${main.label === "PLAYOFF" ? "" : main.label + "<br>"}PTS</th></tr></thead><tbody>${main.rows.map((x, k) => `<tr class="${mineIn(ownersOf(x.name)) ? "me" : ""}"><td class="n">${k + 1}</td>${riderCell(x.name)}<td class="pt b2">${x.points}</td></tr>`).join("")}</tbody></table>`,
-            { foot: "Championship points" })
+        ? panel(`450 ${main.label === "PLAYOFF" ? "PLAYOFF" : main.label} POINTS`, `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">RIDER · WHO HAS HIM</th><th class="pt">${main.label === "PLAYOFF" ? "" : main.label + "<br>"}PTS</th>${smx ? `<th class="pt">SMX<br>PTS</th>` : ""}</tr></thead><tbody>${main.rows.map((x, k) => `<tr class="${mineIn(ownersOf(x.name)) ? "me" : ""}"><td class="n">${k + 1}</td>${riderCell(x.name)}<td class="pt b2">${x.points}</td>${smx ? `<td class="pt">${smxOf(x.name)}</td>` : ""}</tr>`).join("")}</tbody></table>`,
+            { foot: smx ? "SMX = SX + MX added up" : "Championship points" })
         : panel("450 RESULTS · LAST ROUND", `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">RIDER · WHO HAS HIM</th></tr></thead><tbody>${top.map(([id, p]) => { const nm = L.riderName(state, id); return `<tr class="${mineIn(ownersOf(nm)) ? "me" : ""}"><td class="n">${p}</td>${riderCell(nm)}</tr>`; }).join("")}</tbody></table>`);
       out.push(pair(
         panel(`LAST ROUND · ${esc(info.name).toUpperCase()}`, `<div class="rd-seg-body">
@@ -298,7 +299,7 @@
     const groups = {};
     root.querySelectorAll(".rd .fit").forEach(el => {
       el.style.fontSize = ""; el.classList.remove("wrap");
-      const kind = el.classList.contains("rd-nm") || el.classList.contains("rd-tm") ? "name" : el.classList.contains("rd-who") ? "who" : el.classList.contains("rd-mt-r") ? "mtr" : el.classList.contains("rd-mr-n") ? "mr" : el.closest(".rd-chip, .rd-st") ? "chip" : "solo";
+      const kind = el.classList.contains("rd-nm") ? "name" : el.classList.contains("rd-tm") ? "team" : el.classList.contains("rd-who") ? "who" : el.classList.contains("rd-mt-r") ? "mtr" : el.classList.contains("rd-mr-n") ? "mr" : el.closest(".rd-chip, .rd-st") ? "chip" : "solo";
       let fs = parseFloat(getComputedStyle(el).fontSize);
       const base = fs;
       while (el.scrollWidth > el.clientWidth + 0.5 && fs > 5.5) { fs -= 0.5; el.style.fontSize = fs + "px"; }
