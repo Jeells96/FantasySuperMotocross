@@ -233,8 +233,11 @@
     const ts = trackStats(rd.round);
     if (ts && ts.rows.length) {
       const card = (lab, x) => `<div class="rd-tk"><small>${lab}</small><b class="fit">${esc(short(x.name))}</b><em>${x.avg.toFixed(1)}</em><span>avg finish · ${x.n} race${x.n === 1 ? "" : "s"}</span>${owners(ownersOf(x.name))}</div>`;
-      const best = ts.rows[0], worst = ts.rows[ts.rows.length - 1];
-      out.push(panel(`AT ${esc(ts.place).toUpperCase()} · ${ts.label}`, `<div class="rd-tks">${card("🏆 BEST HERE", best)}${ts.rows.length > 1 ? card("🥶 WORST HERE", worst) : ""}</div>
+      // Best / worst: drafted riders only (someone in the league has him).
+      const drafted = ts.rows.filter(x => ownersOf(x.name).length);
+      const pick = drafted.length ? drafted : ts.rows;
+      const best = pick[0], worst = pick[pick.length - 1];
+      out.push(panel(`AT ${esc(ts.place).toUpperCase()} · ${ts.label}`, `<div class="rd-tks">${card("BEST HERE", best)}${pick.length > 1 ? card("WORST HERE", worst) : ""}</div>
         <button type="button" class="rd-tk-all">All riders here ›</button>`, { right: `SINCE ${ts.since}` }));
     }
 
@@ -427,7 +430,20 @@
     });
   }
   const firstRow = p => [...p.querySelectorAll(".rd-body tbody tr, .rd-body .rd-empty")].find(r => r.offsetParent !== null);
-  function shade(b) { b.classList.toggle("more", b.scrollTop + b.clientHeight < b.scrollHeight - 2); }
+  // A list that scrolls says so: a fade plus a "▼ 12 more" tag (tap to page down).
+  function shade(b) {
+    const more = b.scrollTop + b.clientHeight < b.scrollHeight - 2;
+    b.classList.toggle("more", more);
+    const p = b.closest(".rd-panel");
+    if (!p) return;
+    let tag = p.querySelector(":scope > .rd-more-tag");
+    if (!more) { if (tag) tag.remove(); return; }
+    const bb = b.getBoundingClientRect();
+    const n = [...b.querySelectorAll("tbody tr")].filter(r => r.offsetParent && r.getBoundingClientRect().bottom > bb.bottom + 2).length;
+    if (!tag) { tag = document.createElement("button"); tag.type = "button"; tag.className = "rd-more-tag"; tag.onclick = () => b.scrollBy({ top: b.clientHeight - 40, behavior: "smooth" }); p.appendChild(tag); }
+    tag.textContent = n ? `▼ ${n} more` : "▼ more";
+    tag.style.bottom = (p.getBoundingClientRect().bottom - bb.bottom + 6) + "px";
+  }
   const fitOnly = window.raceDayFit;
   window.raceDayFit = function (root) { root = root || document; fitOnly(root); equalize(root); capSingles(root); };
 
