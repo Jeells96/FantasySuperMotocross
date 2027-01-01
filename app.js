@@ -824,7 +824,7 @@ function teamCard(teamId, opts) {
       ${last ? `<span class="fin">${f ? "P" + f : `<span class="muted">—</span>`}</span>` : ""}
       ${mine && !opts.readonly ? `<button class="btn sm" data-act="standby" data-team="${teamId}" data-rider="${tail}">${subs.length ? "+ Sub" : "Sub"}</button>` : ""}</div>`;
   }).join("");
-  const revHtml = rev ? `<div class="slot"><span class="slot-tag rev">REV</span>${riderPic(rev.riderId)}
+  const revHtml = rev ? `<div class="slot"><span class="slot-tag rev" title="Reverse Pick">💣</span>${riderPic(rev.riderId)}
       <div class="row-main tap" data-act="rider" data-rider="${rev.riderId}"><div class="row-title"><span class="t">${esc(L.riderName(state, rev.riderId))}</span></div><div class="chain">Reverse Pick</div>${draftedLine(3)}</div>
       ${last ? `<span class="fin">${fin(rev.riderId) ? "P" + fin(rev.riderId) : `<span class="muted">—</span>`}</span>` : ""}</div>` : "";
   return `<div class="card"><div class="card-head">
@@ -2141,7 +2141,7 @@ function showBreakdown(round, teamId) {
   if (!ln) return;
   const rows = ln.slots.map(s => `<div class="row tap" data-act="rider" data-rider="${s.riderId}"><span class="slot-tag">R${teamSlotRound(teamId, s.originalRiderId)}</span>${riderPic(s.riderId, 36)}<div class="row-main"><div class="row-title"><span class="t">${esc(L.riderName(state, s.riderId))}</span>${s.usedStandby ? `<span class="pill blue">standby ${L.settings(state).standbyPercent}%</span>` : ""}</div>
       <div class="row-sub">${s.finish ? `P${s.finish} · ${s.base} pts${s.hs ? ` · holeshot +${s.hs}` : ""}${s.wc ? ` · wildcard +${s.wc}` : ""}` : "Didn't race"}</div></div><div class="num sm">${s.pts}</div></div>`);
-  if (ln.reverse) rows.push(`<div class="row tap" data-act="rider" data-rider="${ln.reverse.riderId}"><span class="slot-tag rev">REV</span>${riderPic(ln.reverse.riderId, 36)}<div class="row-main"><div class="row-title"><span class="t">${esc(L.riderName(state, ln.reverse.riderId))}</span></div><div class="row-sub">${ln.reverse.finish ? `P${ln.reverse.finish}` : "Didn't race"}</div></div><div class="num sm">${ln.reverse.pts}</div></div>`);
+  if (ln.reverse) rows.push(`<div class="row tap" data-act="rider" data-rider="${ln.reverse.riderId}"><span class="slot-tag rev" title="Reverse Pick">💣</span>${riderPic(ln.reverse.riderId, 36)}<div class="row-main"><div class="row-title"><span class="t">${esc(L.riderName(state, ln.reverse.riderId))}</span></div><div class="row-sub">${ln.reverse.finish ? `P${ln.reverse.finish}` : "Didn't race"}</div></div><div class="num sm">${ln.reverse.pts}</div></div>`);
   rows.push(`<div class="row"><div class="row-main"><div class="row-title">Total</div></div><div class="num">${ln.total}</div></div>`);
   showSheet(`${esc(L.teamName(state, teamId))} · ${esc(L.roundName(state, round))}`, rows.join(""));
 }
