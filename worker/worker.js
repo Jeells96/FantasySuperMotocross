@@ -55,6 +55,7 @@ export default {
       if (path === "/results-link") return resultsLink(url, env);
       if (path === "/trackmap") return trackMap(req, url, ctx);
       if (path === "/points") return seriesPoints(req, url, env, ctx);
+      if (path === "/rdresults") return rdResults(req, url, ctx);
       if (path === "/tc") return tcRelay(req, String(url.searchParams.get("date") || ""), ctx);
       if (path === "/calendar.ics") return calendarFeed(ctx);
       if (path === "/career") {
@@ -305,6 +306,65 @@ async function trackMap(req, url, ctx) {
   }
   return new Response(await hit.text(), { headers: { "Content-Type": "application/json", "Cache-Control": "max-age=3600", ...cors(req) } });
 }
+// Race Day: today's official 450 sessions (qualifying, combined, heats, LCQ,
+// main / Triple Crown races / motos) + the line-up sheets, parsed small.
+// Built at most every 45s at the edge however many phones ask; finished
+// sessions are kept an hour. No KV.
+async function rdResults(req, url, ctx) {
+  const series = url.searchParams.get("series"), date = url.searchParams.get("date") || "";
+  if (!RESULTS_BASE[series] || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return json(req, { sessions: {} });
+  const cache = caches.default, key = new Request(`https://rd.fsmx/${series}/${date}`);
+  let hit = await cache.match(key);
+  if (!hit) {
+    const out = { at: Date.now(), sessions: {}, sheets: {} };
+    try {
+      const base = RESULTS_BASE[series];
+      const evId = await edgeText(`https://rd-ev.fsmx/${series}/${date}`, 1800, async () => {
+        const evs = L.parseResultsEvents(await getText(`${base}/events/`));
+        const day = Date.parse(`${date}T12:00:00Z`);
+        const ev = evs.find(e => e.date === date && !/combine|wmx|futures|amateur/i.test(e.name)) || evs.find(e => Math.abs(e.ms - day) <= L.DAY && !/combine|wmx|futures|amateur/i.test(e.name));
+        return ev ? ev.id : "";
+      });
+      if (evId) {
+        out.event = evId;
+        const ev = L.parseRdEvent(await getText(`${base}/results/?p=view_event&id=${evId}`));
+        const ORDER = ["q1", "q1b", "q2", "q2b", "combined", "heat1", "heat2", "heat3", "heat4", "lcq", "main", "race1", "race2", "race3", "moto1", "moto2"];
+        const present = ORDER.filter(k => ev[k]);
+        const later = k => present.indexOf(k) < present.length - 1;
+        await Promise.all(present.map(async k => {
+          const s = ev[k];
+          if (s.result) {
+            const txt = await edgeText(base + s.result, 45, () => getText(base + s.result), t => later(k) && t.length > 80 ? 3600 : 45);
+            const rows = k === "combined" ? L.parseRdTable(txt) : L.parseRdCsv(txt, /^q/.test(k));
+            if (rows.length) out.sessions[k] = rows.slice(0, 44);
+          }
+          if (s.sheet && /^(heat\d|main|race1|moto1)$/.test(k)) {
+            const txt = await edgeText(base + s.sheet, 120, () => getText(base + s.sheet), t => t.length > 2000 && later(k) ? 3600 : 120);
+            const rows = L.parseRdTable(txt).map(r => ({ pos: r.pos, name: r.name, result: r.result }));
+            if (rows.length) out.sheets[k] = rows.slice(0, 44);
+          }
+        }));
+        // Qualifying runs in two groups: one list, by best lap.
+        ["q1", "q2"].forEach(k => { if (out.sessions[k + "b"]) { out.sessions[k] = L.mergeQualifying(out.sessions[k] || [], out.sessions[k + "b"]).slice(0, 44); delete out.sessions[k + "b"]; } });
+      }
+    } catch (e) { out.error = String(e && e.message || e); }
+    hit = new Response(JSON.stringify(out), { headers: { "Content-Type": "application/json", "Cache-Control": "max-age=45" } });
+    ctx.waitUntil(cache.put(key, hit.clone()));
+  }
+  return new Response(await hit.text(), { headers: { "Content-Type": "application/json", "Cache-Control": "max-age=20", ...cors(req) } });
+}
+// A text kept in the edge cache under `key`; `ttl` seconds (or ttlFor(text)).
+async function edgeText(key, ttl, load, ttlFor) {
+  const cache = caches.default, k = new Request(key.startsWith("http") ? key : `https://edge.fsmx/${encodeURIComponent(key)}`);
+  const hit = await cache.match(k);
+  if (hit) return hit.text();
+  let txt = "";
+  try { txt = String(await load() || ""); } catch (e) { txt = ""; }
+  const t = ttlFor ? ttlFor(txt) : ttl;
+  await cache.put(k, new Response(txt, { headers: { "Cache-Control": `max-age=${t}` } }));
+  return txt;
+}
+
 // Championship points for Race Day's pre-race top 10: the series' own 450
 // table (SX / MX / SMX Playoffs) plus the SMX 450 Combined ranking, read off
 // the latest event of that year. Edge-cached 3h; no KV.

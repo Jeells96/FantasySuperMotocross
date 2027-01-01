@@ -1145,6 +1145,99 @@
       .filter(r => r.position >= 1 && r.position <= 99 && /[A-Za-z]/.test(r.name));
     return { rows, session: String(d.S || ""), event: String(d.E || ""), track: String(d.T || ""), lapsLeft: d.A, timeLeft: d.TL };
   }
+  // ═══ Race Day pages (results.supercrosslive.com / promotocross / supermotocross) ═══
+  // Event page → the 450 class's sessions: { key: { label, result, sheet } } and
+  // the combined qualifying link. Keys: q1 q2 heat1 heat2 lcq main race1-3 moto1-2.
+  function parseRdEvent(html) {
+    const out = {};
+    const keyOf = lab => {
+      const l = lab.replace(/\s+/g, " ").trim();
+      if (!/^450\b/.test(l) || /unseeded|group [c-z]\b|free practice|box score|entry list|overall|points/i.test(l)) return null;
+      let m;
+      if ((m = l.match(/qualifying\s*#?\s*([12])\b/i))) return "q" + m[1] + (/group b\b/i.test(l) ? "b" : "");
+      if ((m = l.match(/heat\s*#?\s*(\d)/i))) return "heat" + m[1];
+      if (/\blcq\b|last chance|wildcard/i.test(l)) return "lcq";
+      if ((m = l.match(/(?:race|main event)\s*#\s*([123])/i))) return "race" + m[1];
+      if ((m = l.match(/moto\s*#?\s*([12])\b/i))) return "moto" + m[1];
+      if (/main event/i.test(l)) return "main";
+      return null;
+    };
+    for (const m of String(html || "").matchAll(/<a[^>]*href="([^"]*\?p=(view_race_result|view_heat_sheet)[^"]*)"[^>]*>([\s\S]{0,160}?)<\/a>/g)) {
+      const lab = decode(m[3].replace(/<[^>]+>/g, " ").replace(/-->/g, " ")).trim();
+      const k = keyOf(lab);
+      if (!k) continue;
+      const o = out[k] || (out[k] = { label: lab.replace(/\s+/g, " ") });
+      const url = decode(m[1]);
+      if (m[2] === "view_race_result") o.result = o.result || url + "&export=csv"; else o.sheet = o.sheet || url;
+    }
+    const c = String(html || "").match(/href="([^"]*view_combined_round_ranking[^"]*)"[^>]*>\s*(?:<i[^>]*><\/i>)?\s*450 Combined Qualifying/i);
+    if (c && !/export=pdf/.test(c[1])) out.combined = { label: "450 Combined Qualifying", result: decode(c[1]) };
+    return out;
+  }
+  // First table of a result / combined / line-up page → rows (only the top of
+  // the page is read: race pages carry a megabyte of lap charts below it).
+  function parseRdTable(html) {
+    html = String(html || "");
+    const i = html.indexOf("<table"), j = i >= 0 ? html.indexOf("</table>", i) : -1;
+    if (i < 0 || j < 0) return [];
+    const t = html.slice(i, j);
+    const cells = tr => [...tr.matchAll(/<t([dh])[^>]*>([\s\S]*?)<\/t[dh]>/g)].map(c => decode(c[2].replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim());
+    const trs = [...t.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/g)].map(m => m[1]);
+    const head = trs.find(tr => /<th/i.test(tr));
+    if (!head) return [];
+    const h = cells(head).map(x => x.toUpperCase());
+    const col = re => h.findIndex(x => re.test(x));
+    const iPos = col(/^(POS|GRID)$/), iName = col(/^RIDER$/), iBest = col(/^BEST LAP/), iGap = col(/^(GAP|INTERVAL)$/), iRes = col(/^RESULT$/);
+    if (iPos < 0 || iName < 0) return [];
+    const title = n => n.toLowerCase().replace(/(^|[\s\-'])([a-z])/g, (m, a, b) => a + b.toUpperCase()).replace(/\bMc([a-z])/g, (m, b) => "Mc" + b.toUpperCase());
+    const rows = [];
+    trs.forEach(tr => {
+      if (/<th/i.test(tr)) return;
+      const c = cells(tr);
+      const pos = Number(c[iPos]);
+      if (!(pos >= 1) || !/[A-Za-z]/.test(c[iName] || "")) return;
+      rows.push({ pos, name: title(c[iName]), best: iBest >= 0 ? (c[iBest] || "").replace(/\s*\(.*$/, "") : "", gap: iGap >= 0 ? (c[iGap] || "").replace(/^-+$/, "") : "", result: iRes >= 0 ? c[iRes] || "" : "" });
+    });
+    return rows;
+  }
+
+  // A session's CSV export (2 KB instead of a 1 MB page) → rows with best lap
+  // and gap. Qualifying: gap = best lap behind the fastest. Races: time behind
+  // the winner on the same lap, else "N laps".
+  function parseRdCsv(text, isQual) {
+    const lines = String(text || "").trim().split(/\r?\n/);
+    if (lines.length < 2 || !/^Pos,/i.test(lines[0])) return [];
+    const split = l => { const out = []; let cur = "", q = false; for (const ch of l) { if (ch === '"') q = !q; else if (ch === "," && !q) { out.push(cur); cur = ""; } else cur += ch; } out.push(cur); return out.map(x => x.trim()); };
+    const head = split(lines[0]).map(x => x.toLowerCase());
+    const ix = n => head.indexOf(n);
+    const iPos = ix("pos"), iF = ix("first name"), iL = ix("last name"), iLT = ix("laps/time"), iFast = ix("fast lap");
+    const secs = t => { const p = String(t || "").split(":").map(Number); return p.some(isNaN) || !t ? NaN : p.reduce((a, b) => a * 60 + b, 0); };
+    const title = n => n.toLowerCase().replace(/(^|[\s\-'])([a-z])/g, (m, a, b) => a + b.toUpperCase()).replace(/\bMc([a-z])/g, (m, b) => "Mc" + b.toUpperCase());
+    const rows = lines.slice(1).map(split).map(c => {
+      const lt = String(c[iLT] || "").split("/");
+      const fl = Number(c[iFast]), best = fl >= 60 ? `${Math.floor(fl / 60)}:${(fl % 60).toFixed(3).padStart(6, "0")}` : c[iFast] || "";
+      return { pos: Number(c[iPos]), name: title(`${c[iF] || ""} ${c[iL] || ""}`.trim()), best, laps: Number(lt[0]) || 0, time: secs(lt[1]) };
+    }).filter(r => r.pos >= 1 && /[A-Za-z]/.test(r.name)).sort((a, b) => a.pos - b.pos);
+    const lead = rows[0];
+    rows.forEach((r, k) => {
+      if (!k || !lead) { r.gap = ""; return; }
+      if (isQual) { const d = secs(r.best) - secs(lead.best); r.gap = isNaN(d) ? "" : d.toFixed(3); return; }
+      const down = lead.laps - r.laps;
+      r.gap = down > 0 ? `${down} lap${down === 1 ? "" : "s"}` : isNaN(r.time - lead.time) ? "" : (r.time - lead.time).toFixed(3);
+    });
+    return rows.map(r => ({ pos: r.pos, name: r.name, best: r.best, gap: r.gap }));
+  }
+
+  // Qualifying groups (A, B) → one list by best lap; gap = behind the fastest.
+  function mergeQualifying(...lists) {
+    const secs = t => { const p = String(t || "").split(":").map(Number); return !t || p.some(isNaN) ? Infinity : p.reduce((a, b) => a * 60 + b, 0); };
+    const best = {};
+    lists.flat().forEach(r => { if (!best[r.name] || secs(r.best) < secs(best[r.name].best)) best[r.name] = r; });
+    const all = Object.values(best).sort((a, b) => secs(a.best) - secs(b.best));
+    const t0 = all.length ? secs(all[0].best) : 0;
+    return all.map((r, i) => Object.assign({}, r, { pos: i + 1, gap: i && isFinite(secs(r.best)) ? (secs(r.best) - t0).toFixed(3) : "" }));
+  }
+
   // Race night: is the 450 main (or Moto 1 / the Triple Crown races) about to
   // start? Read off the live timing feed at round r. → { title, body } or null.
   //   SX: the 450 LCQ is done (or the 250 main / 450 main is on)
@@ -1211,7 +1304,7 @@
     archiveSeason, startSeason, applyPool, shuffle, openDraft, addPick,
     applyResults, announcedWildcard, liveScores,
     decode, text, parseSmxSchedule, parseResultsEvents, parseEventClassIds, parseBoxScore,
-    parseSeriesLinks, parseSeriesTable, parseSeriesTotals, liveBoard, parseHoleshotName, parseLiveFeed, mainSoon, matchCount, looksComplete
+    parseSeriesLinks, parseSeriesTable, parseSeriesTotals, liveBoard, parseHoleshotName, parseLiveFeed, mainSoon, parseRdEvent, parseRdTable, parseRdCsv, mergeQualifying, matchCount, looksComplete
   };
   root.LeagueCore = api;
   if (typeof module === "object" && module.exports) module.exports = api;

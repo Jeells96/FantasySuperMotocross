@@ -1,7 +1,7 @@
 // ═══ RACE DAY ═══════════════════════════════════════════════════════════════
 // Replaces the Results tab on race day: a live "race control" screen.
 //   pre       countdown + the day's timeline · your teams · last round | its top 10
-//   practice  your riders · Quali 1 | Quali 2 · combined qualifying (centered)
+//   practice  countdown · your riders · Qualifying 1 | Qualifying 2 · combined qualifying (centered)
 //   heats     lap bar · your riders (in / on track / waiting) · live race | main line-up
 //   main      lap bar · your teams live · leaderboard | running order
 // Lists sit side by side (stacked at big text). Nothing is ever cut off: a
@@ -95,7 +95,7 @@
   function segPick(k, d) { try { return localStorage.getItem("rdSeg_" + k) || d; } catch (e) { return d; } }
   function segSwitch(k, opts) {
     const on = segPick(k, opts[0][0]);
-    return `<div class="rd-seg" data-rd-seg="${k}" style="--i:${Math.max(0, opts.findIndex(o => o[0] === on))}">${opts.map(o => `<button type="button" data-v="${o[0]}" class="${o[0] === on ? "on" : ""}">${o[1]}</button>`).join("")}<i></i></div>`;
+    return `<div class="rd-seg" data-rd-seg="${k}"${k === "pts" ? ` data-redraw="1"` : ""} style="--i:${Math.max(0, opts.findIndex(o => o[0] === on))}">${opts.map(o => `<button type="button" data-v="${o[0]}" class="${o[0] === on ? "on" : ""}">${o[1]}</button>`).join("")}<i></i></div>`;
   }
   const pair = (a, b) => `<div class="rd-pair"><div class="rd-col">${a}</div><div class="rd-col">${b}</div></div>`;
   function panel(h, body, opts) {
@@ -171,11 +171,15 @@
       const max = Math.max(1, ...teams.map(t => t.pts));
       const top = Object.entries(rr.positions || {}).sort((a, b) => a[1] - b[1]).slice(0, 10);
       const tabs = (rd.points && rd.points.tables) || [];
-      const main = tabs[0], smx = tabs.find(t => t.label === "SMX" && t !== main);
+      const ptsOfT = (t, nm) => { const x = t && t.rows.find(r => L.normName(r.name) === L.normName(nm)); return x ? x.points : "—"; };
+      const own = tabs[0], smx = tabs.find(t => t.label === "SMX" && t !== own);
+      const ownName = own && (own.label === "PLAYOFF" ? "Playoff" : own.label);
+      const rankBy = smx && segPick("pts", "own") === "smx" ? smx : own;
+      const main = own && Object.assign({}, own, { rows: rankBy.rows.map(r => ({ name: r.name, points: ptsOfT(own, r.name) })) });
       const ptsOf = (t, nm) => { const x = t && t.rows.find(r => L.normName(r.name) === L.normName(nm)); return x ? x.points : "—"; };
       const topPanel = main
-        ? panel(`450 ${main.label === "PLAYOFF" ? "SMX PLAYOFF" : main.label} POINTS · TOP 10`, `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">RIDER</th><th class="pt">${main.label === "PLAYOFF" ? "" : main.label + "<br>"}PTS</th>${smx ? `<th class="pt">SMX<br>PTS</th>` : ""}</tr></thead><tbody>${main.rows.slice(0, 10).map((x, k) => `<tr class="${mineIn(ownersOf(x.name)) ? "me" : ""}"><td class="n">${k + 1}</td>${riderCell(x.name)}<td class="pt b2">${x.points}</td>${smx ? `<td class="pt">${ptsOf(smx, x.name)}</td>` : ""}</tr>`).join("")}</tbody></table>`,
-            { foot: smx ? `SMX = SX + MX added up` : "Championship points" })
+        ? panel(`450 POINTS · TOP 10`, `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">RIDER</th><th class="pt">${main.label === "PLAYOFF" ? "" : main.label + "<br>"}PTS</th>${smx ? `<th class="pt">SMX<br>PTS</th>` : ""}</tr></thead><tbody>${main.rows.slice(0, 10).map((x, k) => `<tr class="${mineIn(ownersOf(x.name)) ? "me" : ""}"><td class="n">${k + 1}</td>${riderCell(x.name)}<td class="pt${rankBy === own ? " b2" : ""}">${x.points}</td>${smx ? `<td class="pt${rankBy === smx ? " b2" : ""}">${ptsOf(smx, x.name)}</td>` : ""}</tr>`).join("")}</tbody></table>`,
+            { foot: smx ? `SMX = SX + MX added up` : "Championship points", top: smx ? segSwitch("pts", [["own", `🏆 ${ownName}`], ["smx", "⚡ SMX"]]) : "" })
         : panel("450 TOP 10 · LAST ROUND", `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">RIDER · WHO HAS HIM</th></tr></thead><tbody>${top.map(([id, p]) => { const nm = L.riderName(state, id); return `<tr class="${mineIn(ownersOf(nm)) ? "me" : ""}"><td class="n">${p}</td>${riderCell(nm)}</tr>`; }).join("")}</tbody></table>`);
       out.push(pair(
         panel(`LAST ROUND · ${esc(info.name).toUpperCase()}`, `<div class="rd-seg-body">
@@ -189,7 +193,7 @@
   }
 
   // ── Practice ─────────────────────────────────────────────────────────────
-  // Qualifying: Quali 1 | Quali 2 side by side, the official Combined
+  // Qualifying: Qualifying 1 | Qualifying 2 side by side, the official Combined
   // Qualifying (sets gate picks and heat split) centered underneath.
   function practice(rd) {
     const p = rd.practice || {};
@@ -200,7 +204,7 @@
     const heatTag = r => { const h = heatOf(r); return !h ? "" : h < 0 ? `<div class="rd-heat out">DNQ</div>` : `<div class="rd-heat h${h}">HEAT ${h}</div>`; };
     const list = k => (p[k] || []).length
       ? `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">RIDER · WHO HAS HIM</th><th class="t">BEST</th></tr></thead><tbody>${p[k].map(r => `<tr class="${mineIn(ownersOf(r.name)) ? "me" : ""}"><td class="n">${r.pos}</td>${riderCell(r.name)}<td class="t">${esc(lapT(r.best))}${k === "overall" && f.id === "sx" ? heatTag(r) : `<div class="rd-gapbar"><i style="width:${Math.min(100, gapSec(r.gap) / 3 * 100)}%"></i></div>`}</td></tr>`).join("")}</tbody></table>`
-      : `<div class="rd-empty">${k === "overall" ? "Posted after Quali 2" : "No times yet"}</div>`;
+      : `<div class="rd-empty">${k === "overall" ? "Posted after Qualifying 2" : "No times yet"}</div>`;
     const sess = (k, name) => panel(`${p.live === k ? `<span class="pulse-dot"></span>` : ""}${name}`, list(k), { right: p.live === k ? "ON TRACK" : "" });
     const has = k => (p[k] || []).length > 0;
     const spot = (k, nm) => { const r = (p[k] || []).find(x => x.name === nm); return r ? r.pos : null; };
@@ -209,11 +213,11 @@
       const c = spot("overall", m.name), q1 = spot("q1", m.name), q2 = spot("q2", m.name);
       const big = c || q2 || q1;
       const h = c ? heatOf({ name: m.name, pos: c }) : 0;
-      return `<div class="rd-chip${big ? "" : " dim"}"><span class="fit">${m.rev ? "💣" : ""}${esc(short(m.name))}</span><b>${big ? nth(big) : "—"}${h > 0 ? `<i class="rd-heat h${h}">HEAT ${h}</i>` : h < 0 ? `<i class="rd-heat out">DNQ</i>` : ""}</b><small class="fit">Q1 ${q1 ? nth(q1) : "—"} · Q2 ${q2 ? nth(q2) : "—"}</small></div>`;
+      return `<div class="rd-chip${big ? "" : " dim"}"><span class="fit">${m.rev ? "💣" : ""}${esc(short(m.name))}</span><b>${big ? nth(big) : "—"}${h > 0 ? `<i class="rd-heat h${h}">HEAT ${h}</i>` : h < 0 ? `<i class="rd-heat out">DNQ</i>` : ""}</b><small class="fit">Qualifying 1 · ${q1 ? nth(q1) : "—"}</small><small class="fit">Qualifying 2 · ${q2 ? nth(q2) : "—"}</small></div>`;
     });
     return panel(`${f.next} ${f.id === "sx" ? "START" : "STARTS"} IN`, `<div class="rd-count sm">${countdown(rd.heatsAt)}</div>`) +
-      panel(`YOUR RIDERS · ${has("overall") ? "COMBINED" : has("q2") ? "QUALI 2" : "QUALI 1"}`, `<div class="rd-chips">${fill(chips, 3, "rd-chip").join("")}</div>`, { cls: "accent", right: teamPicker() }) +
-      pair(sess("q1", "QUALI 1"), sess("q2", "QUALI 2")) +
+      panel(`YOUR RIDERS · ${has("overall") ? "COMBINED" : has("q2") ? "QUALIFYING 2" : "QUALIFYING 1"}`, `<div class="rd-chips">${fill(chips, 3, "rd-chip").join("")}</div>`, { cls: "accent", right: teamPicker() }) +
+      pair(sess("q1", "QUALIFYING 1"), sess("q2", "QUALIFYING 2")) +
       `<div class="rd-center">${panel("COMBINED QUALIFYING", list("overall"), { foot: f.id === "sx" ? "Sets gate picks and who’s in which heat" : f.id === "tc" ? "Sets gate picks · top 18 → races" : "Top 40 make the gate" })}</div>`;
   }
 
@@ -239,7 +243,7 @@
     const slots = Array.from({ length: 22 }, (_, i) => g[i] || null);
     const meter = `<div class="rd-segs fill" style="--n:22">${slots.map(x => `<i class="${x ? "on" : ""}${x && mineIn(ownersOf(x.name)) ? " me" : ""}"></i>`).join("")}</div>`;
     const lineup = `<table class="rd-t"><thead><tr><th class="n"></th><th class="l">RIDER</th><th class="sm">VIA</th></tr></thead><tbody>${slots.map((x, i) => x
-        ? `<tr class="${mineIn(ownersOf(x.name)) ? "me" : ""}"><td class="n">${i + 1}</td>${riderCell(x.name)}<td class="sm">${String(x.from).replace(/\bP(\d+)\b/, (m, n) => nth(n)).replace(/^Q\b/, "QUALI").split(" ").map(w => `<div>${esc(w)}</div>`).join("")}</td></tr>`
+        ? `<tr class="${mineIn(ownersOf(x.name)) ? "me" : ""}"><td class="n">${i + 1}</td>${riderCell(x.name)}<td class="sm">${String(x.from).replace(/\bP(\d+)\b/, (m, n) => nth(n)).replace(/^Q\b/, "QUALIFYING").split(" ").map(w => `<div>${esc(w)}</div>`).join("")}</td></tr>`
         : `<tr class="open"><td class="n">${i + 1}</td><td class="l" colspan="2"><div class="rd-open">open</div></td></tr>`).join("")}</tbody></table>`;
     return lapBar(s) + panel("YOUR RIDERS", `<div class="rd-sts">${fill(status, 3, "rd-st").join("")}</div>`, { cls: "accent", right: teamPicker() }) +
       pair(panel(`<span class="pulse-dot"></span>${esc(title(s.name))}`, raceTable(s, cut, 0), { foot: `<span class="rd-cutkey"></span> top ${cut} → ${tc ? "races" : "main"}${s.kind === "heat" ? " · rest → LCQ" : ""}` }),
@@ -318,8 +322,15 @@
     root.querySelectorAll(".rd-pair").forEach(pr => {
       const ps = [...pr.querySelectorAll(":scope > .rd-col > .rd-panel")];
       if (ps.length !== 2) return;
-      ps.forEach(p => { p.style.height = ""; p.classList.remove("scrolls"); });
+      ps.forEach(p => { p.style.height = ""; p.classList.remove("scrolls"); const b = p.querySelector(".rd-body"); if (b) b.style.paddingTop = ""; });
       if (getComputedStyle(pr).gridTemplateColumns.split(" ").length < 2) return;   // stacked (big text)
+      // Line up row 1 of both lists (headers, switches and meters can differ in height).
+      const firstTop = p => { const r = p.querySelector(".rd-body tbody tr, .rd-body .rd-empty"); return r ? r.getBoundingClientRect().top - p.getBoundingClientRect().top : null; };
+      const tops = ps.map(firstTop);
+      if (tops[0] != null && tops[1] != null && Math.abs(tops[0] - tops[1]) > 0.5) {
+        const lo = tops[0] < tops[1] ? 0 : 1, b = ps[lo].querySelector(".rd-body");
+        if (b) b.style.paddingTop = Math.abs(tops[0] - tops[1]) + "px";
+      }
       const hs = ps.map(p => p.getBoundingClientRect().height);
       const row = (pr.querySelector(".rd-t tbody tr") || {}).offsetHeight || 34;
       let target = Math.min(Math.max(...hs), Math.max(Math.min(...hs), row * 9 + 80));
@@ -343,7 +354,9 @@
     const sel = e.target.closest && e.target.closest(".rd-pick");
     if (!sel || !last) return;
     try { localStorage.setItem("rdTeam", sel.value); } catch (err) {}
-    const host = sel.closest(".rd").parentElement;
+    const rdEl = sel.closest(".rd");
+    if (!rdEl || !rdEl.parentElement) return;
+    const host = rdEl.parentElement;
     const y = window.scrollY;
     host.innerHTML = draw(last);
     window.raceDayFit(host);
@@ -356,6 +369,7 @@
     const seg = btn.parentElement, k = seg.dataset.rdSeg, v = btn.dataset.v;
     try { localStorage.setItem("rdSeg_" + k, v); } catch (err) {}
     seg.querySelectorAll("button").forEach((b, i) => { b.classList.toggle("on", b === btn); if (b === btn) seg.style.setProperty("--i", i); });
+    if (seg.dataset.redraw && last) { const host = seg.closest(".rd").parentElement, y = window.scrollY; host.innerHTML = draw(last); window.raceDayFit(host); window.scrollTo(0, y); return; }
     const panelEl = seg.closest(".rd-panel");
     panelEl.className = panelEl.className.replace(/\bseg-on-\S+/, "") + " seg-on-" + v;
     const body = panelEl.querySelector(".rd-body"); if (body) body.scrollTop = 0;
@@ -372,4 +386,198 @@
     document.querySelectorAll("[data-rd-clock]").forEach(el => { el.textContent = clock(now); });
     document.querySelectorAll(".rd-badge[data-until]").forEach(el => { if (Number(el.dataset.until) < now) el.remove(); });
   };
+})();
+
+// ═══ RACE DAY: live data ═══════════════════════════════════════════════════
+// Live timing comes straight from the official feed (it allows any site and is
+// built for crowds), every 5s, only while Race Day is on screen. Session
+// results come from the worker (/rdresults, built at most every 45s at the
+// edge) once a minute. Nothing is polled when the app is in the background.
+(function () {
+  const FEEDS = { sx: ["https://americansupercrosslive.com/xml/sx/RaceResults.json"], mx: ["https://americanmotocrosslive.com/xml/mx/RaceResults.json"], smx: ["https://americanmotocrosslive.com/xml/mx/RaceResults.json", "https://americansupercrosslive.com/xml/sx/RaceResults.json"] };
+  const H = 3600e3, M = 60e3;
+  const D = { round: 0, feed: null, feedAt: 0, results: null, resultsAt: 0, points: null, pointsAt: 0, busy: {}, fails: 0 };
+  let onChange = () => {};
+
+  // Race day: the morning of an unscored round until its results are in.
+  function activeRound() {
+    if (!state || !state.season || !(state.draftPicks || []).length) return null;
+    const now = Date.now(), scored = new Set(L.scoredRounds(state).map(r => Number(r.round)));
+    return L.schedule(state).find(r => !scored.has(Number(r.round)) && now >= Number(r.startsAt) - 13 * H && now <= Number(r.startsAt) + 9 * H) || null;
+  }
+  // The day's times, from the TV start (night show / first motos). Shown with "~".
+  function times(r) {
+    const t = Number(r.startsAt), series = state.season.series;
+    if (series !== "sx") return { qualAt: t - 3.5 * H, heatsAt: t + 1 * H, mainAt: t + 3 * H };
+    return { qualAt: t - 6 * H, heatsAt: t, mainAt: t + 2.2 * H };
+  }
+
+  // ── fetching ──
+  async function getFeed() {
+    const urls = FEEDS[state.season.series] || FEEDS.sx;
+    for (const u of D.direct === false ? [] : urls) {
+      try {
+        const r = await fetch(u, { cache: "no-store" });
+        if (r.ok) { const j = await r.json(); if (j && j.B) { D.direct = true; return j; } }
+      } catch (e) { D.directFails = (D.directFails || 0) + 1; if (D.directFails > 3) D.direct = false; }
+    }
+    const r = await fetch(`${PUSH_API}/live?series=${encodeURIComponent(state.season.series)}`, { cache: "no-store" });
+    return r.json();
+  }
+  window.fetchLiveFeed = async function (maxAgeMs) {
+    if (D.feedRaw && Date.now() - D.feedAt < (maxAgeMs || 4000)) return D.feedRaw;
+    const j = await getFeed();
+    D.feedRaw = j; D.feedAt = Date.now();
+    return j;
+  };
+  async function job(name, fn) {
+    if (D.busy[name]) return;
+    D.busy[name] = true;
+    try { await fn(); } catch (e) { D.fails++; }
+    D.busy[name] = false;
+  }
+
+  // Called every second by the app. Fetches only what's due.
+  window.raceDayPoll = function (visible) {
+    const r = activeRound();
+    if (!r) { if (D.round) { D.round = 0; D.results = null; D.feed = null; } return false; }
+    if (D.round !== r.round) { Object.assign(D, { round: r.round, feed: null, feedAt: 0, feedRaw: null, results: null, resultsAt: 0 }); }
+    if (!visible || document.hidden) return true;
+    const now = Date.now(), t = times(r);
+    if (now >= t.qualAt - 30 * M && now - D.feedAt >= (D.direct === false ? 10000 : 5000)) job("feed", async () => { const j = await window.fetchLiveFeed(4000); const f = L.parseLiveFeed(j); f.raw = j; D.feed = f; onChange(); });
+    const every = now < t.qualAt - 30 * M ? 5 * M : 60000;
+    if (now - D.resultsAt >= every) job("results", async () => {
+      D.resultsAt = Date.now();
+      const j = await (await fetch(`${PUSH_API}/rdresults?series=${encodeURIComponent(state.season.series)}&date=${encodeURIComponent(r.date || "")}`, { cache: "no-store" })).json();
+      if (j && j.sessions) { D.results = j; onChange(); }
+    });
+    if (now - D.pointsAt >= 30 * M) job("points", async () => {
+      D.pointsAt = Date.now();
+      const j = await (await fetch(`${PUSH_API}/points?series=${encodeURIComponent(state.season.series)}&year=${encodeURIComponent(state.season.year)}`)).json();
+      if (j && j.tables) { D.points = j; onChange(); }
+    });
+    return true;
+  };
+  window.raceDayActive = () => !!activeRound();
+  window.raceDayOnChange = fn => { onChange = fn; };
+
+  // ── turning data into a screen ──
+  const nameOf = n => { const rd = L.resolveRider(state, n); return rd ? rd.name : String(n || "").trim(); };
+  const kindOf = s => {
+    if (!/450/.test(s)) return null;
+    let m;
+    if (/group\s*[c-z]\b|unseeded|free practice/i.test(s)) return null;
+    if ((m = s.match(/qualifying\s*#?\s*([12])\b/i))) return "q" + m[1];
+    if ((m = s.match(/heat\s*#?\s*(\d)/i))) return "heat" + m[1];
+    if (/\blcq\b|last chance|wildcard/i.test(s)) return "lcq";
+    if ((m = s.match(/(?:race|main event)\s*#\s*([123])/i))) return "race" + m[1];
+    if ((m = s.match(/moto\s*#?\s*([12])\b/i))) return "moto" + m[1];
+    if (/main event/i.test(s)) return "main";
+    return null;
+  };
+  function feedIsOurs(f, r) {
+    if (!f || !f.session || !f.rows || !f.rows.length) return false;
+    const hay = L.normName(`${f.event} ${f.track}`);
+    return [r.city, r.venue, r.name].some(x => { const n = L.normName(x).split(" ")[0]; return n && n.length > 2 && hay.includes(n); });
+  }
+  function feedSession(f) {
+    const raw = f.raw || {}, B = raw.B || [];
+    const by = B.find(b => String(b.N) === String(raw.MBY));
+    const dur = String(f.session).match(/\((\d+)\s*min\.?\s*\+\s*(\d+)\s*lap/i);
+    const tl = Number(raw.TL);
+    const s = { name: f.session, kind: kindOf(f.session), rows: B.filter(b => Number(b.A) >= 1).sort((a, b) => a.A - b.A).map(b => ({ pos: Number(b.A), name: nameOf(b.F), gap: /^[-.\s]*$/.test(String(b.D || "")) ? "" : String(b.D).replace(/^\+/, ""), best: b.BL || "", laps: Number(b.L) || 0 })), fastest: raw.MLT || "", fastestBy: by ? nameOf(by.F) : "" };
+    s.lap = s.rows.length ? s.rows[0].laps : 0;
+    if (dur && tl > 0) { s.timeTotal = Number(dur[1]) * 60; s.timeLeft = Math.round(tl * 60); s.extraLaps = Number(dur[2]); }
+    else if (raw.A != null && Number(raw.A) >= 0) s.lapsLeft = Number(raw.A);
+    return s;
+  }
+  const finalSession = (rows, label, kind) => ({ name: `${label} · FINAL`, kind, final: true, rows: rows.map(x => ({ pos: x.pos, name: nameOf(x.name), gap: x.gap, best: x.best })), fastest: "", fastestBy: "" });
+  const posMap = rows => Object.fromEntries((rows || []).map(x => [nameOf(x.name), x.pos]));
+
+  window.raceDaySnapshot = function () {
+    const r = activeRound();
+    if (!r) return null;
+    const t = times(r), now = Date.now();
+    const S = (D.results && D.results.sessions) || {}, SH = (D.results && D.results.sheets) || {};
+    const series = state.season.series, tc = series === "sx" && L.isTripleCrown(state, r.round), moto = series !== "sx";
+    const f = D.feed && feedIsOurs(D.feed, r) ? D.feed : null;
+    const live = f ? feedSession(f) : null;
+    const lk = live && live.kind;
+    const has = k => (S[k] || []).length > 0;
+    // Stage: the furthest the day has got (official results, the live feed, the clock).
+    let st = 0;
+    if (now >= t.qualAt - 15 * M || has("q1") || /^q/.test(lk || "")) st = 1;
+    if (moto) { if (has("moto1") || lk === "moto1") st = 2; if (has("moto2") || lk === "moto2") st = 3; }
+    else if (tc) { if (lk === "lcq" || has("lcq")) st = 2; if (/^race/.test(lk || "") || has("race1")) st = 3; }
+    else { if (now >= t.heatsAt || /^heat|lcq/.test(lk || "") || has("heat1")) st = 2; if (lk === "main" || has("main")) st = 3; }
+    const rd = Object.assign({ stage: ["pre", "practice", "heats", "main"][st], round: r, points: D.points }, t);
+    rd.lastRound = L.scoredRounds(state).slice(-1)[0];
+    // Qualifying
+    // Official times so far + the group on track now, as one list by best lap.
+    const qRows = k => { const done = (S[k] || []).map(x => ({ name: nameOf(x.name), best: x.best })); return L.mergeQualifying(done, lk === k ? live.rows.filter(x => x.best).map(x => ({ name: x.name, best: x.best })) : []); };
+    const fixGaps = rows => rows;
+    const heatOf = {};
+    ["heat1", "heat2", "heat3", "heat4"].forEach((k, i) => (SH[k] || []).forEach(x => { heatOf[nameOf(x.name)] = i + 1; }));
+    rd.practice = { q1: fixGaps(qRows("q1")), q2: fixGaps(qRows("q2")), overall: (S.combined || []).map(x => ({ pos: x.pos, name: nameOf(x.name), best: x.best, gap: x.gap })), live: /^q[12]$/.test(lk || "") ? lk : null, heatOf: Object.keys(heatOf).length ? heatOf : null };
+    // Heats / LCQ (Supercross) or LCQ (Triple Crown)
+    if (st === 2 && !moto) {
+      const order = tc ? ["lcq"] : ["heat1", "heat2", "heat3", "heat4", "lcq"];
+      const lastDone = order.filter(has).slice(-1)[0];
+      rd.session = live && order.includes(lk) ? live : lastDone ? finalSession(S[lastDone], lastDone === "lcq" ? "450 LCQ" : `450 Heat #${lastDone.slice(4)}`, lastDone === "lcq" ? "lcq" : "heat") : { name: tc ? "450 LCQ" : "450 Heat #1", kind: tc ? "lcq" : "heat", rows: [], final: false };
+      if (rd.session.kind && /^heat/.test(rd.session.kind)) rd.session.kind = "heat";
+      rd.transfers = rd.session.kind === "lcq" ? 4 : 9;
+      const sheet = tc ? SH.race1 : SH.main;
+      if (sheet && sheet.length) {
+        let q = 0;
+        rd.grid = sheet.map(x => { const m = String(x.result).match(/^LCQ\s*\[(\d+)/i), h = String(x.result).match(/^(\d+)\s*\((\d)\)/); return { name: nameOf(x.name), from: m ? `LCQ P${m[1]}` : h && !tc ? `H${h[2]} P${h[1]}` : `Q P${++q}` }; });
+      } else if (tc) {
+        rd.grid = (S.combined || []).slice(0, 18).map((x, i) => ({ name: nameOf(x.name), from: `Q P${i + 1}` })).concat((S.lcq || []).slice(0, 4).map(x => ({ name: nameOf(x.name), from: `LCQ P${x.pos}` })));
+      } else {
+        rd.grid = [];
+        ["heat1", "heat2", "heat3", "heat4"].forEach((k, i) => (S[k] || []).slice(0, 9).forEach(x => rd.grid.push({ name: nameOf(x.name), from: `H${i + 1} P${x.pos}` })));
+        (S.lcq || []).slice(0, 4).forEach(x => rd.grid.push({ name: nameOf(x.name), from: `LCQ P${x.pos}` }));
+      }
+    }
+    // The racing that scores
+    if (st >= 2 && (moto || st === 3)) {
+      let cur, prior = [];
+      if (moto) { cur = st === 3 ? "moto2" : "moto1"; if (st === 3) prior = [posMap(S.moto1)]; }
+      else if (tc) { const n = lk && /^race/.test(lk) ? Number(lk.slice(4)) : Math.max(1, ...[1, 2, 3].filter(i => has("race" + i))); cur = "race" + n; for (let i = 1; i < n; i++) prior.push(posMap(S["race" + i])); }
+      else cur = "main";
+      const label = { main: "450 Main Event", moto1: "450 Moto #1", moto2: "450 Moto #2", race1: "450 Race #1", race2: "450 Race #2", race3: "450 Race #3" }[cur];
+      rd.session = live && lk === cur ? live : has(cur) ? finalSession(S[cur], label, "main") : { name: label, kind: "main", rows: [], final: false };
+      rd.prior = prior;
+      rd.moves = teamMoves(rd);
+    }
+    if (rd.session) riderMoves(rd.session);
+    return rd;
+  };
+  // ▲▼ badges: a change since the last look, shown for 10s (the renderer fades it).
+  const seen = { riders: {}, key: "", teams: {}, teamAt: {} };
+  function riderMoves(s) {
+    const key = s.name.replace(/\s*·\s*FINAL$/, "");
+    if (seen.key !== key) { seen.key = key; seen.riders = {}; seen.riderAt = {}; }
+    s.rows.forEach(r => {
+      const was = seen.riders[r.name];
+      if (was && was !== r.pos) seen.riderAt[r.name] = { movedBy: was - r.pos, movedAt: Date.now() };
+      seen.riders[r.name] = r.pos;
+      const mv = seen.riderAt[r.name];
+      if (mv && Date.now() - mv.movedAt < 10000) Object.assign(r, mv);
+    });
+  }
+  function teamMoves(rd) {
+    const idOf = nm => { const x = L.resolveRider(state, nm); return x ? x.id : null; };
+    const cur = Object.fromEntries(rd.session.rows.map(r => [idOf(r.name), r.pos]).filter(x => x[0]));
+    const races = (rd.prior || []).map(m => Object.fromEntries(Object.entries(m).map(([nm, p]) => [idOf(nm), p]).filter(x => x[0]))).concat([cur]);
+    const ls = L.liveScores(state, { round: rd.round.round, positions: races.length > 1 ? L.tripleCrownOverall(races) : cur });
+    const out = {};
+    ls.rows.forEach((r, k) => {
+      const was = seen.teams[r.teamId];
+      if (was && was !== k + 1 && rd.session.rows.length) seen.teamAt[r.teamId] = { movedBy: was - (k + 1), movedAt: Date.now() };
+      seen.teams[r.teamId] = k + 1;
+      const mv = seen.teamAt[r.teamId];
+      if (mv && Date.now() - mv.movedAt < 10000) out[r.teamId] = mv;
+    });
+    return out;
+  }
 })();

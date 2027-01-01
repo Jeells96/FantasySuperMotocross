@@ -340,8 +340,8 @@ async function pollLive() {
   if (livePolling || document.hidden || Date.now() - livePollAt < 20000) return;
   livePolling = true; livePollAt = Date.now();
   try {
-    const res = await fetch(`${PUSH_API}/live?series=${encodeURIComponent(state.season.series)}`, { cache: "no-store" });
-    let board = L.liveBoard(state, r, L.parseLiveFeed(await res.json()));
+    const raw = typeof window.fetchLiveFeed === "function" ? await window.fetchLiveFeed(15000) : await (await fetch(`${PUSH_API}/live?series=${encodeURIComponent(state.season.series)}`, { cache: "no-store" })).json();
+    let board = L.liveBoard(state, r, L.parseLiveFeed(raw));
     if (board && board.tc) board = await tripleCrownBoard(board, r);
     const was = liveBoard ? JSON.stringify([liveBoard.session, liveBoard.positions]) : "";
     if (board) { if (was === JSON.stringify([board.session, board.positions]) && liveBoard) board.at = liveBoard.at; liveBoard = board; }
@@ -378,6 +378,14 @@ async function tripleCrownBoard(board, r) {
 function liveNow() {
   return liveBoard && liveBoard.positions ? liveBoard : null;
 }
+// Shrink a one-line label until it fits (never cut off); wrap if it still won't.
+function fitLine(el, min) {
+  if (!el) return;
+  el.style.fontSize = ""; el.classList.remove("fit-wrap");
+  let fs = parseFloat(getComputedStyle(el).fontSize) || 12;
+  while (el.scrollWidth > el.clientWidth + 0.5 && fs > min) { fs -= 0.5; el.style.fontSize = fs + "px"; }
+  if (el.scrollWidth > el.clientWidth + 0.5) el.classList.add("fit-wrap");
+}
 function renderHeader() {
   const ph = phaseNow();
   const lv = liveNow();
@@ -391,7 +399,9 @@ function renderHeader() {
   const season = state.season || {};
   const short = { sx: "Supercross", mx: "Motocross", smx: "SMX Playoffs" }[season.series];
   document.getElementById("brandTitle").textContent = short || "Fantasy SMX";
-  document.getElementById("seasonLabel").textContent = synced || state.teams.length ? (short && season.year ? `${season.year} · ${label}` : label) : "Connecting…";
+  const sl = document.getElementById("seasonLabel");
+  sl.textContent = synced || state.teams.length ? (short && season.year ? `${season.year} · ${label}` : label) : "Connecting…";
+  fitLine(sl, 8.5);
   const dot = document.getElementById("connDot");
   dot.className = `conn ${synced && !offline ? "live" : offline && synced ? "offline" : ""}`;
   dot.title = synced && !offline ? "Live, updates instantly" : "Offline. Showing the last copy";
@@ -410,7 +420,12 @@ function riderOutTodos() {
 }
 // The Draft tab is only around while there's a draft to get ready for or run.
 function draftTabShown() { return state.teams.length > 0 && !L.draftStatus(state).complete; }
+function raceDayOn() { return typeof window.raceDayActive === "function" && window.raceDayActive() && !ui.rdOff; }
 function renderTabDots() {
+  const rt = document.querySelector('.tab[data-tab="results"]');
+  const live = typeof window.raceDayActive === "function" && window.raceDayActive();
+  rt.querySelector("span").textContent = live ? "Race Day" : "Results";
+  rt.classList.toggle("raceday", live);
   const dt = document.querySelector('.tab[data-tab="draft"]');
   dt.classList.toggle("hidden", !draftTabShown());
   if (!draftTabShown() && tab === "draft") setTimeout(() => goTab("home"), 0);
@@ -1271,6 +1286,10 @@ function teamRoundsCard(teamId) {
 
 // ═══ RESULTS ════════════════════════════════════════════════════════════════
 function renderResults() {
+  if (raceDayOn()) {
+    const rd = window.raceDaySnapshot();
+    if (rd) return `${window.renderRaceDay(rd)}<div class="rd-allrounds"><button class="btn sm ghost" data-act="rdOff">All rounds ›</button></div>`;
+  }
   const sched = L.schedule(state);
   if (!sched.length) return `${pageBanner("results", "Results")}<div class="card empty"><div class="big">🏁</div>The schedule shows up here once the season is set up.</div>`;
   const scored = L.scoredRounds(state);
@@ -1278,6 +1297,7 @@ function renderResults() {
   if (!ui.round || !L.roundInfo(state, ui.round)) ui.round = lv ? Number(lv.round) : scored.length ? Number(scored[scored.length - 1].round) : sched[0].round;
   const scoredSet = new Set(scored.map(r => Number(r.round)));
   const out = [pageBanner("results", "Results")];
+  if (typeof window.raceDayActive === "function" && window.raceDayActive()) out.push(`<button class="btn primary rd-back" data-act="rdOn">🔴 Back to Race Day</button>`);
   out.push(`<div class="round-strip" id="roundStrip">${sched.map(r => `<button class="rchip ${r.round === ui.round ? "on" : ""} ${scoredSet.has(r.round) || (lv && Number(lv.round) === r.round) ? "" : "future"}" data-act="round" data-round="${r.round}"><small>Rd ${r.round} · ${esc(fmtShort(r.startsAt))}</small>${lv && Number(lv.round) === r.round ? "🔴 " : ""}${esc(r.name)}</button>`).join("")}</div>`);
   const info = L.roundInfo(state, ui.round);
   const rr = state.roundResults[ui.round];
@@ -1521,6 +1541,7 @@ function afterRender(name, page) {
     const strip = page.querySelector("#orderStrip .now");
     if (strip) strip.scrollIntoView({ block: "nearest", inline: "center" });
   }
+  if (name === "results" && page.querySelector(".rd")) { window.raceDayFit(page); return; }
   if (name === "results") {
     const on = page.querySelector("#roundStrip .on");
     if (on) on.scrollIntoView({ block: "nearest", inline: "center" });
@@ -1557,6 +1578,8 @@ const ACTIONS = {
   rider: el => showRiderSheet(Number(el.dataset.rider)),
   sheetback: () => sheetBack(),
   round: el => { ui.round = Number(el.dataset.round); renderAll(true); },
+  rdOff: () => { ui.rdOff = true; renderAll(true); },
+  rdOn: () => { ui.rdOff = false; renderAll(true); },
   trackmap: el => {
     const r = L.roundInfo(state, Number(el.dataset.round)), u = trackMapUrl(r);
     if (!r || !u) return;
@@ -3527,10 +3550,30 @@ startSync();
 startAppShell();
 // Countdowns tick every second; the page refreshes itself when the phase flips
 // (draft opens, race starts) even if nothing else changed.
-let lastPhaseKey = "";
+let lastPhaseKey = "", raceDayOpened = false;
+// Race Day: new live data → redraw just that page, keeping inner list scroll spots.
+if (typeof window.raceDayOnChange === "function") window.raceDayOnChange(() => {
+  if (tab !== "results" || !raceDayOn() || document.hidden || isEditing()) return;
+  if (document.getElementById("sheet").classList.contains("show")) return;
+  const page = document.getElementById("page-results");
+  const keep = [...page.querySelectorAll(".rd-body")].map(b => b.scrollTop);
+  page.innerHTML = renderResults();
+  window.raceDayFit(page);
+  page.querySelectorAll(".rd-body").forEach((b, i) => { if (keep[i]) b.scrollTop = keep[i]; });
+});
+let fitTimer = 0;
+window.addEventListener("resize", () => { clearTimeout(fitTimer); fitTimer = setTimeout(() => {
+  const sl = document.getElementById("seasonLabel"); if (sl) fitLine(sl, 8.5);
+  const page = document.getElementById("page-results"); if (tab === "results" && page.querySelector(".rd")) window.raceDayFit(page);
+}, 150); });
 setInterval(() => {
   tickCountdowns();
   if (synced) pollLive();
+  if (synced && typeof window.raceDayPoll === "function") {
+    const on = window.raceDayPoll(tab === "results" && raceDayOn());
+    if (on && !raceDayOpened) { raceDayOpened = true; if (tab === "home" && !pendingDeepLink && !sheetStack.length) goTab("results"); }
+    if (tab === "results") window.raceDayTick && window.raceDayTick();
+  }
   const ph = phaseNow();
   const key = `${ph.phase}|${(L.nextRound(state) || {}).round}|${!!liveNow()}|${ph.draft && ph.draft.made}`;
   if (key !== lastPhaseKey) { lastPhaseKey = key; scheduleRender(); }
